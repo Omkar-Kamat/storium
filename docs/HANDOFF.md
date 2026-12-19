@@ -10,3 +10,46 @@
 
 - **Status:** Version control initialized on `main` and `develop` branches with Flutter `.gitignore`, `README.md`, `LICENSE` (MIT placeholder), `.github/pull_request_template.md`, and `.github/ISSUE_TEMPLATE/` (`bug_report.md`, `feature_request.md`). Committed as `chore: initial repository setup`.
 - **Next:** Prompt 3 (Flutter scaffold).
+
+## Entry 3 — 2026-12-19
+
+- **Status:** Created Linux-only Flutter project `storage_keeper` on `feature/scaffold` and merged into `develop`. Configured strict lint rules in `analysis_options.yaml`, replaced the counter demo with a blank `Storage Keeper` window (`lib/app/app.dart` and `linux/runner/my_application.cc`), and verified `flutter analyze`, `flutter test`, and `flutter run -d linux`.
+- **Folder Map:**
+
+```text
+lib/
+├── main.dart
+├── app/
+│   └── app.dart
+├── core/
+│   ├── models/
+│   ├── services/
+│   └── utils/
+└── features/
+    ├── automation/
+    │   ├── data/
+    │   ├── domain/
+    │   └── ui/
+    ├── cleanup/
+    │   ├── data/
+    │   ├── domain/
+    │   └── ui/
+    ├── dashboard/
+    │   ├── data/
+    │   ├── domain/
+    │   └── ui/
+    ├── media_review/
+    │   ├── data/
+    │   ├── domain/
+    │   └── ui/
+    ├── settings/
+    │   ├── data/
+    │   ├── domain/
+    │   └── ui/
+    └── updates/
+        ├── data/
+        ├── domain/
+        └── ui/
+```
+
+- **Next:** Prompt 4 (project rules).
