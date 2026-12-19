@@ -1,5 +1,7 @@
 # Storium
 
+[![CI](https://github.com/Omkar-Kamat/storium/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/Omkar-Kamat/storium/actions/workflows/ci.yml)
+
 A desktop application for Ubuntu that cleans storage, manages system and app updates, and sorts photos, videos, audio, and files using swipe review and drag-and-drop workflows.
 
 ## Vision
