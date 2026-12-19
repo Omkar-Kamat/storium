@@ -100,3 +100,17 @@ lib/
 
 - **Status:** Added deterministic developer sandbox generator [`tool/sandbox.py`](../tool/sandbox.py) and one-step reset script [`tool/reset_sandbox.sh`](../tool/reset_sandbox.sh) targeting `~/StorageKeeperSandbox` (505 files across 2020–2026: 300 PNG images including unique, exact duplicates, resized copies, and blurry images; 20 FFmpeg videos; 30 audio clips; 100 PDFs/documents; 10 old installer stubs; and 45 messy `Downloads/` files). Documented usage in `docs/SANDBOX.md` and added the mandatory rule to `GEMINI.md` and `.agents/rules/project-rules.md` that all manual testing uses `~/StorageKeeperSandbox` only.
 - **Next:** Prompt 12 (Safe Trash).
+
+## Entry 11 — 2026-12-19
+
+- **Status:** Built the pure-Dart `SafeTrashService` (`DefaultSafeTrashService`) and `SafeTrashFileSystem` (`LocalSafeTrashFileSystem`) on branch `feature/safe-trash` (`lib/core/services/safe_trash_service.dart`, `lib/core/services/safe_trash_file_system.dart`, `lib/core/services/safe_trash_models.dart`), handling holding-area name clashes, missing files, directories, cross-device `EXDEV` fallback (pre-flight disk space check, `.staging.<n>` copy, byte-for-byte verification, source deletion only after verification), permission errors (`EACCES`/`EPERM`), low disk space (`ENOSPC`), DB rollback, and recoverable undo/restore. Verified with `flutter analyze` (0 issues), `flutter test` (all 35 tests passing), and a **Safety Auditor** pass.
+- **Public Interface (`SafeTrashService`):**
+  - `Future<String> get holdingDirectoryPath`
+  - `Future<int> getRetentionDays()` / `Future<void> setRetentionDays(int days)` (default `30` days via `SettingsService` key `trash_retention_days`)
+  - `Future<TrashIndexEntry> moveToHolding(String filePath)`
+  - `Future<TrashRestoreResult> restore(TrashIndexEntry item, {String? destinationPath, RestoreDestinationPrompt? onDestinationTaken})`
+  - `Future<TrashPurgeResult> purgeExpired({DateTime? asOf})`
+  - `Future<TrashUndoResult> undoLast({RestoreDestinationPrompt? onDestinationTaken})`
+  - `Future<List<TrashIndexEntry>> listActive()`
+- **Phase Status:** Phase 1 is complete.
+- **Next:** Prompt 13 (storage dashboard).
