@@ -4,8 +4,10 @@ import 'package:storage_keeper/core/database/database.dart';
 import 'package:storage_keeper/core/services/safe_trash_service.dart';
 import 'package:storage_keeper/core/services/settings_service.dart';
 import 'package:storage_keeper/features/cleanup/data/local_cleanup_service.dart';
+import 'package:storage_keeper/features/cleanup/data/local_duplicate_service.dart';
 import 'package:storage_keeper/features/cleanup/data/local_file_finder_service.dart';
 import 'package:storage_keeper/features/cleanup/ui/cleanup_controller.dart';
+import 'package:storage_keeper/features/cleanup/ui/duplicate_controller.dart';
 import 'package:storage_keeper/features/cleanup/ui/file_finder_controller.dart';
 import 'package:storage_keeper/features/dashboard/data/isolate_storage_scanner.dart';
 import 'package:storage_keeper/features/dashboard/ui/dashboard_controller.dart';
@@ -44,11 +46,20 @@ void main() {
     service: fileFinderService,
   );
 
+  final duplicateService = LocalDuplicateService(
+    safeTrashService: safeTrashService,
+    settingsService: settingsService,
+  );
+  final duplicateController = DuplicateController(
+    service: duplicateService,
+  );
+
   runApp(
     StorageKeeperApp(
       dashboardController: dashboardController,
       cleanupController: cleanupController,
       fileFinderController: fileFinderController,
+      duplicateController: duplicateController,
     ),
   );
 }

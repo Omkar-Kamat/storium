@@ -8,16 +8,19 @@ import 'cleanup_category_card.dart';
 import 'cleanup_controller.dart';
 import 'cleanup_preview_card.dart';
 import 'cleanup_result_card.dart';
+import 'duplicate_controller.dart';
+import 'duplicates_view.dart';
 import 'file_finder_controller.dart';
 import 'file_finder_view.dart';
 
 /// Cleanup screen for items that are safe to clear via Safe Trash, plus
-/// Biggest Files and Forgotten Files tools.
+/// Biggest Files, Forgotten Files, and Duplicates tools.
 class CleanupPage extends StatefulWidget {
   /// Creates the [CleanupPage].
   const CleanupPage({
     this.controller,
     this.fileFinderController,
+    this.duplicateController,
     super.key,
   });
 
@@ -26,6 +29,9 @@ class CleanupPage extends StatefulWidget {
 
   /// Optional controller managing Biggest Files and Forgotten Files tools.
   final FileFinderController? fileFinderController;
+
+  /// Optional controller managing the two-stage Duplicates tool.
+  final DuplicateController? duplicateController;
 
   @override
   State<CleanupPage> createState() => _CleanupPageState();
@@ -36,6 +42,8 @@ class _CleanupPageState extends State<CleanupPage> {
   late bool _ownsController;
   late FileFinderController _fileFinderController;
   late bool _ownsFileFinderController;
+  late DuplicateController _duplicateController;
+  late bool _ownsDuplicateController;
 
   @override
   void initState() {
@@ -47,6 +55,10 @@ class _CleanupPageState extends State<CleanupPage> {
     _ownsFileFinderController = widget.fileFinderController == null;
     _fileFinderController =
         widget.fileFinderController ?? FileFinderController();
+
+    _ownsDuplicateController = widget.duplicateController == null;
+    _duplicateController =
+        widget.duplicateController ?? DuplicateController();
   }
 
   @override
@@ -68,6 +80,14 @@ class _CleanupPageState extends State<CleanupPage> {
       _fileFinderController =
           widget.fileFinderController ?? FileFinderController();
     }
+    if (widget.duplicateController != oldWidget.duplicateController) {
+      if (_ownsDuplicateController) {
+        _duplicateController.dispose();
+      }
+      _ownsDuplicateController = widget.duplicateController == null;
+      _duplicateController =
+          widget.duplicateController ?? DuplicateController();
+    }
   }
 
   @override
@@ -78,6 +98,9 @@ class _CleanupPageState extends State<CleanupPage> {
     if (_ownsFileFinderController) {
       _fileFinderController.dispose();
     }
+    if (_ownsDuplicateController) {
+      _duplicateController.dispose();
+    }
     super.dispose();
   }
 
@@ -87,6 +110,7 @@ class _CleanupPageState extends State<CleanupPage> {
       listenable: Listenable.merge(<Listenable>[
         _controller,
         _fileFinderController,
+        _duplicateController,
       ]),
       builder: (context, _) {
         final theme = Theme.of(context);
@@ -105,7 +129,9 @@ class _CleanupPageState extends State<CleanupPage> {
               _buildHeader(theme, colorScheme, activeTab),
               const SizedBox(height: AppSpacing.md),
               Expanded(
-                child: FileFinderView(controller: _fileFinderController),
+                child: activeTab == CleanupTab.duplicates
+                    ? DuplicatesView(controller: _duplicateController)
+                    : FileFinderView(controller: _fileFinderController),
               ),
             ],
           ),
@@ -201,9 +227,11 @@ class _CleanupPageState extends State<CleanupPage> {
     CleanupTab activeTab,
   ) {
     final scanResult = _controller.scanResult;
-    final isScanning = activeTab == CleanupTab.junk
-        ? _controller.isScanning
-        : _fileFinderController.isScanning;
+    final isScanning = switch (activeTab) {
+      CleanupTab.junk => _controller.isScanning,
+      CleanupTab.duplicates => _duplicateController.isScanning,
+      _ => _fileFinderController.isScanning,
+    };
     final subtitle = switch (activeTab) {
       CleanupTab.junk => scanResult == null
           ? 'Review caches, thumbnails, logs, trash, and leftover packages. Home items go through Safe Trash.'
@@ -212,6 +240,8 @@ class _CleanupPageState extends State<CleanupPage> {
         'Find your largest files by type or folder, preview them, or reveal them in your file manager.',
       CleanupTab.forgottenFiles =>
         'Review files not opened or changed for a chosen period, plus installers and archives already used.',
+      CleanupTab.duplicates =>
+        'Find exact duplicates and visually similar photos side by side, choose which copy to keep, and send extras to Safe Trash.',
     };
 
     return Column(
@@ -239,9 +269,11 @@ class _CleanupPageState extends State<CleanupPage> {
             OutlinedButton.icon(
               onPressed: isScanning
                   ? null
-                  : (activeTab == CleanupTab.junk
-                      ? _controller.scan
-                      : _fileFinderController.scan),
+                  : switch (activeTab) {
+                      CleanupTab.junk => _controller.scan,
+                      CleanupTab.duplicates => _duplicateController.scan,
+                      _ => _fileFinderController.scan,
+                    },
               icon: isScanning
                   ? const SizedBox(
                       width: 16,
@@ -271,11 +303,20 @@ class _CleanupPageState extends State<CleanupPage> {
               icon: Icon(Icons.history_toggle_off_outlined, size: 18),
               label: Text('Forgotten Files'),
             ),
+            ButtonSegment<CleanupTab>(
+              value: CleanupTab.duplicates,
+              icon: Icon(Icons.compare_outlined, size: 18),
+              label: Text('Duplicates'),
+            ),
           ],
           selected: <CleanupTab>{activeTab},
           onSelectionChanged: (selection) {
             if (selection.isNotEmpty) {
-              _fileFinderController.setActiveTab(selection.first);
+              final next = selection.first;
+              _fileFinderController.setActiveTab(next);
+              if (next == CleanupTab.duplicates) {
+                _duplicateController.initialize();
+              }
             }
           },
         ),

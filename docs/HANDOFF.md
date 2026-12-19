@@ -133,3 +133,14 @@ lib/
   - **Performance & Safety:** Fixed-extent virtualized `ListView.builder` (`itemExtent: 64`) and cached controller filtering/sorting verified with 20,000+ rows; explicit confirmation dialog before moving selected files to `SafeTrashService` with post-move `CleanupResultCard` and batch `Undo`.
   - **Verification:** `flutter analyze` (0 issues), `flutter test` (all 49 tests passing), and `flutter build linux --debug` succeeded.
 - **Next:** Prompt 16 (duplicates).
+
+## Entry 15 — 2026-12-19
+
+- **Status:** Built two-stage duplicate & similar photo detection (`PerceptualHasher`, `LocalDuplicateService`, `DuplicateService`, `duplicate_models.dart`, `DuplicateController`, `DuplicatesView`, `DuplicateGroupCard`) on branch `feature/duplicates`, wired into `CleanupPage` (`CleanupTab.duplicates`), `AppShell`, `StorageKeeperApp`, and `lib/main.dart`.
+  - **Stage 1 (Exact Duplicates):** Groups regular files by exact byte size, filters by a fast 64-bit FNV-1a partial content fingerprint (head/middle/tail 8 KB slices), and confirms byte-for-byte equality with chunked comparison.
+  - **Stage 2 (Similar Photos):** Computes a 128-bit bidirectional `dHash` (horizontal 9x8 + vertical 8x9) and 4x4 RGB color signature in a background isolate (pure-Dart PNG decoder with `ffmpeg` fallback for other formats), with an adjustable similarity slider (`75%`–`98%`, default `92%`) that re-clusters cached fingerprints instantaneously without rescanning disk.
+  - **Side-by-Side Review & Safety:** Groups copies side by side with thumbnails, resolution, size, folder, and date; auto-suggests which copy to keep (highest quality, best location, oldest date) while letting the user override the keep copy or toggle individual removals; moves removed copies to `SafeTrashService` after explicit confirmation with batch `Undo`.
+  - **Sandbox Accuracy (`~/StorageKeeperSandbox`, 505 files / 269 photos, 2.28 s):** Exact duplicates: 41 groups / 49 extra copies (100% precision & recall on `_copy_` PNGs and identical `VID_*.mp4`s). Similar photos: 40/40 (100%) `_resized_` recall across `85%`–`95%`; at `92%` default, 50 groups / 64 extra copies (40/64 precision on synthetic gradient images); at `95%`, 47 groups / 50 extra copies (40/50 precision).
+  - **Verification:** `flutter analyze` (0 issues), `flutter test` (all 53 tests passing), and `flutter build linux --debug` succeeded.
+- **Phase Status:** Phase 2 is complete.
+- **Next:** Prompt 17 (media library).

@@ -12,6 +12,9 @@ enum CleanupTab {
 
   /// Files not opened or changed for a chosen period, plus used installers/archives.
   forgottenFiles,
+
+  /// Two-stage exact duplicate and similar photo finder.
+  duplicates,
 }
 
 /// Kind of inline preview available for a scanned file.

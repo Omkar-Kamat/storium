@@ -4,6 +4,7 @@ import 'package:storage_keeper/app/shell/app_sidebar.dart';
 import 'package:storage_keeper/features/automation/ui/automation_page.dart';
 import 'package:storage_keeper/features/cleanup/ui/cleanup_controller.dart';
 import 'package:storage_keeper/features/cleanup/ui/cleanup_page.dart';
+import 'package:storage_keeper/features/cleanup/ui/duplicate_controller.dart';
 import 'package:storage_keeper/features/cleanup/ui/file_finder_controller.dart';
 import 'package:storage_keeper/features/dashboard/ui/dashboard_controller.dart';
 import 'package:storage_keeper/features/dashboard/ui/dashboard_page.dart';
@@ -19,6 +20,7 @@ class AppShell extends StatefulWidget {
     this.dashboardController,
     this.cleanupController,
     this.fileFinderController,
+    this.duplicateController,
     super.key,
   });
 
@@ -33,6 +35,9 @@ class AppShell extends StatefulWidget {
 
   /// Optional controller shared with [CleanupPage] for Biggest & Forgotten files.
   final FileFinderController? fileFinderController;
+
+  /// Optional controller shared with [CleanupPage] for Duplicates.
+  final DuplicateController? duplicateController;
 
   @override
   State<AppShell> createState() => _AppShellState();
@@ -69,6 +74,7 @@ class _AppShellState extends State<AppShell> {
         key: const ValueKey(AppDestination.cleanup),
         controller: widget.cleanupController,
         fileFinderController: widget.fileFinderController,
+        duplicateController: widget.duplicateController,
       ),
       AppDestination.mediaReview => const MediaReviewPage(
         key: ValueKey(AppDestination.mediaReview),

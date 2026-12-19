@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:storage_keeper/app/shell/app_shell.dart';
 import 'package:storage_keeper/core/theme/app_theme.dart';
 import 'package:storage_keeper/features/cleanup/ui/cleanup_controller.dart';
+import 'package:storage_keeper/features/cleanup/ui/duplicate_controller.dart';
 import 'package:storage_keeper/features/cleanup/ui/file_finder_controller.dart';
 import 'package:storage_keeper/features/dashboard/ui/dashboard_controller.dart';
 
@@ -13,6 +14,7 @@ class StorageKeeperApp extends StatelessWidget {
     this.dashboardController,
     this.cleanupController,
     this.fileFinderController,
+    this.duplicateController,
     super.key,
   });
 
@@ -28,6 +30,9 @@ class StorageKeeperApp extends StatelessWidget {
   /// Optional controller wired to the Biggest & Forgotten files tools.
   final FileFinderController? fileFinderController;
 
+  /// Optional controller wired to the Duplicates tool.
+  final DuplicateController? duplicateController;
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
@@ -40,6 +45,7 @@ class StorageKeeperApp extends StatelessWidget {
         dashboardController: dashboardController,
         cleanupController: cleanupController,
         fileFinderController: fileFinderController,
+        duplicateController: duplicateController,
       ),
     );
   }

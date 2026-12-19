@@ -1,0 +1,673 @@
+import 'dart:io';
+import 'dart:isolate';
+import 'dart:typed_data';
+
+import 'package:storage_keeper/core/database/models/trash_index_entry.dart';
+import 'package:storage_keeper/core/services/safe_trash_service.dart';
+import 'package:storage_keeper/core/services/settings_service.dart';
+
+import '../domain/cleanup_models.dart';
+import '../domain/duplicate_models.dart';
+import '../domain/duplicate_service.dart';
+import 'perceptual_hash.dart';
+
+/// Pure-Dart, isolate-backed implementation of [DuplicateService].
+class LocalDuplicateService implements DuplicateService {
+  /// Creates a [LocalDuplicateService].
+  LocalDuplicateService({
+    required this.safeTrashService,
+    this.settingsService,
+  });
+
+  /// Safe Trash service used for recoverable duplicate removal and undo.
+  final SafeTrashService safeTrashService;
+
+  /// Optional settings service used to resolve the configured scan root.
+  final SettingsService? settingsService;
+
+  static const Set<String> _imageExtensions = <String>{
+    '.png',
+    '.jpg',
+    '.jpeg',
+    '.webp',
+    '.bmp',
+    '.gif',
+    '.heic',
+    '.tif',
+    '.tiff',
+  };
+
+  @override
+  Future<DuplicateScanResult> scanDuplicates({
+    String? rootPath,
+    int similarityPercent = 92,
+  }) async {
+    final resolvedRoot = await _resolveRootPath(rootPath);
+    return Isolate.run(
+      () => _runScanInIsolate(resolvedRoot, similarityPercent),
+    );
+  }
+
+  @override
+  List<DuplicateGroup> regroupSimilarPhotos({
+    required List<PhotoFingerprint> photoFingerprints,
+    required Set<String> excludedExactPaths,
+    required int similarityPercent,
+  }) {
+    return _clusterSimilarPhotos(
+      photoFingerprints: photoFingerprints,
+      excludedExactPaths: excludedExactPaths,
+      similarityPercent: similarityPercent,
+    );
+  }
+
+  @override
+  Future<Uint8List?> loadThumbnail(String filePath) async {
+    try {
+      final file = File(filePath);
+      if (!await file.exists()) {
+        return null;
+      }
+      final stat = await file.stat();
+      // Guard against huge raw files freezing memory when loading previews.
+      if (stat.size <= 0 || stat.size > 25 * 1024 * 1024) {
+        return null;
+      }
+      return await file.readAsBytes();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Future<bool> showInFolder(String filePath) async {
+    try {
+      final parent = File(filePath).parent.path;
+      final result = await Process.run('xdg-open', <String>[parent]);
+      return result.exitCode == 0;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
+  Future<CleanupExecutionResult> moveToSafeTrash(List<String> paths) async {
+    final movedEntries = <TrashIndexEntry>[];
+    final failures = <CleanupFailure>[];
+    var recoveredBytes = 0;
+
+    for (final path in paths) {
+      try {
+        final entry = await safeTrashService.moveToHolding(path);
+        movedEntries.add(entry);
+        recoveredBytes += entry.sizeBytes;
+      } catch (error) {
+        failures.add(CleanupFailure(path: path, reason: error.toString()));
+      }
+    }
+
+    return CleanupExecutionResult(
+      isDryRun: false,
+      recoveredBytes: recoveredBytes,
+      cleanedItemCount: movedEntries.length,
+      movedEntries: movedEntries,
+      failures: failures,
+      completedAt: DateTime.now().toUtc(),
+    );
+  }
+
+  @override
+  Future<CleanupUndoResult> undoSafeTrash(CleanupExecutionResult result) async {
+    var restoredCount = 0;
+    var restoredBytes = 0;
+    final failures = <CleanupFailure>[];
+
+    for (final entry in result.movedEntries.reversed) {
+      try {
+        final restoreResult = await safeTrashService.restore(entry);
+        restoredCount++;
+        restoredBytes += restoreResult.entry.sizeBytes;
+      } catch (error) {
+        failures.add(
+          CleanupFailure(path: entry.originalPath, reason: error.toString()),
+        );
+      }
+    }
+
+    return CleanupUndoResult(
+      restoredCount: restoredCount,
+      restoredBytes: restoredBytes,
+      failures: failures,
+    );
+  }
+
+  Future<String> _resolveRootPath(String? explicitRoot) async {
+    if (explicitRoot != null && explicitRoot.trim().isNotEmpty) {
+      return explicitRoot.trim();
+    }
+    final configured = await settingsService?.getString('dashboard_last_root');
+    if (configured != null && configured.trim().isNotEmpty) {
+      return configured.trim();
+    }
+    return Platform.environment['HOME'] ?? Directory.current.path;
+  }
+
+  static Future<DuplicateScanResult> _runScanInIsolate(
+    String rootPath,
+    int similarityPercent,
+  ) async {
+    final stopwatch = Stopwatch()..start();
+    final rootDir = Directory(rootPath);
+    if (!await rootDir.exists()) {
+      stopwatch.stop();
+      return DuplicateScanResult(
+        rootPath: rootPath,
+        scannedFilesCount: 0,
+        scannedPhotosCount: 0,
+        exactGroups: const <DuplicateGroup>[],
+        similarPhotoGroups: const <DuplicateGroup>[],
+        photoFingerprints: const <PhotoFingerprint>[],
+        excludedExactPaths: const <String>{},
+        similarityPercent: similarityPercent,
+        scanDuration: stopwatch.elapsed,
+        scannedAt: DateTime.now().toUtc(),
+      );
+    }
+
+    final candidates = <_RawFileEntry>[];
+    final imageCandidates = <_RawFileEntry>[];
+
+    await for (final entity in rootDir.list(
+      recursive: true,
+      followLinks: false,
+    )) {
+      if (entity is! File) {
+        continue;
+      }
+      if (_shouldSkipPath(entity.path)) {
+        continue;
+      }
+      try {
+        final stat = await entity.stat();
+        if (stat.type != FileSystemEntityType.file || stat.size <= 0) {
+          continue;
+        }
+        final entry = _RawFileEntry(
+          path: entity.path,
+          name: _baseName(entity.path),
+          folderPath: entity.parent.path,
+          sizeBytes: stat.size,
+          modifiedAt: stat.modified,
+          isImage: _isImageFile(entity.path),
+        );
+        candidates.add(entry);
+        if (entry.isImage) {
+          imageCandidates.add(entry);
+        }
+      } catch (_) {
+        // Skip unreadable files.
+      }
+    }
+
+    // Stage 1: Exact duplicates (size -> fast content fingerprint -> byte confirm).
+    final exactGroups = await _findExactDuplicates(candidates);
+    final excludedExactPaths = <String>{};
+    for (final group in exactGroups) {
+      for (final item in group.items) {
+        if (item.path != group.suggestedKeepPath) {
+          excludedExactPaths.add(item.path);
+        }
+      }
+    }
+
+    // Stage 2: Similar photos (perceptual dHash, excluding non-anchor exact dups).
+    final photoFingerprints = <PhotoFingerprint>[];
+    for (final img in imageCandidates) {
+      if (excludedExactPaths.contains(img.path)) {
+        continue;
+      }
+      final decoded = await PerceptualHasher.hashFile(img.path);
+      if (decoded == null) {
+        continue;
+      }
+      photoFingerprints.add(
+        PhotoFingerprint(
+          path: img.path,
+          name: img.name,
+          folderPath: img.folderPath,
+          sizeBytes: img.sizeBytes,
+          modifiedAt: img.modifiedAt,
+          width: decoded.width,
+          height: decoded.height,
+          dHash: decoded.dHash,
+          dHashVertical: decoded.dHashVertical,
+          colorSignature: decoded.colorSignature,
+        ),
+      );
+    }
+
+    final similarGroups = _clusterSimilarPhotos(
+      photoFingerprints: photoFingerprints,
+      excludedExactPaths: excludedExactPaths,
+      similarityPercent: similarityPercent,
+    );
+
+    stopwatch.stop();
+    return DuplicateScanResult(
+      rootPath: rootPath,
+      scannedFilesCount: candidates.length,
+      scannedPhotosCount: photoFingerprints.length,
+      exactGroups: exactGroups,
+      similarPhotoGroups: similarGroups,
+      photoFingerprints: photoFingerprints,
+      excludedExactPaths: excludedExactPaths,
+      similarityPercent: similarityPercent,
+      scanDuration: stopwatch.elapsed,
+      scannedAt: DateTime.now().toUtc(),
+    );
+  }
+
+  /// Stage 1: 1) Group by size, 2) Fast partial fingerprint, 3) Full byte confirm.
+  static Future<List<DuplicateGroup>> _findExactDuplicates(
+    List<_RawFileEntry> files,
+  ) async {
+    final bySize = <int, List<_RawFileEntry>>{};
+    for (final file in files) {
+      (bySize[file.sizeBytes] ??= <_RawFileEntry>[]).add(file);
+    }
+
+    final byFingerprint = <String, List<_RawFileEntry>>{};
+    for (final entry in bySize.entries) {
+      if (entry.value.length < 2) {
+        continue;
+      }
+      for (final file in entry.value) {
+        final fp = await _fastContentFingerprint(file.path, file.sizeBytes);
+        if (fp == null) {
+          continue;
+        }
+        final key = '${file.sizeBytes}:$fp';
+        (byFingerprint[key] ??= <_RawFileEntry>[]).add(file);
+      }
+    }
+
+    final groups = <DuplicateGroup>[];
+    var groupIndex = 0;
+
+    for (final bucket in byFingerprint.values) {
+      if (bucket.length < 2) {
+        continue;
+      }
+
+      // Step 3: Confirm byte-for-byte equality within the fingerprint bucket.
+      final confirmedClusters = <List<_RawFileEntry>>[];
+      for (final candidate in bucket) {
+        var matchedCluster = false;
+        for (final cluster in confirmedClusters) {
+          if (await _filesAreByteIdentical(cluster.first.path, candidate.path)) {
+            cluster.add(candidate);
+            matchedCluster = true;
+            break;
+          }
+        }
+        if (!matchedCluster) {
+          confirmedClusters.add(<_RawFileEntry>[candidate]);
+        }
+      }
+
+      for (final cluster in confirmedClusters) {
+        if (cluster.length < 2) {
+          continue;
+        }
+        groupIndex++;
+        final scored = _rankCopies(
+          cluster
+              .map(
+                (f) => DuplicateItem(
+                  path: f.path,
+                  name: f.name,
+                  folderPath: f.folderPath,
+                  sizeBytes: f.sizeBytes,
+                  modifiedAt: f.modifiedAt,
+                  isImage: f.isImage,
+                ),
+              )
+              .toList(),
+        );
+        groups.add(
+          DuplicateGroup(
+            id: 'exact_$groupIndex',
+            kind: DuplicateKind.exact,
+            items: scored,
+            suggestedKeepPath: scored.first.path,
+            similarityPercent: 100,
+          ),
+        );
+      }
+    }
+
+    groups.sort(
+      (a, b) => b.defaultReclaimableBytes.compareTo(a.defaultReclaimableBytes),
+    );
+    return groups;
+  }
+
+  /// Fast 64-bit FNV-1a fingerprint over head (8KB), middle (8KB), and tail (8KB).
+  static Future<int?> _fastContentFingerprint(
+    String path,
+    int sizeBytes,
+  ) async {
+    const sliceSize = 8192;
+    RandomAccessFile? raf;
+    try {
+      final opened = await File(path).open();
+      raf = opened;
+      var hash = 0xcbf29ce484222325;
+
+      Future<void> mixSlice(int offset, int length) async {
+        await opened.setPosition(offset);
+        final bytes = await opened.read(length);
+        for (final b in bytes) {
+          hash ^= b;
+          hash = (hash * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF;
+        }
+      }
+
+      if (sizeBytes <= sliceSize * 3) {
+        await mixSlice(0, sizeBytes);
+      } else {
+        await mixSlice(0, sliceSize);
+        await mixSlice((sizeBytes - sliceSize) ~/ 2, sliceSize);
+        await mixSlice(sizeBytes - sliceSize, sliceSize);
+      }
+      return hash;
+    } catch (_) {
+      return null;
+    } finally {
+      await raf?.close();
+    }
+  }
+
+  /// Full chunked byte-for-byte confirmation to guarantee zero false positives.
+  static Future<bool> _filesAreByteIdentical(String pathA, String pathB) async {
+    const chunkSize = 65536;
+    RandomAccessFile? rafA;
+    RandomAccessFile? rafB;
+    try {
+      rafA = await File(pathA).open();
+      rafB = await File(pathB).open();
+      final lenA = await rafA.length();
+      final lenB = await rafB.length();
+      if (lenA != lenB) {
+        return false;
+      }
+
+      final bufA = Uint8List(chunkSize);
+      final bufB = Uint8List(chunkSize);
+      while (true) {
+        final readA = await rafA.readInto(bufA);
+        final readB = await rafB.readInto(bufB);
+        if (readA != readB) {
+          return false;
+        }
+        if (readA == 0) {
+          return true;
+        }
+        for (var i = 0; i < readA; i++) {
+          if (bufA[i] != bufB[i]) {
+            return false;
+          }
+        }
+      }
+    } catch (_) {
+      return false;
+    } finally {
+      await rafA?.close();
+      await rafB?.close();
+    }
+  }
+
+  static List<DuplicateGroup> _clusterSimilarPhotos({
+    required List<PhotoFingerprint> photoFingerprints,
+    required Set<String> excludedExactPaths,
+    required int similarityPercent,
+  }) {
+    final activePhotos = photoFingerprints
+        .where((p) => !excludedExactPaths.contains(p.path))
+        .toList();
+    if (activePhotos.length < 2) {
+      return const <DuplicateGroup>[];
+    }
+
+    // Sort highest quality -> best location -> oldest date so anchors are
+    // naturally the best copies.
+    activePhotos.sort((a, b) {
+      final px = b.pixelCount.compareTo(a.pixelCount);
+      if (px != 0) return px;
+      final sz = b.sizeBytes.compareTo(a.sizeBytes);
+      if (sz != 0) return sz;
+      final loc = _locationScore(b.path).compareTo(_locationScore(a.path));
+      if (loc != 0) return loc;
+      return a.modifiedAt.compareTo(b.modifiedAt);
+    });
+
+    final assigned = List<bool>.filled(activePhotos.length, false);
+    final groups = <DuplicateGroup>[];
+    var groupIndex = 0;
+
+    for (var i = 0; i < activePhotos.length; i++) {
+      if (assigned[i]) {
+        continue;
+      }
+      final anchor = activePhotos[i];
+      final members = <_SimilarMember>[
+        _SimilarMember(photo: anchor, similarity: 100),
+      ];
+
+      for (var j = i + 1; j < activePhotos.length; j++) {
+        if (assigned[j]) {
+          continue;
+        }
+        final candidate = activePhotos[j];
+        final similarity = PerceptualHasher.combinedSimilarity(
+          dHashA: anchor.dHash,
+          dHashVA: anchor.dHashVertical,
+          colorA: anchor.colorSignature,
+          dHashB: candidate.dHash,
+          dHashVB: candidate.dHashVertical,
+          colorB: candidate.colorSignature,
+        );
+        if (similarity >= similarityPercent) {
+          assigned[j] = true;
+          members.add(
+            _SimilarMember(
+              photo: candidate,
+              similarity: similarity,
+            ),
+          );
+        }
+      }
+
+      if (members.length < 2) {
+        continue;
+      }
+      assigned[i] = true;
+      groupIndex++;
+
+      final ranked = _rankCopies(
+        members
+            .map(
+              (m) => DuplicateItem(
+                path: m.photo.path,
+                name: m.photo.name,
+                folderPath: m.photo.folderPath,
+                sizeBytes: m.photo.sizeBytes,
+                modifiedAt: m.photo.modifiedAt,
+                isImage: true,
+                width: m.photo.width,
+                height: m.photo.height,
+                similarityToAnchor: m.similarity,
+              ),
+            )
+            .toList(),
+      );
+
+      final minSim = ranked
+          .map((e) => e.similarityToAnchor)
+          .reduce((a, b) => a < b ? a : b);
+
+      groups.add(
+        DuplicateGroup(
+          id: 'similar_$groupIndex',
+          kind: DuplicateKind.similarPhoto,
+          items: ranked,
+          suggestedKeepPath: ranked.first.path,
+          similarityPercent: minSim,
+        ),
+      );
+    }
+
+    groups.sort(
+      (a, b) => b.defaultReclaimableBytes.compareTo(a.defaultReclaimableBytes),
+    );
+    return groups;
+  }
+
+  /// Ranks copies by: 1) highest quality, 2) best location, 3) oldest date.
+  static List<DuplicateItem> _rankCopies(List<DuplicateItem> items) {
+    final sorted = List<DuplicateItem>.from(items);
+    sorted.sort((a, b) {
+      final px = b.pixelCount.compareTo(a.pixelCount);
+      if (px != 0) return px;
+      final sz = b.sizeBytes.compareTo(a.sizeBytes);
+      if (sz != 0) return sz;
+      final loc = _locationScore(b.path).compareTo(_locationScore(a.path));
+      if (loc != 0) return loc;
+      final date = a.modifiedAt.compareTo(b.modifiedAt);
+      if (date != 0) return date;
+      return a.path.compareTo(b.path);
+    });
+
+    final best = sorted.first;
+    final reasons = <String>[];
+    if (best.pixelCount > 0 &&
+        sorted.skip(1).any((other) => best.pixelCount > other.pixelCount)) {
+      reasons.add('Highest quality (${best.resolutionLabel})');
+    } else if (sorted.skip(1).any((other) => best.sizeBytes > other.sizeBytes)) {
+      reasons.add('Largest file');
+    }
+    final bestLoc = _locationScore(best.path);
+    if (sorted.skip(1).any((other) => bestLoc > _locationScore(other.path))) {
+      reasons.add('Best location');
+    }
+    if (sorted.skip(1).any(
+      (other) => best.modifiedAt.isBefore(other.modifiedAt),
+    )) {
+      reasons.add('Oldest date');
+    }
+    final keepReason =
+        reasons.isEmpty ? 'Primary copy' : reasons.join(' • ');
+
+    return <DuplicateItem>[
+      DuplicateItem(
+        path: best.path,
+        name: best.name,
+        folderPath: best.folderPath,
+        sizeBytes: best.sizeBytes,
+        modifiedAt: best.modifiedAt,
+        isImage: best.isImage,
+        width: best.width,
+        height: best.height,
+        similarityToAnchor: best.similarityToAnchor,
+        keepReason: keepReason,
+      ),
+      ...sorted.skip(1),
+    ];
+  }
+
+  static int _locationScore(String path) {
+    final lower = path.toLowerCase();
+    var score = 0;
+
+    if (RegExp(r'/pictures/(19|20)\d{2}/').hasMatch(lower)) {
+      score += 30;
+    } else if (lower.contains('/pictures/') &&
+        !lower.contains('/cameraroll/') &&
+        !lower.contains('/screenshots/')) {
+      score += 20;
+    } else if (lower.contains('/documents/') ||
+        lower.contains('/music/') ||
+        lower.contains('/videos/')) {
+      score += 18;
+    } else if (lower.contains('/cameraroll/')) {
+      score += 5;
+    }
+
+    if (lower.contains('/downloads/')) {
+      score -= 15;
+    }
+    if (lower.contains('/screenshots/')) {
+      score -= 10;
+    }
+    if (lower.contains('/tmp/') ||
+        lower.contains('/temp/') ||
+        lower.contains('/cache/')) {
+      score -= 20;
+    }
+
+    final fileName = _baseName(lower);
+    if (fileName.contains('copy') ||
+        fileName.contains('resized') ||
+        fileName.contains(' (1)') ||
+        fileName.contains(' (2)') ||
+        fileName.contains('_dup')) {
+      score -= 12;
+    }
+
+    return score;
+  }
+
+  static bool _shouldSkipPath(String path) {
+    return path.contains('/.local/share/storage_keeper/trash_holding') ||
+        path.contains('/.local/share/Trash/') ||
+        path.contains('/.git/') ||
+        path.contains('/node_modules/');
+  }
+
+  static bool _isImageFile(String path) {
+    final lower = path.toLowerCase();
+    final dot = lower.lastIndexOf('.');
+    if (dot < 0) return false;
+    return _imageExtensions.contains(lower.substring(dot));
+  }
+
+  static String _baseName(String path) {
+    final idx = path.lastIndexOf('/');
+    return idx >= 0 ? path.substring(idx + 1) : path;
+  }
+}
+
+class _RawFileEntry {
+  const _RawFileEntry({
+    required this.path,
+    required this.name,
+    required this.folderPath,
+    required this.sizeBytes,
+    required this.modifiedAt,
+    required this.isImage,
+  });
+
+  final String path;
+  final String name;
+  final String folderPath;
+  final int sizeBytes;
+  final DateTime modifiedAt;
+  final bool isImage;
+}
+
+class _SimilarMember {
+  const _SimilarMember({required this.photo, required this.similarity});
+
+  final PhotoFingerprint photo;
+  final int similarity;
+}
