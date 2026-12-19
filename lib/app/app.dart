@@ -1,17 +1,22 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:storage_keeper/app/shell/app_shell.dart';
 import 'package:storage_keeper/core/theme/app_theme.dart';
+import 'package:storage_keeper/features/dashboard/ui/dashboard_controller.dart';
 
 /// Root widget for the Storage Keeper desktop application.
 class StorageKeeperApp extends StatelessWidget {
   /// Creates the root [StorageKeeperApp] widget.
   const StorageKeeperApp({
     this.themeMode = ThemeMode.system,
+    this.dashboardController,
     super.key,
   });
 
   /// Theme mode used by [MaterialApp], defaulting to [ThemeMode.system].
   final ThemeMode themeMode;
+
+  /// Optional controller wired to the Dashboard screen.
+  final DashboardController? dashboardController;
 
   @override
   Widget build(BuildContext context) {
@@ -21,7 +26,7 @@ class StorageKeeperApp extends StatelessWidget {
       theme: AppTheme.light(),
       darkTheme: AppTheme.dark(),
       themeMode: themeMode,
-      home: const AppShell(),
+      home: AppShell(dashboardController: dashboardController),
     );
   }
 }

@@ -114,3 +114,8 @@ lib/
   - `Future<List<TrashIndexEntry>> listActive()`
 - **Phase Status:** Phase 1 is complete.
 - **Next:** Prompt 13 (storage dashboard).
+
+## Entry 12 — 2026-12-19
+
+- **Status:** Built the background isolate storage scanner (`IsolateStorageScanner`, `LinuxDiskSpaceProvider`, `ScanSnapshotAggregator`, `FileCategorizer`) and the Dashboard screen (`DashboardController`, `DashboardPage`, `CategoryBreakdownChart`, `BiggestFoldersCard`, `DashboardActionsRow`) on branch `feature/storage-dashboard`, wired to `AppShell`, `StorageKeeperApp`, and `lib/main.dart`. Added `ByteFormatter` and `ScanCacheRepository.getAll()` so cached scan results load instantaneously on reopen and refresh in the background with live progress and cooperative cancellation. Verified with `flutter analyze` (0 issues), `flutter test` (all 39 tests passing), and `flutter build linux --debug`.
+- **Next:** Prompt 14 (junk cleaner).

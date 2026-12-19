@@ -21,6 +21,9 @@ abstract interface class ScanCacheRepository {
   /// Returns all cached entries sharing the given [sha256] digest.
   Future<List<ScanCacheEntry>> getBySha256(String sha256);
 
+  /// Returns all cached entries ordered by size descending, then path ascending.
+  Future<List<ScanCacheEntry>> getAll();
+
   /// Removes the cached entry for [path].
   Future<void> deleteByPath(String path);
 
@@ -108,6 +111,16 @@ class SqliteScanCacheRepository implements ScanCacheRepository {
       'FROM ${AppDatabaseSchema.scanCacheTable} '
       'WHERE sha256 = ? ORDER BY path ASC',
       <Object?>[sha256],
+    );
+    return rows.map(_mapRow).toList(growable: false);
+  }
+
+  @override
+  Future<List<ScanCacheEntry>> getAll() async {
+    final rows = _database.raw.select(
+      'SELECT path, size_bytes, modified_at, category, sha256, scanned_at '
+      'FROM ${AppDatabaseSchema.scanCacheTable} '
+      'ORDER BY size_bytes DESC, path ASC',
     );
     return rows.map(_mapRow).toList(growable: false);
   }

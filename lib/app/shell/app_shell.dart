@@ -3,6 +3,7 @@ import 'package:storage_keeper/app/shell/app_destination.dart';
 import 'package:storage_keeper/app/shell/app_sidebar.dart';
 import 'package:storage_keeper/features/automation/ui/automation_page.dart';
 import 'package:storage_keeper/features/cleanup/ui/cleanup_page.dart';
+import 'package:storage_keeper/features/dashboard/ui/dashboard_controller.dart';
 import 'package:storage_keeper/features/dashboard/ui/dashboard_page.dart';
 import 'package:storage_keeper/features/media_review/ui/media_review_page.dart';
 import 'package:storage_keeper/features/settings/ui/settings_page.dart';
@@ -13,11 +14,15 @@ class AppShell extends StatefulWidget {
   /// Creates the [AppShell].
   const AppShell({
     this.initialDestination = AppDestination.dashboard,
+    this.dashboardController,
     super.key,
   });
 
   /// Initial destination displayed when the shell mounts.
   final AppDestination initialDestination;
+
+  /// Optional controller shared with [DashboardPage].
+  final DashboardController? dashboardController;
 
   @override
   State<AppShell> createState() => _AppShellState();
@@ -32,10 +37,23 @@ class _AppShellState extends State<AppShell> {
     _selectedDestination = widget.initialDestination;
   }
 
+  void _selectDestination(AppDestination destination) {
+    if (destination == _selectedDestination) {
+      return;
+    }
+    setState(() {
+      _selectedDestination = destination;
+    });
+  }
+
   Widget _buildPage(AppDestination destination) {
     return switch (destination) {
-      AppDestination.dashboard => const DashboardPage(
-        key: ValueKey(AppDestination.dashboard),
+      AppDestination.dashboard => DashboardPage(
+        key: const ValueKey(AppDestination.dashboard),
+        controller: widget.dashboardController,
+        onCleanNow: () => _selectDestination(AppDestination.cleanup),
+        onUpdateNow: () => _selectDestination(AppDestination.updates),
+        onSortMedia: () => _selectDestination(AppDestination.mediaReview),
       ),
       AppDestination.cleanup => const CleanupPage(
         key: ValueKey(AppDestination.cleanup),
