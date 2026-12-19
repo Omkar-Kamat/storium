@@ -73,3 +73,14 @@ lib/
 
 - **Status:** Defined five specialized agent roles (`Planner`, `Builder`, `Tester`, `Reviewer`, `Safety Auditor`) in `docs/AGENTS.md` with purpose, allowed actions, prohibitions, and ready-to-paste starter prompts, plus instructions for running `Builder` and `Tester` in parallel in the Agent Manager without file conflicts.
 - **Next:** Prompt 8 (continuous integration).
+
+## Entry 8 — 2026-12-19
+
+- **Status:** Built the application shell, calm light/dark design system (`ThemeMode.system` with single accent `#2B6CB0` in `lib/core/theme/app_theme.dart` and `lib/core/theme/app_spacing.dart`), side navigation (`AppSidebar` + `AppDestination` + `AppShell` with `AnimatedSwitcher` fade/slide transitions), six placeholder feature pages (`DashboardPage`, `CleanupPage`, `MediaReviewPage`, `UpdatesPage`, `AutomationPage`, `SettingsPage`), and a `960x640` minimum window size in `linux/runner/my_application.cc`.
+- **Reusable Widgets (`lib/core/widgets/`):**
+  - `AppCard` (`app_card.dart`)
+  - `StatTile` (`stat_tile.dart`)
+  - `PrimaryButton` (`primary_button.dart`)
+  - `EmptyState` (`empty_state.dart`)
+  - `AppProgressBar` (`app_progress_bar.dart`)
+- **Next:** Prompt 10 (local database).

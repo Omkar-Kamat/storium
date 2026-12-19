@@ -1,0 +1,101 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:storage_keeper/app/shell/app_destination.dart';
+import 'package:storage_keeper/app/shell/app_sidebar.dart';
+import 'package:storage_keeper/features/automation/ui/automation_page.dart';
+import 'package:storage_keeper/features/cleanup/ui/cleanup_page.dart';
+import 'package:storage_keeper/features/dashboard/ui/dashboard_page.dart';
+import 'package:storage_keeper/features/media_review/ui/media_review_page.dart';
+import 'package:storage_keeper/features/settings/ui/settings_page.dart';
+import 'package:storage_keeper/features/updates/ui/updates_page.dart';
+
+/// Main desktop application shell with side navigation and smooth page transitions.
+class AppShell extends StatefulWidget {
+  /// Creates the [AppShell].
+  const AppShell({
+    this.initialDestination = AppDestination.dashboard,
+    super.key,
+  });
+
+  /// Initial destination displayed when the shell mounts.
+  final AppDestination initialDestination;
+
+  @override
+  State<AppShell> createState() => _AppShellState();
+}
+
+class _AppShellState extends State<AppShell> {
+  late AppDestination _selectedDestination;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedDestination = widget.initialDestination;
+  }
+
+  Widget _buildPage(AppDestination destination) {
+    return switch (destination) {
+      AppDestination.dashboard => const DashboardPage(
+        key: ValueKey(AppDestination.dashboard),
+      ),
+      AppDestination.cleanup => const CleanupPage(
+        key: ValueKey(AppDestination.cleanup),
+      ),
+      AppDestination.mediaReview => const MediaReviewPage(
+        key: ValueKey(AppDestination.mediaReview),
+      ),
+      AppDestination.updates => const UpdatesPage(
+        key: ValueKey(AppDestination.updates),
+      ),
+      AppDestination.automation => const AutomationPage(
+        key: ValueKey(AppDestination.automation),
+      ),
+      AppDestination.settings => const SettingsPage(
+        key: ValueKey(AppDestination.settings),
+      ),
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          AppSidebar(
+            selectedDestination: _selectedDestination,
+            onDestinationSelected: (destination) {
+              if (destination == _selectedDestination) {
+                return;
+              }
+              setState(() {
+                _selectedDestination = destination;
+              });
+            },
+          ),
+          Expanded(
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 220),
+              switchInCurve: Curves.easeOutCubic,
+              switchOutCurve: Curves.easeInCubic,
+              transitionBuilder: (child, animation) {
+                final slideAnimation = Tween<Offset>(
+                  begin: const Offset(0, 0.015),
+                  end: Offset.zero,
+                ).animate(animation);
+
+                return FadeTransition(
+                  opacity: animation,
+                  child: SlideTransition(
+                    position: slideAnimation,
+                    child: child,
+                  ),
+                );
+              },
+              child: _buildPage(_selectedDestination),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
