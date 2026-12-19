@@ -63,3 +63,8 @@ lib/
 
 - **Status:** Configured and tested all four project MCP servers in `~/.gemini/config/mcp_config.json` (`dart` via `/home/rythm/flutter/bin/dart mcp-server`, `github` via `@modelcontextprotocol/server-github`, `filesystem` scoped strictly to `/home/rythm/Desktop/storium`, and `context7` at `https://mcp.context7.com/mcp`), added local secret patterns to `.gitignore`, and documented configurations, access scopes, minimum-privilege GitHub PAT instructions, and test results in `docs/MCP_SETUP.md`.
 - **Next:** Prompt 6 (workflows and skills).
+
+## Entry 6 — 2026-12-19
+
+- **Status:** Added five reusable workspace workflows in `.agents/workflows/` (`/new-feature`, `/review`, `/test`, `/handoff`, `/release`) and two project skills in `.agents/skills/` (`flutter-desktop-linux`, `safe-file-operations`), verified `flutter analyze` and `flutter test`, and committed as `chore: add workflows and skills`.
+- **Next:** Prompt 7 (agent roles).
