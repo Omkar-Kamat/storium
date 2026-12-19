@@ -17,7 +17,7 @@ void main() {
     final expectedDestinations = [
       ('Dashboard', 'Storage Overview'),
       ('Cleanup', 'Ready to scan for safe cleanup items'),
-      ('Media Review', 'No media folders selected'),
+      ('Media Review', 'Media index not configured'),
       ('Updates', 'Update checks not configured yet'),
       ('Automation', 'No automation rules active'),
       ('Settings', 'Preferences coming soon'),

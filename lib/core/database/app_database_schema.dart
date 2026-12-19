@@ -1,7 +1,7 @@
 /// SQLite schema definitions and table/column constants for Storium.
 abstract final class AppDatabaseSchema {
   /// Current SQLite schema version stored in `PRAGMA user_version`.
-  static const int currentVersion = 1;
+  static const int currentVersion = 2;
 
   /// Name of the action log table.
   static const String actionLogTable = 'action_log';
@@ -17,6 +17,9 @@ abstract final class AppDatabaseSchema {
 
   /// Name of the file scan cache table.
   static const String scanCacheTable = 'scan_cache';
+
+  /// Name of the media review library index table.
+  static const String mediaIndexTable = 'media_index';
 
   /// DDL statements executed when initializing schema version 1.
   static const List<String> createV1Statements = <String>[
@@ -85,5 +88,29 @@ abstract final class AppDatabaseSchema {
     'CREATE INDEX idx_scan_cache_category ON $scanCacheTable (category)',
     'CREATE INDEX idx_scan_cache_sha256 ON $scanCacheTable (sha256)',
     'CREATE INDEX idx_scan_cache_scanned_at ON $scanCacheTable (scanned_at DESC)',
+  ];
+
+  /// DDL statements executed when migrating to schema version 2.
+  static const List<String> createV2Statements = <String>[
+    '''
+    CREATE TABLE $mediaIndexTable (
+      path TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      folder TEXT NOT NULL,
+      media_type TEXT NOT NULL,
+      size_bytes INTEGER NOT NULL,
+      modified_at INTEGER NOT NULL,
+      date_taken INTEGER NOT NULL,
+      duration_ms INTEGER,
+      width INTEGER,
+      height INTEGER,
+      thumbnail_path TEXT,
+      preview_clip_path TEXT,
+      indexed_at INTEGER NOT NULL
+    )
+    ''',
+    'CREATE INDEX idx_media_index_type ON $mediaIndexTable (media_type)',
+    'CREATE INDEX idx_media_index_date_taken ON $mediaIndexTable (date_taken DESC)',
+    'CREATE INDEX idx_media_index_folder ON $mediaIndexTable (folder)',
   ];
 }

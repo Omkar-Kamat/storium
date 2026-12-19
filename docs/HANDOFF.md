@@ -144,3 +144,12 @@ lib/
   - **Verification:** `flutter analyze` (0 issues), `flutter test` (all 53 tests passing), and `flutter build linux --debug` succeeded.
 - **Phase Status:** Phase 2 is complete.
 - **Next:** Prompt 17 (media library).
+
+## Entry 16 — 2026-12-19
+
+- **Status:** Built the media library index (`SqliteMediaIndexRepository` with SQLite schema v2 `media_index` table, `MediaMetadataExtractor`, `MediaThumbnailGenerator`, `LocalMediaIndexService`, `MediaIndexService`, `media_models.dart`) and a virtualized verification grid (`MediaLibraryController`, `MediaReviewPage`, `MediaGridTile`, `MediaDetailDialog`, `MediaFoldersDialog`) on branch `feature/media-library`, wired into `AppShell`, `StorageKeeperApp`, and `lib/main.dart` (no swipe UI yet).
+  - **Indexing & Metadata:** Background isolate (`Isolate.spawn`) scans user-selected included folders while strictly skipping never-touch excluded folders (including nested subfolders), extracting date, size, type (`photo`/`video`/`audio`), duration, and dimensions via pure-Dart header parsers + `ffprobe`.
+  - **Thumbnails & Video Previews:** Generates and caches image thumbnails, representative video frames, and embedded audio cover art (falling back to a waveform icon when audio has no cover art) under `$XDG_CACHE_HOME/storage_keeper/media_thumbs/`, plus on-demand short video preview clips under `media_previews/`.
+  - **10,000-Item Grid Verification:** Virtualized `GridView.builder` with bounded LRU in-memory thumbnail cache (`maxCachedThumbnails = 240`), type filters, search, and sorting verified with 10,000 items.
+  - **Verification:** `flutter analyze` (0 issues), `flutter test` (all 59 tests passing), and `flutter build linux --debug` succeeded.
+- **Next:** Prompt 18 (swipe review).

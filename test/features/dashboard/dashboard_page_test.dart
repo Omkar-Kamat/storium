@@ -173,7 +173,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Sort my media'));
       await tester.pumpAndSettle();
-      expect(find.text('No media folders selected'), findsOneWidget);
+      expect(find.text('Media index not configured'), findsOneWidget);
     },
   );
 }

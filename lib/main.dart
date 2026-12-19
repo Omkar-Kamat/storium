@@ -11,12 +11,15 @@ import 'package:storage_keeper/features/cleanup/ui/duplicate_controller.dart';
 import 'package:storage_keeper/features/cleanup/ui/file_finder_controller.dart';
 import 'package:storage_keeper/features/dashboard/data/isolate_storage_scanner.dart';
 import 'package:storage_keeper/features/dashboard/ui/dashboard_controller.dart';
+import 'package:storage_keeper/features/media_review/data/local_media_index_service.dart';
+import 'package:storage_keeper/features/media_review/ui/media_library_controller.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
 
   final database = AppDatabase.open();
   final scanCacheRepository = SqliteScanCacheRepository(database);
+  final mediaIndexRepository = SqliteMediaIndexRepository(database);
   final settingsRepository = SqliteSettingsRepository(database);
   final trashIndexRepository = SqliteTrashIndexRepository(database);
   final actionLogRepository = SqliteActionLogRepository(database);
@@ -54,12 +57,21 @@ void main() {
     service: duplicateService,
   );
 
+  final mediaIndexService = LocalMediaIndexService(
+    repository: mediaIndexRepository,
+    settingsService: settingsService,
+  );
+  final mediaLibraryController = MediaLibraryController(
+    service: mediaIndexService,
+  );
+
   runApp(
     StorageKeeperApp(
       dashboardController: dashboardController,
       cleanupController: cleanupController,
       fileFinderController: fileFinderController,
       duplicateController: duplicateController,
+      mediaLibraryController: mediaLibraryController,
     ),
   );
 }

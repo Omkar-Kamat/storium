@@ -57,6 +57,11 @@ class AppDatabase {
             db.execute(statement);
           }
         }
+        if (currentVersion < 2) {
+          for (final statement in AppDatabaseSchema.createV2Statements) {
+            db.execute(statement);
+          }
+        }
         db.execute('PRAGMA user_version = ${AppDatabaseSchema.currentVersion}');
         db.execute('COMMIT');
       } catch (_) {
