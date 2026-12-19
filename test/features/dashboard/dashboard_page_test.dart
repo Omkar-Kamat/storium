@@ -161,7 +161,7 @@ void main() {
       // Three large action cards navigate to their respective destinations.
       await tester.tap(find.text('Clean now'));
       await tester.pumpAndSettle();
-      expect(find.text('Ready to scan for reclaimable space'), findsOneWidget);
+      expect(find.text('Ready to scan for safe cleanup items'), findsOneWidget);
 
       await tester.tap(find.text('Dashboard').first);
       await tester.pumpAndSettle();

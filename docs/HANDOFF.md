@@ -119,3 +119,8 @@ lib/
 
 - **Status:** Built the background isolate storage scanner (`IsolateStorageScanner`, `LinuxDiskSpaceProvider`, `ScanSnapshotAggregator`, `FileCategorizer`) and the Dashboard screen (`DashboardController`, `DashboardPage`, `CategoryBreakdownChart`, `BiggestFoldersCard`, `DashboardActionsRow`) on branch `feature/storage-dashboard`, wired to `AppShell`, `StorageKeeperApp`, and `lib/main.dart`. Added `ByteFormatter` and `ScanCacheRepository.getAll()` so cached scan results load instantaneously on reopen and refresh in the background with live progress and cooperative cancellation. Verified with `flutter analyze` (0 issues), `flutter test` (all 39 tests passing), and `flutter build linux --debug`.
 - **Next:** Prompt 14 (junk cleaner).
+
+## Entry 13 — 2026-12-19
+
+- **Status:** Built the Cleanup screen (`CleanupPage`, `CleanupController`, `CleanupCategoryCard`, `CleanupPreviewCard`, `CleanupResultCard`) and background-isolate `LocalCleanupService` (`CleanupService`, `CleanupCategory`, `CleanupItem`, `CleanupExecutionResult`, `CleanupUndoResult`) on branch `feature/junk-cleaner`, wired into `AppShell`, `StorageKeeperApp`, and `lib/main.dart`. Scans all seven categories (user caches, thumbnails cache, desktop trash, browser caches, old logs, leftover package downloads, and old crash reports) with plain-language explanations, sizes, an always-visible exact removal preview, a dry-run toggle, Safe Trash integration for home-directory items, `'Handled in the Updates phase'` notices for admin-required system categories, and a post-cleanup result card with space recovered and batch Undo. Verified with `flutter analyze` (0 issues), `flutter test` (all 43 tests passing), and `flutter build linux --debug`.
+- **Next:** Prompt 15 (large and old files).

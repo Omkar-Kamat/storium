@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:storage_keeper/app/shell/app_destination.dart';
 import 'package:storage_keeper/app/shell/app_sidebar.dart';
 import 'package:storage_keeper/features/automation/ui/automation_page.dart';
+import 'package:storage_keeper/features/cleanup/ui/cleanup_controller.dart';
 import 'package:storage_keeper/features/cleanup/ui/cleanup_page.dart';
 import 'package:storage_keeper/features/dashboard/ui/dashboard_controller.dart';
 import 'package:storage_keeper/features/dashboard/ui/dashboard_page.dart';
@@ -15,6 +16,7 @@ class AppShell extends StatefulWidget {
   const AppShell({
     this.initialDestination = AppDestination.dashboard,
     this.dashboardController,
+    this.cleanupController,
     super.key,
   });
 
@@ -23,6 +25,9 @@ class AppShell extends StatefulWidget {
 
   /// Optional controller shared with [DashboardPage].
   final DashboardController? dashboardController;
+
+  /// Optional controller shared with [CleanupPage].
+  final CleanupController? cleanupController;
 
   @override
   State<AppShell> createState() => _AppShellState();
@@ -55,8 +60,9 @@ class _AppShellState extends State<AppShell> {
         onUpdateNow: () => _selectDestination(AppDestination.updates),
         onSortMedia: () => _selectDestination(AppDestination.mediaReview),
       ),
-      AppDestination.cleanup => const CleanupPage(
-        key: ValueKey(AppDestination.cleanup),
+      AppDestination.cleanup => CleanupPage(
+        key: const ValueKey(AppDestination.cleanup),
+        controller: widget.cleanupController,
       ),
       AppDestination.mediaReview => const MediaReviewPage(
         key: ValueKey(AppDestination.mediaReview),

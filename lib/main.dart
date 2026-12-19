@@ -1,7 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:storage_keeper/app/app.dart';
 import 'package:storage_keeper/core/database/database.dart';
+import 'package:storage_keeper/core/services/safe_trash_service.dart';
 import 'package:storage_keeper/core/services/settings_service.dart';
+import 'package:storage_keeper/features/cleanup/data/local_cleanup_service.dart';
+import 'package:storage_keeper/features/cleanup/ui/cleanup_controller.dart';
 import 'package:storage_keeper/features/dashboard/data/isolate_storage_scanner.dart';
 import 'package:storage_keeper/features/dashboard/ui/dashboard_controller.dart';
 
@@ -11,7 +14,14 @@ void main() {
   final database = AppDatabase.open();
   final scanCacheRepository = SqliteScanCacheRepository(database);
   final settingsRepository = SqliteSettingsRepository(database);
+  final trashIndexRepository = SqliteTrashIndexRepository(database);
+  final actionLogRepository = SqliteActionLogRepository(database);
   final settingsService = DefaultSettingsService(settingsRepository);
+  final safeTrashService = DefaultSafeTrashService(
+    trashIndexRepository: trashIndexRepository,
+    actionLogRepository: actionLogRepository,
+    settingsService: settingsService,
+  );
 
   final storageScanner = IsolateStorageScanner(
     scanCacheRepository: scanCacheRepository,
@@ -19,5 +29,15 @@ void main() {
   );
   final dashboardController = DashboardController(scanner: storageScanner);
 
-  runApp(StorageKeeperApp(dashboardController: dashboardController));
+  final cleanupService = LocalCleanupService(
+    safeTrashService: safeTrashService,
+  );
+  final cleanupController = CleanupController(cleanupService: cleanupService);
+
+  runApp(
+    StorageKeeperApp(
+      dashboardController: dashboardController,
+      cleanupController: cleanupController,
+    ),
+  );
 }
