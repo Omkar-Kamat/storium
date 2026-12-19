@@ -53,3 +53,8 @@ lib/
 ```
 
 - **Next:** Prompt 4 (project rules).
+
+## Entry 4 — 2026-12-19
+
+- **Status:** Added permanent agent rules in `.agents/rules/project-rules.md` (with `trigger: always_on`) and mirrored them in `GEMINI.md` at the repository root, covering product summary & safety principles, layered architecture constraints, code style, definition of done, and agent process rules.
+- **Next:** Prompt 5 (MCP servers).
