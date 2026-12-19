@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:storage_keeper/app/shell/app_shell.dart';
 import 'package:storage_keeper/core/theme/app_theme.dart';
 import 'package:storage_keeper/features/cleanup/ui/cleanup_controller.dart';
+import 'package:storage_keeper/features/cleanup/ui/file_finder_controller.dart';
 import 'package:storage_keeper/features/dashboard/ui/dashboard_controller.dart';
 
 /// Root widget for the Storage Keeper desktop application.
@@ -11,6 +12,7 @@ class StorageKeeperApp extends StatelessWidget {
     this.themeMode = ThemeMode.system,
     this.dashboardController,
     this.cleanupController,
+    this.fileFinderController,
     super.key,
   });
 
@@ -23,6 +25,9 @@ class StorageKeeperApp extends StatelessWidget {
   /// Optional controller wired to the Cleanup screen.
   final CleanupController? cleanupController;
 
+  /// Optional controller wired to the Biggest & Forgotten files tools.
+  final FileFinderController? fileFinderController;
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
@@ -34,6 +39,7 @@ class StorageKeeperApp extends StatelessWidget {
       home: AppShell(
         dashboardController: dashboardController,
         cleanupController: cleanupController,
+        fileFinderController: fileFinderController,
       ),
     );
   }

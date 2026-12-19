@@ -124,3 +124,12 @@ lib/
 
 - **Status:** Built the Cleanup screen (`CleanupPage`, `CleanupController`, `CleanupCategoryCard`, `CleanupPreviewCard`, `CleanupResultCard`) and background-isolate `LocalCleanupService` (`CleanupService`, `CleanupCategory`, `CleanupItem`, `CleanupExecutionResult`, `CleanupUndoResult`) on branch `feature/junk-cleaner`, wired into `AppShell`, `StorageKeeperApp`, and `lib/main.dart`. Scans all seven categories (user caches, thumbnails cache, desktop trash, browser caches, old logs, leftover package downloads, and old crash reports) with plain-language explanations, sizes, an always-visible exact removal preview, a dry-run toggle, Safe Trash integration for home-directory items, `'Handled in the Updates phase'` notices for admin-required system categories, and a post-cleanup result card with space recovered and batch Undo. Verified with `flutter analyze` (0 issues), `flutter test` (all 43 tests passing), and `flutter build linux --debug`.
 - **Next:** Prompt 15 (large and old files).
+
+## Entry 14 — 2026-12-19
+
+- **Status:** Added **Biggest Files** and **Forgotten Files** tools to the Cleanup screen (`CleanupPage`, `FileFinderController`, `FileFinderView`, `FilePreviewPanel`, `FileFinderService`, `LocalFileFinderService`, and `file_finder_models.dart`) on branch `feature/large-and-old-files`, wired into `AppShell`, `StorageKeeperApp`, and `lib/main.dart`.
+  - **Biggest Files:** Background-isolate file scanner, sortable list (`Size`, `Name`, `Type`, `Folder`, `Modified`, `Last opened`, asc/desc), filters by storage type and folder, inline image/text preview panel, and one-click `Show in folder` (`xdg-open`).
+  - **Forgotten Files:** Configurable inactivity period (`30 days`, `90 days`, `6 months`, `1 year`, `2 years`) for files not opened or changed, plus heuristic detection for already-used installers and archives (extracted sibling folder/file, post-modification access, or aged `Downloads` packages).
+  - **Performance & Safety:** Fixed-extent virtualized `ListView.builder` (`itemExtent: 64`) and cached controller filtering/sorting verified with 20,000+ rows; explicit confirmation dialog before moving selected files to `SafeTrashService` with post-move `CleanupResultCard` and batch `Undo`.
+  - **Verification:** `flutter analyze` (0 issues), `flutter test` (all 49 tests passing), and `flutter build linux --debug` succeeded.
+- **Next:** Prompt 16 (duplicates).
