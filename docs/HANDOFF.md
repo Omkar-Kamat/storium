@@ -95,3 +95,8 @@ lib/
   - `settings`: `key` (PK), `value`, `value_type`, `updated_at`
   - `scan_cache`: `path` (PK), `size_bytes`, `modified_at`, `category`, `sha256`, `scanned_at`
 - **Next:** Prompt 11 (sandbox data).
+
+## Entry 10 — 2026-12-19
+
+- **Status:** Added deterministic developer sandbox generator [`tool/sandbox.py`](../tool/sandbox.py) and one-step reset script [`tool/reset_sandbox.sh`](../tool/reset_sandbox.sh) targeting `~/StorageKeeperSandbox` (505 files across 2020–2026: 300 PNG images including unique, exact duplicates, resized copies, and blurry images; 20 FFmpeg videos; 30 audio clips; 100 PDFs/documents; 10 old installer stubs; and 45 messy `Downloads/` files). Documented usage in `docs/SANDBOX.md` and added the mandatory rule to `GEMINI.md` and `.agents/rules/project-rules.md` that all manual testing uses `~/StorageKeeperSandbox` only.
+- **Next:** Prompt 12 (Safe Trash).

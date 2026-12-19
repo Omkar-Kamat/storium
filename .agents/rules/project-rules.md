@@ -43,3 +43,4 @@ A task is not complete until all four checks are satisfied:
 - **Plan first:** Always produce a short, clear plan before editing files or running implementation commands.
 - **Ask before adding packages:** Never add a new Dart/Flutter dependency to `pubspec.yaml` or install a system package without asking the user first.
 - **Sandbox safety:** Never run destructive commands (e.g., `rm`, `mv`, `chmod`, `dd`, or file-modifying scripts) outside the repository / designated sandbox folder.
+- **Manual testing in sandbox only:** All manual testing of file scanning, cleanup, sorting, or deletion must target `~/StorageKeeperSandbox` only — never real user directories (`~/Pictures`, `~/Documents`, `~/Downloads`, etc.). Reset it anytime with `./tool/reset_sandbox.sh`.
