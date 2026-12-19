@@ -68,3 +68,8 @@ lib/
 
 - **Status:** Added five reusable workspace workflows in `.agents/workflows/` (`/new-feature`, `/review`, `/test`, `/handoff`, `/release`) and two project skills in `.agents/skills/` (`flutter-desktop-linux`, `safe-file-operations`), verified `flutter analyze` and `flutter test`, and committed as `chore: add workflows and skills`.
 - **Next:** Prompt 7 (agent roles).
+
+## Entry 7 — 2026-12-19
+
+- **Status:** Defined five specialized agent roles (`Planner`, `Builder`, `Tester`, `Reviewer`, `Safety Auditor`) in `docs/AGENTS.md` with purpose, allowed actions, prohibitions, and ready-to-paste starter prompts, plus instructions for running `Builder` and `Tester` in parallel in the Agent Manager without file conflicts.
+- **Next:** Prompt 8 (continuous integration).
