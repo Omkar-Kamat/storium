@@ -84,3 +84,14 @@ lib/
   - `EmptyState` (`empty_state.dart`)
   - `AppProgressBar` (`app_progress_bar.dart`)
 - **Next:** Prompt 10 (local database).
+
+## Entry 9 — 2026-12-19
+
+- **Status:** Added local SQLite persistence (`sqlite3` package via pure Dart FFI) on branch `feature/local-database`, storing the database in the user's standard Linux app data directory (`$XDG_DATA_HOME/storage_keeper/storage_keeper.db` or `~/.local/share/storage_keeper/storage_keeper.db` via `AppDataPathResolver`), with `AppDatabase`, typed `SettingsService` (`DefaultSettingsService`), abstract repository interfaces + SQLite implementations for all 5 tables, and unit tests using `:memory:` databases (`flutter analyze` clean, all 13 tests passing).
+- **Database Schema (v1, `PRAGMA foreign_keys = ON`):**
+  - `action_log`: `id`, `action_type`, `target_path`, `destination_path`, `undo_data`, `status`, `created_at`, `undone_at`
+  - `trash_index`: `id`, `original_path`, `holding_path` (unique), `size_bytes`, `deleted_at`, `expires_at`, `restored_at`, `action_log_id` (FK -> `action_log.id`)
+  - `rules`: `id`, `name`, `rule_type`, `pattern`, `action`, `destination`, `is_enabled`, `priority`, `created_at`, `updated_at`
+  - `settings`: `key` (PK), `value`, `value_type`, `updated_at`
+  - `scan_cache`: `path` (PK), `size_bytes`, `modified_at`, `category`, `sha256`, `scanned_at`
+- **Next:** Prompt 11 (sandbox data).
