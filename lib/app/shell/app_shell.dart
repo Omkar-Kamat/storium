@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:storage_keeper/app/shell/app_destination.dart';
 import 'package:storage_keeper/app/shell/app_sidebar.dart';
@@ -212,44 +213,63 @@ class _AppShellState extends State<AppShell> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      body: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          AppSidebar(
-            selectedDestination: _selectedDestination,
-            onDestinationSelected: (destination) {
-              if (destination == _selectedDestination) {
-                return;
-              }
-              setState(() {
-                _selectedDestination = destination;
-              });
-            },
-          ),
-          Expanded(
-            child: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 220),
-              switchInCurve: Curves.easeOutCubic,
-              switchOutCurve: Curves.easeInCubic,
-              transitionBuilder: (child, animation) {
-                final slideAnimation = Tween<Offset>(
-                  begin: const Offset(0, 0.015),
-                  end: Offset.zero,
-                ).animate(animation);
+    const numberKeys = <LogicalKeyboardKey>[
+      LogicalKeyboardKey.digit1,
+      LogicalKeyboardKey.digit2,
+      LogicalKeyboardKey.digit3,
+      LogicalKeyboardKey.digit4,
+      LogicalKeyboardKey.digit5,
+      LogicalKeyboardKey.digit6,
+      LogicalKeyboardKey.digit7,
+      LogicalKeyboardKey.digit8,
+    ];
+    final bindings = <ShortcutActivator, VoidCallback>{
+      for (var i = 0; i < AppDestination.values.length && i < numberKeys.length; i++)
+        SingleActivator(numberKeys[i], alt: true): () =>
+            _selectDestination(AppDestination.values[i]),
+    };
 
-                return FadeTransition(
-                  opacity: animation,
-                  child: SlideTransition(
-                    position: slideAnimation,
-                    child: child,
+    return CallbackShortcuts(
+      bindings: bindings,
+      child: FocusTraversalGroup(
+        policy: ReadingOrderTraversalPolicy(),
+        child: Scaffold(
+          body: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              FocusTraversalGroup(
+                child: AppSidebar(
+                  selectedDestination: _selectedDestination,
+                  onDestinationSelected: _selectDestination,
+                ),
+              ),
+              Expanded(
+                child: FocusTraversalGroup(
+                  child: AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 220),
+                    switchInCurve: Curves.easeOutCubic,
+                    switchOutCurve: Curves.easeInCubic,
+                    transitionBuilder: (child, animation) {
+                      final slideAnimation = Tween<Offset>(
+                        begin: const Offset(0, 0.015),
+                        end: Offset.zero,
+                      ).animate(animation);
+
+                      return FadeTransition(
+                        opacity: animation,
+                        child: SlideTransition(
+                          position: slideAnimation,
+                          child: child,
+                        ),
+                      );
+                    },
+                    child: _buildPage(_selectedDestination),
                   ),
-                );
-              },
-              child: _buildPage(_selectedDestination),
-            ),
+                ),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }

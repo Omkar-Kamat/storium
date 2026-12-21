@@ -182,7 +182,9 @@ class _DocumentsOrganizerViewState extends State<DocumentsOrganizerView> {
                                   padding: const EdgeInsets.all(AppSpacing.md),
                                   child: ListView.builder(
                                     itemCount: items.length,
-                                    itemExtent: 64,
+                                    itemExtent: MediaQuery.textScalerOf(context)
+                                        .scale(64)
+                                        .clamp(64.0, 144.0),
                                     itemBuilder: (context, index) {
                                       final item = items[index];
                                       final selected =

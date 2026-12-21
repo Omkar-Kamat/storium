@@ -292,6 +292,8 @@ class FileFinderView extends StatelessWidget {
       );
     }
 
+    final scaledItemExtent =
+        MediaQuery.textScalerOf(context).scale(64).clamp(64.0, 144.0);
     return Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -300,7 +302,7 @@ class FileFinderView extends StatelessWidget {
             clipBehavior: Clip.antiAlias,
             child: ListView.builder(
               itemCount: visibleFiles.length,
-              itemExtent: 64,
+              itemExtent: scaledItemExtent,
               itemBuilder: (context, index) {
                 final item = visibleFiles[index];
                 final isSelected = controller.isSelected(item.path);
