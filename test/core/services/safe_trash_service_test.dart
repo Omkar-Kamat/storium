@@ -66,6 +66,20 @@ class _FaultInjectingFileSystem implements SafeTrashFileSystem {
   Future<int> fileSize(String path) => _inner.fileSize(path);
 
   @override
+  Future<int> directorySize(String path) => _inner.directorySize(path);
+
+  @override
+  Future<void> copyDirectory(String sourcePath, String destinationPath) =>
+      _inner.copyDirectory(sourcePath, destinationPath);
+
+  @override
+  Future<bool> verifyDirectoryIdentical(String firstPath, String secondPath) =>
+      _inner.verifyDirectoryIdentical(firstPath, secondPath);
+
+  @override
+  Future<void> deleteDirectory(String path) => _inner.deleteDirectory(path);
+
+  @override
   Future<void> rename(String sourcePath, String destinationPath) {
     final error = renameError;
     if (error != null && !sourcePath.contains('.staging.')) {
@@ -231,23 +245,24 @@ void main() {
       expect(await actionLogRepo.getRecent(), isEmpty);
     });
 
-    test('throws unsupportedEntity for directories without modifying them',
+    test('moves directories to holding with custom retention and restores them',
         () async {
-      final dir = Directory('${workDir.path}/my_folder')..createSync();
+      final dir = Directory('${workDir.path}/build')..createSync();
+      File('${dir.path}/app.bin').writeAsBytesSync(<int>[1, 2, 3, 4, 5]);
+      final devDays = await service.getDevArtifactRetentionDays();
+      expect(devDays, 7);
 
-      await expectLater(
-        () => service.moveToHolding(dir.path),
-        throwsA(
-          isA<SafeTrashException>().having(
-            (e) => e.code,
-            'code',
-            SafeTrashErrorCode.unsupportedEntity,
-          ),
-        ),
-      );
+      final entry = await service.moveToHolding(dir.path, retentionDays: devDays);
 
+      expect(dir.existsSync(), isFalse);
+      expect(Directory(entry.holdingPath).existsSync(), isTrue);
+      expect(entry.sizeBytes, 5);
+      expect(entry.expiresAt.difference(entry.deletedAt).inDays, 7);
+
+      final restored = await service.restore(entry);
+      expect(restored.status, RestoreStatus.restored);
       expect(dir.existsSync(), isTrue);
-      expect(await trashRepo.getActive(), isEmpty);
+      expect(File('${dir.path}/app.bin').readAsBytesSync(), <int>[1, 2, 3, 4, 5]);
     });
   });
 

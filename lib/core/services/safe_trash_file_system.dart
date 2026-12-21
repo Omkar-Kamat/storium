@@ -16,6 +16,9 @@ abstract interface class SafeTrashFileSystem {
   /// Returns the size in bytes of the file at [path].
   Future<int> fileSize(String path);
 
+  /// Returns the recursive size in bytes of the directory at [path].
+  Future<int> directorySize(String path);
+
   /// Ensures [path] exists as a directory, creating parents recursively.
   Future<void> ensureDirectory(String path);
 
@@ -25,11 +28,21 @@ abstract interface class SafeTrashFileSystem {
   /// Copies the file at [sourcePath] to [destinationPath].
   Future<void> copyFile(String sourcePath, String destinationPath);
 
+  /// Recursively copies the directory at [sourcePath] to [destinationPath].
+  Future<void> copyDirectory(String sourcePath, String destinationPath);
+
   /// Verifies that [firstPath] and [secondPath] have identical byte contents.
   Future<bool> verifyIdentical(String firstPath, String secondPath);
 
+  /// Verifies that directories [firstPath] and [secondPath] contain identical
+  /// regular files and sizes.
+  Future<bool> verifyDirectoryIdentical(String firstPath, String secondPath);
+
   /// Deletes the file at [path].
   Future<void> deleteFile(String path);
+
+  /// Recursively deletes the directory at [path].
+  Future<void> deleteDirectory(String path);
 
   /// Returns available free bytes on the filesystem containing [directoryPath],
   /// or `null` if free space cannot be determined.
@@ -61,6 +74,22 @@ class LocalSafeTrashFileSystem implements SafeTrashFileSystem {
   }
 
   @override
+  Future<int> directorySize(String path) async {
+    var total = 0;
+    final dir = Directory(path);
+    await for (final entity in dir.list(recursive: true, followLinks: false)) {
+      if (entity is File) {
+        try {
+          total += await entity.length();
+        } on FileSystemException {
+          // Ignore transient files disappearing during traversal.
+        }
+      }
+    }
+    return total;
+  }
+
+  @override
   Future<void> ensureDirectory(String path) async {
     final dir = Directory(path);
     if (!await dir.exists()) {
@@ -70,12 +99,32 @@ class LocalSafeTrashFileSystem implements SafeTrashFileSystem {
 
   @override
   Future<void> rename(String sourcePath, String destinationPath) async {
+    final type = await entityType(sourcePath);
+    if (type == FileSystemEntityType.directory) {
+      await Directory(sourcePath).rename(destinationPath);
+      return;
+    }
     await File(sourcePath).rename(destinationPath);
   }
 
   @override
   Future<void> copyFile(String sourcePath, String destinationPath) async {
     await File(sourcePath).copy(destinationPath);
+  }
+
+  @override
+  Future<void> copyDirectory(String sourcePath, String destinationPath) async {
+    await ensureDirectory(destinationPath);
+    final source = Directory(sourcePath);
+    await for (final entity in source.list(followLinks: false)) {
+      final name = _baseName(entity.path);
+      final target = _joinPaths(destinationPath, name);
+      if (entity is Directory) {
+        await copyDirectory(entity.path, target);
+      } else if (entity is File) {
+        await entity.copy(target);
+      }
+    }
   }
 
   @override
@@ -121,8 +170,67 @@ class LocalSafeTrashFileSystem implements SafeTrashFileSystem {
   }
 
   @override
+  Future<bool> verifyDirectoryIdentical(
+    String firstPath,
+    String secondPath,
+  ) async {
+    final firstDir = Directory(firstPath);
+    final secondDir = Directory(secondPath);
+    if (!await firstDir.exists() || !await secondDir.exists()) {
+      return false;
+    }
+
+    final firstFiles = await _collectRelativeFileSizes(firstPath);
+    final secondFiles = await _collectRelativeFileSizes(secondPath);
+    if (firstFiles.length != secondFiles.length) {
+      return false;
+    }
+    for (final entry in firstFiles.entries) {
+      if (secondFiles[entry.key] != entry.value) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  @override
   Future<void> deleteFile(String path) async {
     await File(path).delete();
+  }
+
+  @override
+  Future<void> deleteDirectory(String path) async {
+    await Directory(path).delete(recursive: true);
+  }
+
+  static Future<Map<String, int>> _collectRelativeFileSizes(String root) async {
+    final result = <String, int>{};
+    final normalizedRoot = root.endsWith('/') && root.length > 1
+        ? root.substring(0, root.length - 1)
+        : root;
+    final prefixLen = normalizedRoot.length + 1;
+    await for (final entity in Directory(normalizedRoot)
+        .list(recursive: true, followLinks: false)) {
+      if (entity is File) {
+        final rel = entity.path.length > prefixLen
+            ? entity.path.substring(prefixLen)
+            : entity.path;
+        result[rel] = await entity.length();
+      }
+    }
+    return result;
+  }
+
+  static String _baseName(String path) {
+    final idx = path.lastIndexOf('/');
+    return idx < 0 ? path : path.substring(idx + 1);
+  }
+
+  static String _joinPaths(String left, String right) {
+    if (left.endsWith('/')) {
+      return '$left$right';
+    }
+    return '$left/$right';
   }
 
   @override

@@ -152,26 +152,57 @@ class _SettingsPageState extends State<SettingsPage> {
                 title: 'Safe Trash Retention',
                 subtitle:
                     'Trashed files are held locally for recovery before automatic expiry.',
-                child: Row(
+                child: Column(
                   children: [
-                    const Expanded(
-                      child: Text('Keep trashed items for'),
+                    Row(
+                      children: [
+                        const Expanded(
+                          child: Text('Keep trashed items for'),
+                        ),
+                        DropdownButton<int>(
+                          value:
+                              _retentionOptions.contains(controller.retentionDays)
+                                  ? controller.retentionDays
+                                  : 30,
+                          onChanged: (value) {
+                            if (value != null) {
+                              controller.setRetentionDays(value);
+                            }
+                          },
+                          items: [
+                            for (final days in _retentionOptions)
+                              DropdownMenuItem<int>(
+                                value: days,
+                                child: Text('$days days'),
+                              ),
+                          ],
+                        ),
+                      ],
                     ),
-                    DropdownButton<int>(
-                      value: _retentionOptions.contains(controller.retentionDays)
-                          ? controller.retentionDays
-                          : 30,
-                      onChanged: (value) {
-                        if (value != null) {
-                          controller.setRetentionDays(value);
-                        }
-                      },
-                      items: [
-                        for (final days in _retentionOptions)
-                          DropdownMenuItem<int>(
-                            value: days,
-                            child: Text('$days days'),
-                          ),
+                    const SizedBox(height: AppSpacing.sm),
+                    Row(
+                      children: [
+                        const Expanded(
+                          child: Text('Keep developer artifacts for'),
+                        ),
+                        DropdownButton<int>(
+                          value: const <int>[3, 7, 14, 30]
+                                  .contains(controller.devArtifactRetentionDays)
+                              ? controller.devArtifactRetentionDays
+                              : 7,
+                          onChanged: (value) {
+                            if (value != null) {
+                              controller.setDevArtifactRetentionDays(value);
+                            }
+                          },
+                          items: [
+                            for (final days in const <int>[3, 7, 14, 30])
+                              DropdownMenuItem<int>(
+                                value: days,
+                                child: Text('$days days'),
+                              ),
+                          ],
+                        ),
                       ],
                     ),
                   ],

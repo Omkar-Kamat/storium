@@ -20,6 +20,7 @@ class SettingsController extends ChangeNotifier {
   bool _trayEnabled = true;
   bool _startMinimized = false;
   int _retentionDays = 30;
+  int _devArtifactRetentionDays = 7;
   bool _isLoading = false;
   bool _hasLoaded = false;
   String? _statusMessage;
@@ -35,6 +36,9 @@ class SettingsController extends ChangeNotifier {
 
   /// Safe Trash retention period in days.
   int get retentionDays => _retentionDays;
+
+  /// Shorter Safe Trash retention period in days for developer artifacts.
+  int get devArtifactRetentionDays => _devArtifactRetentionDays;
 
   /// Whether preferences are currently loading.
   bool get isLoading => _isLoading;
@@ -63,6 +67,8 @@ class SettingsController extends ChangeNotifier {
       _startMinimized = await _trayService.getStartMinimized();
       if (_safeTrashService != null) {
         _retentionDays = await _safeTrashService.getRetentionDays();
+        _devArtifactRetentionDays =
+            await _safeTrashService.getDevArtifactRetentionDays();
       }
       _hasLoaded = true;
     } finally {
@@ -100,6 +106,13 @@ class SettingsController extends ChangeNotifier {
     _retentionDays = days;
     notifyListeners();
     await _safeTrashService?.setRetentionDays(days);
+  }
+
+  /// Updates the shorter Safe Trash retention period for developer artifacts.
+  Future<void> setDevArtifactRetentionDays(int days) async {
+    _devArtifactRetentionDays = days;
+    notifyListeners();
+    await _safeTrashService?.setDevArtifactRetentionDays(days);
   }
 
   /// Dispatches a sample weekly review notification to verify desktop delivery.

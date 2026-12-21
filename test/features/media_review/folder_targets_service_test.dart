@@ -400,6 +400,22 @@ class _FakeMoveFileSystem implements SafeTrashFileSystem {
   Future<int> fileSize(String path) async => existingFiles[path] ?? 0;
 
   @override
+  Future<int> directorySize(String path) async => 0;
+
+  @override
+  Future<void> copyDirectory(String sourcePath, String destinationPath) async {}
+
+  @override
+  Future<bool> verifyDirectoryIdentical(
+    String firstPath,
+    String secondPath,
+  ) async =>
+      false;
+
+  @override
+  Future<void> deleteDirectory(String path) async {}
+
+  @override
   Future<void> rename(String sourcePath, String destinationPath) async {
     if (throwExdevOnRename && !sourcePath.contains('.storium_move_')) {
       throw FileSystemException(

@@ -3,19 +3,29 @@ import 'package:storage_keeper/core/theme/app_spacing.dart';
 import 'package:storage_keeper/core/utils/byte_formatter.dart';
 import 'package:storage_keeper/core/widgets/widgets.dart';
 import 'package:storage_keeper/features/developer/domain/developer_models.dart';
+import 'package:storage_keeper/features/developer/ui/developer_cache_controller.dart';
+import 'package:storage_keeper/features/developer/ui/developer_cache_view.dart';
 import 'package:storage_keeper/features/developer/ui/developer_controller.dart';
 import 'package:storage_keeper/features/developer/ui/repo_card.dart';
 
-/// Read-only Developer screen that discovers and inspects local Git repositories.
+/// Active tab inside [DeveloperPage].
+enum _DeveloperTab { repositories, cacheCleaner }
+
+/// Developer screen that inspects local Git repositories and reclaims space
+/// from regenerable build/dependency folders and global caches.
 class DeveloperPage extends StatefulWidget {
   /// Creates a [DeveloperPage].
   const DeveloperPage({
     this.controller,
+    this.cacheController,
     super.key,
   });
 
   /// Controller managing scan folders, filters, and repository state.
   final DeveloperController? controller;
+
+  /// Optional controller for the Cache & Build Cleaner tab.
+  final DeveloperCacheController? cacheController;
 
   @override
   State<DeveloperPage> createState() => _DeveloperPageState();
@@ -23,11 +33,13 @@ class DeveloperPage extends StatefulWidget {
 
 class _DeveloperPageState extends State<DeveloperPage> {
   final TextEditingController _searchController = TextEditingController();
+  _DeveloperTab _activeTab = _DeveloperTab.repositories;
 
   @override
   void initState() {
     super.initState();
     widget.controller?.initialize();
+    widget.cacheController?.initialize();
   }
 
   @override
@@ -35,6 +47,9 @@ class _DeveloperPageState extends State<DeveloperPage> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
       widget.controller?.initialize();
+    }
+    if (oldWidget.cacheController != widget.cacheController) {
+      widget.cacheController?.initialize();
     }
   }
 
@@ -150,35 +165,75 @@ class _DeveloperPageState extends State<DeveloperPage> {
                 ],
               ),
               const SizedBox(height: AppSpacing.md),
-              _ScanFoldersBar(controller: controller),
-              if (controller.errorMessage != null) ...[
-                const SizedBox(height: AppSpacing.sm),
-                Text(
-                  controller.errorMessage!,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: colorScheme.error,
+              if (widget.cacheController != null) ...[
+                SegmentedButton<_DeveloperTab>(
+                  segments: const [
+                    ButtonSegment<_DeveloperTab>(
+                      value: _DeveloperTab.repositories,
+                      icon: Icon(Icons.source_outlined),
+                      label: Text('Repositories'),
+                    ),
+                    ButtonSegment<_DeveloperTab>(
+                      value: _DeveloperTab.cacheCleaner,
+                      icon: Icon(Icons.cleaning_services_outlined),
+                      label: Text('Cache & Build Cleaner'),
+                    ),
+                  ],
+                  selected: <_DeveloperTab>{_activeTab},
+                  onSelectionChanged: (selection) {
+                    final next = selection.first;
+                    setState(() => _activeTab = next);
+                    final cache = widget.cacheController;
+                    if (next == _DeveloperTab.cacheCleaner &&
+                        cache != null &&
+                        cache.projectArtifacts.isEmpty &&
+                        cache.globalCaches.isEmpty &&
+                        !cache.isScanning) {
+                      cache.scanAll(allRepos);
+                    }
+                  },
+                ),
+                const SizedBox(height: AppSpacing.md),
+              ],
+              if (_activeTab == _DeveloperTab.cacheCleaner &&
+                  widget.cacheController != null)
+                Expanded(
+                  child: DeveloperCacheView(
+                    controller: widget.cacheController!,
+                    repositories: allRepos,
+                  ),
+                )
+              else ...[
+                _ScanFoldersBar(controller: controller),
+                if (controller.errorMessage != null) ...[
+                  const SizedBox(height: AppSpacing.sm),
+                  Text(
+                    controller.errorMessage!,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: colorScheme.error,
+                    ),
+                  ),
+                ],
+                if (controller.isScanning && controller.progress != null) ...[
+                  const SizedBox(height: AppSpacing.md),
+                  _ScanProgressBanner(progress: controller.progress!),
+                ],
+                const SizedBox(height: AppSpacing.md),
+                _SummaryStrip(controller: controller),
+                const SizedBox(height: AppSpacing.md),
+                _FilterToolbar(
+                  controller: controller,
+                  searchController: _searchController,
+                ),
+                const SizedBox(height: AppSpacing.md),
+                Expanded(
+                  child: _buildBody(
+                    controller: controller,
+                    allRepos: allRepos,
+                    filteredRepos: repos,
                   ),
                 ),
               ],
-              if (controller.isScanning && controller.progress != null) ...[
-                const SizedBox(height: AppSpacing.md),
-                _ScanProgressBanner(progress: controller.progress!),
-              ],
-              const SizedBox(height: AppSpacing.md),
-              _SummaryStrip(controller: controller),
-              const SizedBox(height: AppSpacing.md),
-              _FilterToolbar(
-                controller: controller,
-                searchController: _searchController,
-              ),
-              const SizedBox(height: AppSpacing.md),
-              Expanded(
-                child: _buildBody(
-                  controller: controller,
-                  allRepos: allRepos,
-                  filteredRepos: repos,
-                ),
-              ),
             ],
           ),
         );

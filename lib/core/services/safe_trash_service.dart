@@ -22,6 +22,14 @@ abstract interface class SafeTrashService {
   /// Default number of days items remain in holding before expiry.
   static const int defaultRetentionDays = 30;
 
+  /// Settings key storing the shorter retention period in days for developer
+  /// regenerable artifacts.
+  static const String devArtifactRetentionDaysSettingKey =
+      'dev_artifact_trash_retention_days';
+
+  /// Default number of days developer artifacts remain in holding before expiry.
+  static const int defaultDevArtifactRetentionDays = 7;
+
   /// Absolute path to the app's recoverable holding directory.
   Future<String> get holdingDirectoryPath;
 
@@ -31,10 +39,19 @@ abstract interface class SafeTrashService {
   /// Updates the retention period in days (must be at least 1).
   Future<void> setRetentionDays(int days);
 
-  /// Moves [filePath] into the app's holding area, records its original
-  /// location and expiry in `trash_index`, and logs a `trash` entry in
-  /// `action_log`.
-  Future<TrashIndexEntry> moveToHolding(String filePath);
+  /// Returns the configured retention period in days for developer artifacts
+  /// (defaults to 7).
+  Future<int> getDevArtifactRetentionDays();
+
+  /// Updates the retention period in days for developer artifacts (must be >= 1).
+  Future<void> setDevArtifactRetentionDays(int days);
+
+  /// Moves [filePath] (regular file or directory) into the app's holding area,
+  /// records its original location and expiry in `trash_index`, and logs a
+  /// `trash` entry in `action_log`.
+  ///
+  /// When [retentionDays] is provided, overrides the default retention period.
+  Future<TrashIndexEntry> moveToHolding(String filePath, {int? retentionDays});
 
   /// Restores [item] from holding back to its original path, or to
   /// [destinationPath] if provided.
@@ -135,17 +152,51 @@ class DefaultSafeTrashService implements SafeTrashService {
   }
 
   @override
+  Future<int> getDevArtifactRetentionDays() async {
+    final stored = await settingsService.getInt(
+      SafeTrashService.devArtifactRetentionDaysSettingKey,
+    );
+    if (stored == null || stored < 1) {
+      return SafeTrashService.defaultDevArtifactRetentionDays;
+    }
+    return stored;
+  }
+
+  @override
+  Future<void> setDevArtifactRetentionDays(int days) {
+    if (days < 1) {
+      throw SafeTrashException(
+        SafeTrashErrorCode.invalidArgument,
+        'Developer artifact retention period must be at least 1 day (got $days).',
+      );
+    }
+    return settingsService.setInt(
+      SafeTrashService.devArtifactRetentionDaysSettingKey,
+      days,
+    );
+  }
+
+  @override
   Future<List<TrashIndexEntry>> listActive() {
     return trashIndexRepository.getActive();
   }
 
   @override
-  Future<TrashIndexEntry> moveToHolding(String filePath) async {
+  Future<TrashIndexEntry> moveToHolding(
+    String filePath, {
+    int? retentionDays,
+  }) async {
     final trimmedPath = filePath.trim();
     if (trimmedPath.isEmpty) {
       throw const SafeTrashException(
         SafeTrashErrorCode.invalidArgument,
         'File path must not be empty.',
+      );
+    }
+    if (retentionDays != null && retentionDays < 1) {
+      throw SafeTrashException(
+        SafeTrashErrorCode.invalidArgument,
+        'Retention period must be at least 1 day (got $retentionDays).',
       );
     }
 
@@ -157,21 +208,24 @@ class DefaultSafeTrashService implements SafeTrashService {
         path: trimmedPath,
       );
     }
-    if (entityType != FileSystemEntityType.file) {
+    final isDirectory = entityType == FileSystemEntityType.directory;
+    if (entityType != FileSystemEntityType.file && !isDirectory) {
       throw SafeTrashException(
         SafeTrashErrorCode.unsupportedEntity,
-        'Only regular files can be moved to holding (found ${entityType.toString()}).',
+        'Only regular files or directories can be moved to holding (found ${entityType.toString()}).',
         path: trimmedPath,
       );
     }
 
     final int sizeBytes;
     try {
-      sizeBytes = await _fileSystem.fileSize(trimmedPath);
+      sizeBytes = isDirectory
+          ? await _fileSystem.directorySize(trimmedPath)
+          : await _fileSystem.fileSize(trimmedPath);
     } on FileSystemException catch (error) {
       throw _mapFileSystemException(
         error,
-        fallbackMessage: 'Failed to read file size before moving to holding.',
+        fallbackMessage: 'Failed to read size before moving to holding.',
         path: trimmedPath,
       );
     }
@@ -217,11 +271,12 @@ class DefaultSafeTrashService implements SafeTrashService {
         destinationPath: holdingPath,
         destinationDir: holdingDir,
         expectedBytes: sizeBytes,
+        isDirectory: isDirectory,
       );
       fileMoved = true;
 
-      final retentionDays = await getRetentionDays();
-      final expiresAt = now.add(Duration(days: retentionDays));
+      final effectiveRetentionDays = retentionDays ?? await getRetentionDays();
+      final expiresAt = now.add(Duration(days: effectiveRetentionDays));
 
       final insertedTrash = await trashIndexRepository.insert(
         TrashIndexEntry(
@@ -255,6 +310,7 @@ class DefaultSafeTrashService implements SafeTrashService {
           toPath: trimmedPath,
           destinationDir: _parentDirectory(trimmedPath),
           expectedBytes: sizeBytes,
+          isDirectory: isDirectory,
         );
       }
       await actionLogRepository.updateStatus(
@@ -294,13 +350,15 @@ class DefaultSafeTrashService implements SafeTrashService {
         path: item.originalPath,
       );
     }
-    if (!await _fileSystem.exists(item.holdingPath)) {
+    final holdingEntityType = await _fileSystem.entityType(item.holdingPath);
+    if (holdingEntityType == FileSystemEntityType.notFound) {
       throw SafeTrashException(
         SafeTrashErrorCode.holdingFileMissing,
         'Holding file is missing on disk and cannot be restored.',
         path: item.holdingPath,
       );
     }
+    final isDirectory = holdingEntityType == FileSystemEntityType.directory;
 
     var targetPath = destinationPath?.trim().isNotEmpty == true
         ? destinationPath!.trim()
@@ -365,6 +423,7 @@ class DefaultSafeTrashService implements SafeTrashService {
         destinationPath: targetPath,
         destinationDir: targetParent,
         expectedBytes: item.sizeBytes,
+        isDirectory: isDirectory,
       );
       fileMoved = true;
 
@@ -385,6 +444,7 @@ class DefaultSafeTrashService implements SafeTrashService {
           toPath: item.holdingPath,
           destinationDir: _parentDirectory(item.holdingPath),
           expectedBytes: item.sizeBytes,
+          isDirectory: isDirectory,
         );
       }
       await actionLogRepository.updateStatus(
@@ -431,8 +491,10 @@ class DefaultSafeTrashService implements SafeTrashService {
       );
 
       try {
-        final exists = await _fileSystem.exists(entry.holdingPath);
-        if (exists) {
+        final holdingType = await _fileSystem.entityType(entry.holdingPath);
+        if (holdingType == FileSystemEntityType.directory) {
+          await _fileSystem.deleteDirectory(entry.holdingPath);
+        } else if (holdingType != FileSystemEntityType.notFound) {
           await _fileSystem.deleteFile(entry.holdingPath);
         }
 
@@ -569,6 +631,7 @@ class DefaultSafeTrashService implements SafeTrashService {
     required String destinationPath,
     required String destinationDir,
     required int expectedBytes,
+    bool isDirectory = false,
   }) async {
     try {
       await _fileSystem.rename(sourcePath, destinationPath);
@@ -577,7 +640,8 @@ class DefaultSafeTrashService implements SafeTrashService {
       if (!_isCrossDeviceError(error)) {
         throw _mapFileSystemException(
           error,
-          fallbackMessage: 'Failed to move file.',
+          fallbackMessage:
+              isDirectory ? 'Failed to move directory.' : 'Failed to move file.',
           path: sourcePath,
         );
       }
@@ -598,18 +662,21 @@ class DefaultSafeTrashService implements SafeTrashService {
     final stagingPath = await _allocateUniqueStagingPath(destinationPath);
     var stagingCreated = false;
     try {
-      await _fileSystem.copyFile(sourcePath, stagingPath);
+      if (isDirectory) {
+        await _fileSystem.copyDirectory(sourcePath, stagingPath);
+      } else {
+        await _fileSystem.copyFile(sourcePath, stagingPath);
+      }
       stagingCreated = true;
 
-      final identical = await _fileSystem.verifyIdentical(
-        sourcePath,
-        stagingPath,
-      );
+      final identical = isDirectory
+          ? await _fileSystem.verifyDirectoryIdentical(sourcePath, stagingPath)
+          : await _fileSystem.verifyIdentical(sourcePath, stagingPath);
       if (!identical) {
-        await _bestEffortDelete(stagingPath);
+        await _bestEffortDelete(stagingPath, isDirectory: isDirectory);
         throw SafeTrashException(
           SafeTrashErrorCode.verificationFailed,
-          'Copied file failed byte verification; source file left untouched.',
+          'Copied ${isDirectory ? 'directory' : 'file'} failed verification; source left untouched.',
           path: sourcePath,
         );
       }
@@ -618,25 +685,29 @@ class DefaultSafeTrashService implements SafeTrashService {
       stagingCreated = false;
     } on FileSystemException catch (error) {
       if (stagingCreated) {
-        await _bestEffortDelete(stagingPath);
+        await _bestEffortDelete(stagingPath, isDirectory: isDirectory);
       }
       throw _mapFileSystemException(
         error,
-        fallbackMessage: 'Cross-device copy failed; source file left untouched.',
+        fallbackMessage: 'Cross-device copy failed; source left untouched.',
         path: destinationPath,
       );
     }
 
     // Source deletion happens ONLY after verified copy is at destinationPath.
     try {
-      await _fileSystem.deleteFile(sourcePath);
+      if (isDirectory) {
+        await _fileSystem.deleteDirectory(sourcePath);
+      } else {
+        await _fileSystem.deleteFile(sourcePath);
+      }
     } on FileSystemException catch (error) {
       // Roll back destination copy so we never leave duplicate orphaned files.
-      await _bestEffortDelete(destinationPath);
+      await _bestEffortDelete(destinationPath, isDirectory: isDirectory);
       throw _mapFileSystemException(
         error,
         fallbackMessage:
-            'Could not remove source file after copy; rolled back destination.',
+            'Could not remove source after copy; rolled back destination.',
         path: sourcePath,
       );
     }
@@ -647,6 +718,7 @@ class DefaultSafeTrashService implements SafeTrashService {
     required String toPath,
     required String destinationDir,
     required int expectedBytes,
+    bool isDirectory = false,
   }) async {
     try {
       if (await _fileSystem.exists(fromPath) &&
@@ -656,6 +728,7 @@ class DefaultSafeTrashService implements SafeTrashService {
           destinationPath: toPath,
           destinationDir: destinationDir,
           expectedBytes: expectedBytes,
+          isDirectory: isDirectory,
         );
       }
     } catch (_) {
@@ -663,10 +736,14 @@ class DefaultSafeTrashService implements SafeTrashService {
     }
   }
 
-  Future<void> _bestEffortDelete(String path) async {
+  Future<void> _bestEffortDelete(String path, {bool isDirectory = false}) async {
     try {
       if (await _fileSystem.exists(path)) {
-        await _fileSystem.deleteFile(path);
+        if (isDirectory) {
+          await _fileSystem.deleteDirectory(path);
+        } else {
+          await _fileSystem.deleteFile(path);
+        }
       }
     } catch (_) {
       // Ignore cleanup failures during rollback.

@@ -427,6 +427,22 @@ class _InMemoryFileSystem implements SafeTrashFileSystem {
   Future<int> fileSize(String path) async => files[path] ?? 0;
 
   @override
+  Future<int> directorySize(String path) async => 0;
+
+  @override
+  Future<void> copyDirectory(String sourcePath, String destinationPath) async {}
+
+  @override
+  Future<bool> verifyDirectoryIdentical(
+    String firstPath,
+    String secondPath,
+  ) async =>
+      false;
+
+  @override
+  Future<void> deleteDirectory(String path) async {}
+
+  @override
   Future<void> rename(String sourcePath, String destinationPath) async {
     final size = files.remove(sourcePath) ?? 0;
     files[destinationPath] = size;

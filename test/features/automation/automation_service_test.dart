@@ -70,10 +70,16 @@ class _FakeSafeTrashService implements SafeTrashService {
   Future<void> setRetentionDays(int days) async {}
 
   @override
+  Future<int> getDevArtifactRetentionDays() async => 7;
+
+  @override
+  Future<void> setDevArtifactRetentionDays(int days) async {}
+
+  @override
   Future<List<TrashIndexEntry>> listActive() async => activeEntries;
 
   @override
-  Future<TrashIndexEntry> moveToHolding(String filePath) {
+  Future<TrashIndexEntry> moveToHolding(String filePath, {int? retentionDays}) {
     throw UnimplementedError();
   }
 
