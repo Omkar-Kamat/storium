@@ -147,6 +147,10 @@ class LocalActivityService implements ActivityService {
       return _undoMove(item);
     }
 
+    if (item.actionType == 'git_branch_delete') {
+      return _undoBranchDelete(item);
+    }
+
     return const ActivityUndoResult(
       success: false,
       message: 'Undo is not supported for this action type.',
@@ -251,6 +255,50 @@ class LocalActivityService implements ActivityService {
     }
   }
 
+  Future<ActivityUndoResult> _undoBranchDelete(ActivityItem item) async {
+    final data = _decodeUndoData(item.undoData);
+    final repoPath = (data['repoPath'] as String?) ?? item.targetPath;
+    final branchName =
+        (data['branchName'] as String?) ?? item.destinationPath ?? '';
+    final commitId = (data['commitId'] as String?) ?? '';
+
+    if (repoPath.isEmpty || branchName.isEmpty || commitId.isEmpty) {
+      return const ActivityUndoResult(
+        success: false,
+        message: 'Missing branch metadata for undo.',
+      );
+    }
+
+    try {
+      final result = await Process.run(
+        'git',
+        <String>['branch', branchName, commitId],
+        workingDirectory: repoPath,
+        environment: const <String, String>{'GIT_TERMINAL_PROMPT': '0'},
+      );
+      if (result.exitCode == 0) {
+        await _actionLogRepository.markUndone(
+          item.id,
+          undoneAt: _clock().toUtc(),
+        );
+        return ActivityUndoResult(
+          success: true,
+          message: 'Recreated branch "$branchName".',
+        );
+      }
+      final err = (result.stderr is String ? result.stderr as String : '').trim();
+      return ActivityUndoResult(
+        success: false,
+        message: err.isEmpty ? 'Failed to recreate branch "$branchName".' : err,
+      );
+    } catch (error) {
+      return ActivityUndoResult(
+        success: false,
+        message: 'Undo failed: $error',
+      );
+    }
+  }
+
   DateTime? _dateCutoffUtc(ActivityDateFilter filter, DateTime nowLocal) {
     return switch (filter) {
       ActivityDateFilter.allTime => null,
@@ -332,6 +380,19 @@ class LocalActivityService implements ActivityService {
       final taskName = entry.actionType.substring('automation_'.length);
       title = 'Automatic run: $taskName';
       subtitle = (data['summary'] as String?) ?? entry.targetPath;
+    } else if (entry.actionType == 'git_branch_delete') {
+      category = ActivityCategory.cleanupAndTrash;
+      final branchName =
+          (data['branchName'] as String?) ?? entry.destinationPath ?? '';
+      final commitId = (data['commitId'] as String?) ?? '';
+      final shortCommit =
+          commitId.length > 7 ? commitId.substring(0, 7) : commitId;
+      title = 'Deleted Git branch';
+      subtitle =
+          '$branchName ($shortCommit) in ${_baseName(entry.targetPath)}';
+      canUndo = entry.status == ActionLogStatus.applied &&
+          branchName.isNotEmpty &&
+          commitId.isNotEmpty;
     } else {
       category = ActivityCategory.cleanupAndTrash;
       title = entry.actionType;

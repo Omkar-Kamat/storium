@@ -2,13 +2,19 @@ import 'package:material_ui/material_ui.dart';
 import 'package:storage_keeper/core/theme/app_spacing.dart';
 import 'package:storage_keeper/core/utils/byte_formatter.dart';
 import 'package:storage_keeper/features/developer/domain/developer_models.dart';
+import 'package:storage_keeper/features/developer/domain/git_maintenance_models.dart';
 
-/// Card displaying read-only Git status, metadata, and size breakdown for a repo.
+/// Card displaying Git status, metadata, size breakdown, and optional
+/// maintenance actions for a repository.
 class RepoCard extends StatelessWidget {
   /// Creates a [RepoCard].
   const RepoCard({
     required this.repo,
     this.now,
+    this.onMaintain,
+    this.onPullFastForward,
+    this.pullEligibility,
+    this.fetchError,
     super.key,
   });
 
@@ -17,6 +23,18 @@ class RepoCard extends StatelessWidget {
 
   /// Optional reference timestamp for relative age formatting.
   final DateTime? now;
+
+  /// Optional callback to open the repository maintenance dialog.
+  final VoidCallback? onMaintain;
+
+  /// Optional callback to run a clean fast-forward pull.
+  final VoidCallback? onPullFastForward;
+
+  /// Pre-evaluated fast-forward pull eligibility.
+  final GitPullEligibility? pullEligibility;
+
+  /// Optional per-repository fetch error from the latest batch fetch.
+  final String? fetchError;
 
   @override
   Widget build(BuildContext context) {
@@ -146,6 +164,43 @@ class RepoCard extends StatelessWidget {
                   ),
               ],
             ),
+            if (fetchError != null && fetchError!.isNotEmpty) ...[
+              const SizedBox(height: AppSpacing.sm),
+              Text(
+                'Fetch error: $fetchError',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: colorScheme.error,
+                ),
+              ),
+            ],
+            if (onMaintain != null || onPullFastForward != null) ...[
+              const SizedBox(height: AppSpacing.sm),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  if (onPullFastForward != null && repo.commitsBehind > 0) ...[
+                    OutlinedButton.icon(
+                      onPressed: pullEligibility == GitPullEligibility.eligible
+                          ? onPullFastForward
+                          : null,
+                      icon: const Icon(Icons.download_outlined, size: 16),
+                      label: Text(
+                        pullEligibility == GitPullEligibility.eligible
+                            ? 'Pull (FF)'
+                            : 'Pull blocked',
+                      ),
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                  ],
+                  if (onMaintain != null)
+                    OutlinedButton.icon(
+                      onPressed: onMaintain,
+                      icon: const Icon(Icons.build_outlined, size: 16),
+                      label: const Text('Maintain'),
+                    ),
+                ],
+              ),
+            ],
           ],
         ),
       ),

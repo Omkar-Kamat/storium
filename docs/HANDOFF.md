@@ -259,3 +259,15 @@ lib/
   - **Stale Project Cleanup (`Clean projects not touched in N days`):** Added configurable inactivity threshold (`30`/`60`/`90`/`180` days) with a **Dry Run** preview and dirty-repo confirmation gate.
   - **Verification:** `flutter analyze` (0 issues), `flutter test -j 2` (all 139 tests passing, including `safe_trash_service_test.dart`, `docker_inspector_test.dart`, `local_developer_cache_service_test.dart`, and `developer_cache_view_test.dart`), and `flutter build linux --debug` verified.
 - **Next:** Prompt 28 (Git housekeeping).
+
+## Entry 27 — 2026-12-22
+
+- **Status:** Added safe Git repository maintenance actions (`GitMaintenanceService`, `LocalGitMaintenanceService`, `GitMaintenanceParser`, `git_maintenance_models.dart`, `RepoMaintenanceDialog`, updated `DeveloperController`, `DeveloperPage`, `RepoCard`, `LocalActivityService`, and `lib/main.dart`) on branch `feature/git-housekeeping`:
+  - **One-Click Fetch All:** Fetches all repositories with remotes in sequence, reporting live progress (`AppProgressBar`) and per-repository errors without aborting the batch.
+  - **Clean Fast-Forward Pull Only:** Evaluates pull eligibility and runs `git pull --ff-only` only when the working tree is clean, HEAD is attached, a remote is configured, and no unpushed commits block a fast-forward.
+  - **Merged & Stale Branch Cleanup with Action-Log Undo:** Lists merged and stale (90+ days) local branches while strictly excluding the checked-out, default, and protected branches (`main`, `master`, `develop`, `trunk`, `production`, `prod`, `staging`, `release/*`, `hotfix/*`). Records the branch's tip commit ID in `action_log` (`git_branch_delete`) before deletion so Undo (both in the Developer UI and `ActivityPage`) recreates the branch at that commit.
+  - **Old Stashes & Unpushed-Work Warnings:** Lists stashes highlighting old entries (`30+` days) and displays prominent warnings whenever unpushed commits or uncommitted changes are present before risky actions.
+  - **Large History Reporting & Safe Suggestions:** Reports `.git` folder size, pack size, and loose objects; flags unusually large history (`>= 100 MiB`) with copyable safe cleanup commands (`git gc --prune=now`, `git repack`, `git reflog expire`) and a manual-only `git filter-repo --analyze` note without ever rewriting history automatically.
+  - **Existing Git Config & Credentials:** Invokes the user's `git` CLI with `GIT_TERMINAL_PROMPT=0` so existing SSH/credential helpers are used and no tokens or passwords are ever stored in the app.
+  - **Verification:** `flutter analyze` (0 issues), `flutter test -j 2` (all 147 tests passing, including `git_maintenance_parser_test.dart`, `local_git_maintenance_service_test.dart`, and `git_maintenance_ui_test.dart`), and `flutter build linux --debug` verified.
+- **Next:** Prompt 29 (dependency manager).

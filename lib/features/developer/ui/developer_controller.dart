@@ -1,21 +1,30 @@
 import 'package:flutter/foundation.dart';
 import 'package:storage_keeper/features/developer/domain/developer_models.dart';
 import 'package:storage_keeper/features/developer/domain/developer_repo_service.dart';
+import 'package:storage_keeper/features/developer/domain/git_maintenance_models.dart';
+import 'package:storage_keeper/features/developer/domain/git_maintenance_service.dart';
 
 /// State controller for the Developer repositories screen.
 class DeveloperController extends ChangeNotifier {
   /// Creates a [DeveloperController].
   DeveloperController({
     required DeveloperRepoService service,
+    GitMaintenanceService? maintenanceService,
     DateTime Function()? clock,
-  }) : this._(service: service, clock: clock);
+  }) : this._(
+          service: service,
+          maintenanceService: maintenanceService,
+          clock: clock,
+        );
 
   DeveloperController._({
     required this._service,
+    this._maintenanceService,
     DateTime Function()? clock,
   }) : _clock = clock ?? DateTime.now;
 
   final DeveloperRepoService _service;
+  final GitMaintenanceService? _maintenanceService;
   final DateTime Function() _clock;
 
   List<String> _scanFolders = const <String>[];
@@ -32,6 +41,43 @@ class DeveloperController extends ChangeNotifier {
   ProjectType? _selectedProjectType;
 
   List<GitRepoInfo>? _cachedFiltered;
+
+  bool _isFetchingAll = false;
+  GitFetchProgress? _fetchProgress;
+  GitFetchAllResult? _lastFetchResult;
+  String? _maintenanceMessage;
+  BranchDeleteResult? _lastDeletedBranch;
+  bool _isInspectingRepo = false;
+  RepoMaintenanceDetails? _selectedRepoDetails;
+  final Map<String, GitPullResult> _pullResults = <String, GitPullResult>{};
+
+  /// Whether repository maintenance actions are available.
+  bool get hasMaintenanceService => _maintenanceService != null;
+
+  /// Whether a batch `git fetch` across all repositories is running.
+  bool get isFetchingAll => _isFetchingAll;
+
+  /// Live progress of the active batch fetch, if any.
+  GitFetchProgress? get fetchProgress => _fetchProgress;
+
+  /// Result of the most recent batch fetch, if not dismissed.
+  GitFetchAllResult? get lastFetchResult => _lastFetchResult;
+
+  /// Latest status message from a pull or branch maintenance action.
+  String? get maintenanceMessage => _maintenanceMessage;
+
+  /// Most recently deleted branch, available for quick one-click Undo.
+  BranchDeleteResult? get lastDeletedBranch => _lastDeletedBranch;
+
+  /// Whether a single repository inspection is currently running.
+  bool get isInspectingRepo => _isInspectingRepo;
+
+  /// Detailed maintenance inspection for the currently opened repository.
+  RepoMaintenanceDetails? get selectedRepoDetails => _selectedRepoDetails;
+
+  /// Latest pull result keyed by repository path.
+  Map<String, GitPullResult> get pullResults =>
+      Map<String, GitPullResult>.unmodifiable(_pullResults);
 
   /// Configured root folders to scan.
   List<String> get scanFolders => _scanFolders;
@@ -242,6 +288,156 @@ class DeveloperController extends ChangeNotifier {
     _selectedProjectType = null;
     _invalidateFiltered();
     notifyListeners();
+  }
+
+  /// Fetches all discovered repositories in one click with progress and
+  /// per-repository error reporting.
+  Future<void> fetchAllRepositories() async {
+    final maintenance = _maintenanceService;
+    if (maintenance == null || _isFetchingAll || allRepositories.isEmpty) {
+      return;
+    }
+
+    _isFetchingAll = true;
+    _fetchProgress = GitFetchProgress(
+      completedCount: 0,
+      totalCount: allRepositories.length,
+      currentRepoName: allRepositories.first.name,
+      resultsSoFar: const <GitFetchRepoResult>[],
+    );
+    _lastFetchResult = null;
+    _maintenanceMessage = null;
+    notifyListeners();
+
+    try {
+      _lastFetchResult = await maintenance.fetchAllRepositories(
+        allRepositories,
+        onProgress: (progress) {
+          _fetchProgress = progress;
+          notifyListeners();
+        },
+      );
+      await scan();
+    } catch (error) {
+      _maintenanceMessage = 'Fetch all failed: $error';
+    } finally {
+      _isFetchingAll = false;
+      _fetchProgress = null;
+      notifyListeners();
+    }
+  }
+
+  /// Dismisses the batch fetch summary banner.
+  void dismissFetchResult() {
+    _lastFetchResult = null;
+    notifyListeners();
+  }
+
+  /// Dismisses the latest maintenance status banner.
+  void dismissMaintenanceMessage() {
+    _maintenanceMessage = null;
+    notifyListeners();
+  }
+
+  /// Evaluates whether [repo] is eligible for a safe fast-forward pull.
+  GitPullEligibility evaluatePullEligibility(GitRepoInfo repo) {
+    final maintenance = _maintenanceService;
+    if (maintenance == null) {
+      return GitPullEligibility.noRemote;
+    }
+    return maintenance.evaluatePullEligibility(repo);
+  }
+
+  /// Pulls [repo] only when the working tree is clean and fast-forwardable.
+  Future<GitPullResult?> pullFastForward(GitRepoInfo repo) async {
+    final maintenance = _maintenanceService;
+    if (maintenance == null) {
+      return null;
+    }
+    final result = await maintenance.pullFastForwardIfClean(repo);
+    _pullResults[repo.path] = result;
+    _maintenanceMessage = '${repo.name}: ${result.message}';
+    notifyListeners();
+    if (result.success) {
+      await scan();
+    }
+    return result;
+  }
+
+  /// Inspects [repo] for merged/stale branches, old stashes, and large history.
+  Future<RepoMaintenanceDetails?> inspectRepository(GitRepoInfo repo) async {
+    final maintenance = _maintenanceService;
+    if (maintenance == null) {
+      return null;
+    }
+    _isInspectingRepo = true;
+    _selectedRepoDetails = null;
+    notifyListeners();
+    try {
+      _selectedRepoDetails = await maintenance.inspectRepository(repo);
+      return _selectedRepoDetails;
+    } catch (error) {
+      _maintenanceMessage = 'Failed to inspect ${repo.name}: $error';
+      return null;
+    } finally {
+      _isInspectingRepo = false;
+      notifyListeners();
+    }
+  }
+
+  /// Records [branch.commitId] in the action log and deletes [branch].
+  Future<BranchDeleteResult?> deleteBranch({
+    required GitRepoInfo repo,
+    required GitBranchInfo branch,
+    bool force = false,
+  }) async {
+    final maintenance = _maintenanceService;
+    if (maintenance == null) {
+      return null;
+    }
+    final result = await maintenance.deleteBranch(
+      repoPath: repo.path,
+      branchName: branch.name,
+      commitId: branch.commitId,
+      defaultBranch: _selectedRepoDetails?.defaultBranch,
+      force: force,
+    );
+    _maintenanceMessage = result.message;
+    if (result.success) {
+      _lastDeletedBranch = result;
+      _selectedRepoDetails = await maintenance.inspectRepository(repo);
+    }
+    notifyListeners();
+    return result;
+  }
+
+  /// Recreates the most recently deleted branch using its recorded commit ID.
+  Future<BranchDeleteResult?> undoLastBranchDelete({
+    GitRepoInfo? repoToRefresh,
+  }) async {
+    final maintenance = _maintenanceService;
+    final deleted = _lastDeletedBranch;
+    if (maintenance == null ||
+        deleted == null ||
+        deleted.actionLogId == null) {
+      return null;
+    }
+    final result = await maintenance.undoDeleteBranch(
+      actionLogId: deleted.actionLogId!,
+      repoPath: deleted.repoPath,
+      branchName: deleted.branchName,
+      commitId: deleted.commitId,
+    );
+    _maintenanceMessage = result.message;
+    if (result.success) {
+      _lastDeletedBranch = null;
+      if (repoToRefresh != null &&
+          repoToRefresh.path == deleted.repoPath) {
+        _selectedRepoDetails = await maintenance.inspectRepository(repoToRefresh);
+      }
+    }
+    notifyListeners();
+    return result;
   }
 
   void _invalidateFiltered() {

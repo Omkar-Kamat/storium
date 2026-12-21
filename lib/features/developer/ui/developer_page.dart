@@ -3,10 +3,12 @@ import 'package:storage_keeper/core/theme/app_spacing.dart';
 import 'package:storage_keeper/core/utils/byte_formatter.dart';
 import 'package:storage_keeper/core/widgets/widgets.dart';
 import 'package:storage_keeper/features/developer/domain/developer_models.dart';
+import 'package:storage_keeper/features/developer/domain/git_maintenance_models.dart';
 import 'package:storage_keeper/features/developer/ui/developer_cache_controller.dart';
 import 'package:storage_keeper/features/developer/ui/developer_cache_view.dart';
 import 'package:storage_keeper/features/developer/ui/developer_controller.dart';
 import 'package:storage_keeper/features/developer/ui/repo_card.dart';
+import 'package:storage_keeper/features/developer/ui/repo_maintenance_dialog.dart';
 
 /// Active tab inside [DeveloperPage].
 enum _DeveloperTab { repositories, cacheCleaner }
@@ -129,7 +131,7 @@ class _DeveloperPageState extends State<DeveloperPage> {
                         Text('Developer', style: theme.textTheme.headlineMedium),
                         const SizedBox(height: AppSpacing.xs),
                         Text(
-                          'Read-only local inspection of your Git repositories. No network calls or repository changes.',
+                          'Inspect local Git repositories, fetch remotes, and run safe branch and cache housekeeping.',
                           style: theme.textTheme.bodyMedium?.copyWith(
                             color: colorScheme.onSurfaceVariant,
                           ),
@@ -138,6 +140,20 @@ class _DeveloperPageState extends State<DeveloperPage> {
                     ),
                   ),
                   const SizedBox(width: AppSpacing.md),
+                  if (controller.hasMaintenanceService) ...[
+                    OutlinedButton.icon(
+                      onPressed: (controller.isScanning ||
+                              controller.isFetchingAll ||
+                              allRepos.isEmpty)
+                          ? null
+                          : controller.fetchAllRepositories,
+                      icon: const Icon(Icons.sync, size: 18),
+                      label: Text(
+                        controller.isFetchingAll ? 'Fetching...' : 'Fetch All',
+                      ),
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                  ],
                   OutlinedButton.icon(
                     onPressed: controller.isScanning
                         ? null
@@ -218,6 +234,27 @@ class _DeveloperPageState extends State<DeveloperPage> {
                   const SizedBox(height: AppSpacing.md),
                   _ScanProgressBanner(progress: controller.progress!),
                 ],
+                if (controller.isFetchingAll &&
+                    controller.fetchProgress != null) ...[
+                  const SizedBox(height: AppSpacing.md),
+                  _FetchProgressBanner(progress: controller.fetchProgress!),
+                ],
+                if (controller.lastFetchResult != null) ...[
+                  const SizedBox(height: AppSpacing.md),
+                  _FetchResultBanner(
+                    result: controller.lastFetchResult!,
+                    onDismiss: controller.dismissFetchResult,
+                  ),
+                ],
+                if (controller.maintenanceMessage != null) ...[
+                  const SizedBox(height: AppSpacing.sm),
+                  _MaintenanceMessageBanner(
+                    message: controller.maintenanceMessage!,
+                    canUndoBranch: controller.lastDeletedBranch != null,
+                    onUndo: controller.undoLastBranchDelete,
+                    onDismiss: controller.dismissMaintenanceMessage,
+                  ),
+                ],
                 const SizedBox(height: AppSpacing.md),
                 _SummaryStrip(controller: controller),
                 const SizedBox(height: AppSpacing.md),
@@ -289,10 +326,37 @@ class _DeveloperPageState extends State<DeveloperPage> {
       );
     }
 
+    final fetchErrors = <String, String>{
+      for (final item
+          in controller.lastFetchResult?.failures ?? const <GitFetchRepoResult>[])
+        if (item.errorMessage != null) item.repoPath: item.errorMessage!,
+    };
+
     return ListView.separated(
       itemCount: filteredRepos.length,
       separatorBuilder: (_, _) => const SizedBox(height: AppSpacing.sm),
-      itemBuilder: (context, index) => RepoCard(repo: filteredRepos[index]),
+      itemBuilder: (context, index) {
+        final repo = filteredRepos[index];
+        return RepoCard(
+          repo: repo,
+          fetchError: fetchErrors[repo.path],
+          pullEligibility: controller.hasMaintenanceService
+              ? controller.evaluatePullEligibility(repo)
+              : null,
+          onPullFastForward: controller.hasMaintenanceService
+              ? () => controller.pullFastForward(repo)
+              : null,
+          onMaintain: controller.hasMaintenanceService
+              ? () => showDialog<void>(
+                    context: context,
+                    builder: (_) => RepoMaintenanceDialog(
+                      controller: controller,
+                      repo: repo,
+                    ),
+                  )
+              : null,
+        );
+      },
     );
   }
 }
@@ -490,6 +554,148 @@ class _FilterToolbar extends StatelessWidget {
           ],
         ),
       ],
+    );
+  }
+}
+
+class _FetchProgressBanner extends StatelessWidget {
+  const _FetchProgressBanner({required this.progress});
+
+  final GitFetchProgress progress;
+
+  @override
+  Widget build(BuildContext context) {
+    final ratio = progress.totalCount > 0
+        ? progress.completedCount / progress.totalCount
+        : 0.0;
+    return AppProgressBar(
+      value: ratio.clamp(0.0, 1.0),
+      label: progress.currentRepoName.isNotEmpty
+          ? 'Fetching ${progress.currentRepoName}...'
+          : 'Finishing fetch...',
+      valueText: '${progress.completedCount}/${progress.totalCount}',
+    );
+  }
+}
+
+class _FetchResultBanner extends StatelessWidget {
+  const _FetchResultBanner({
+    required this.result,
+    required this.onDismiss,
+  });
+
+  final GitFetchAllResult result;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final hasFailures = result.failedCount > 0;
+
+    return Card(
+      margin: EdgeInsets.zero,
+      color: hasFailures
+          ? colorScheme.errorContainer
+          : colorScheme.secondaryContainer,
+      child: Padding(
+        padding: const EdgeInsets.all(AppSpacing.sm),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  hasFailures
+                      ? Icons.warning_amber_rounded
+                      : Icons.check_circle_outline,
+                  size: 18,
+                  color: hasFailures
+                      ? colorScheme.onErrorContainer
+                      : colorScheme.onSecondaryContainer,
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                Expanded(
+                  child: Text(
+                    'Fetch complete: ${result.succeededCount} succeeded, ${result.failedCount} failed.',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: hasFailures
+                          ? colorScheme.onErrorContainer
+                          : colorScheme.onSecondaryContainer,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Dismiss',
+                  icon: const Icon(Icons.close, size: 16),
+                  onPressed: onDismiss,
+                ),
+              ],
+            ),
+            if (hasFailures)
+              for (final failure in result.failures)
+                Padding(
+                  padding: const EdgeInsets.only(top: 2, left: 26),
+                  child: Text(
+                    '${failure.repoName}: ${failure.errorMessage ?? 'Unknown error'}',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: colorScheme.onErrorContainer,
+                    ),
+                  ),
+                ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MaintenanceMessageBanner extends StatelessWidget {
+  const _MaintenanceMessageBanner({
+    required this.message,
+    required this.canUndoBranch,
+    required this.onUndo,
+    required this.onDismiss,
+  });
+
+  final String message;
+  final bool canUndoBranch;
+  final VoidCallback onUndo;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
+    return Card(
+      margin: EdgeInsets.zero,
+      color: colorScheme.surfaceContainerHighest,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.md,
+          vertical: AppSpacing.xs,
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(message, style: theme.textTheme.bodySmall),
+            ),
+            if (canUndoBranch)
+              TextButton.icon(
+                onPressed: onUndo,
+                icon: const Icon(Icons.undo, size: 16),
+                label: const Text('Undo'),
+              ),
+            IconButton(
+              tooltip: 'Dismiss',
+              icon: const Icon(Icons.close, size: 16),
+              onPressed: onDismiss,
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

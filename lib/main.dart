@@ -28,6 +28,7 @@ import 'package:storage_keeper/features/dashboard/data/isolate_storage_scanner.d
 import 'package:storage_keeper/features/dashboard/ui/dashboard_controller.dart';
 import 'package:storage_keeper/features/developer/data/local_developer_cache_service.dart';
 import 'package:storage_keeper/features/developer/data/local_developer_repo_service.dart';
+import 'package:storage_keeper/features/developer/data/local_git_maintenance_service.dart';
 import 'package:storage_keeper/features/developer/ui/developer_cache_controller.dart';
 import 'package:storage_keeper/features/developer/ui/developer_controller.dart';
 import 'package:storage_keeper/features/media_review/data/local_audio_organizer_service.dart';
@@ -212,7 +213,13 @@ Future<void> main(List<String> args) async {
   final developerService = LocalDeveloperRepoService(
     settingsService: settingsService,
   );
-  final developerController = DeveloperController(service: developerService);
+  final gitMaintenanceService = LocalGitMaintenanceService(
+    actionLogRepository: actionLogRepository,
+  );
+  final developerController = DeveloperController(
+    service: developerService,
+    maintenanceService: gitMaintenanceService,
+  );
   final developerCacheService = LocalDeveloperCacheService(
     safeTrashService: safeTrashService,
     actionLogRepository: actionLogRepository,
