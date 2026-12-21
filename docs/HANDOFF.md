@@ -10,3 +10,318 @@
 
 - **Status:** Version control initialized on `main` and `develop` branches with Flutter `.gitignore`, `README.md`, `LICENSE` (MIT placeholder), `.github/pull_request_template.md`, and `.github/ISSUE_TEMPLATE/` (`bug_report.md`, `feature_request.md`). Committed as `chore: initial repository setup`.
 - **Next:** Prompt 3 (Flutter scaffold).
+
+## Entry 3 — 2026-12-19
+
+- **Status:** Created Linux-only Flutter project `storage_keeper` on `feature/scaffold` and merged into `develop`. Configured strict lint rules in `analysis_options.yaml`, replaced the counter demo with a blank `Storage Keeper` window (`lib/app/app.dart` and `linux/runner/my_application.cc`), and verified `flutter analyze`, `flutter test`, and `flutter run -d linux`.
+- **Folder Map:**
+
+```text
+lib/
+├── main.dart
+├── app/
+│   └── app.dart
+├── core/
+│   ├── models/
+│   ├── services/
+│   └── utils/
+└── features/
+    ├── automation/
+    │   ├── data/
+    │   ├── domain/
+    │   └── ui/
+    ├── cleanup/
+    │   ├── data/
+    │   ├── domain/
+    │   └── ui/
+    ├── dashboard/
+    │   ├── data/
+    │   ├── domain/
+    │   └── ui/
+    ├── media_review/
+    │   ├── data/
+    │   ├── domain/
+    │   └── ui/
+    ├── settings/
+    │   ├── data/
+    │   ├── domain/
+    │   └── ui/
+    └── updates/
+        ├── data/
+        ├── domain/
+        └── ui/
+```
+
+- **Next:** Prompt 4 (project rules).
+
+## Entry 4 — 2026-12-19
+
+- **Status:** Added permanent agent rules in `.agents/rules/project-rules.md` (with `trigger: always_on`) and mirrored them in `GEMINI.md` at the repository root, covering product summary & safety principles, layered architecture constraints, code style, definition of done, and agent process rules.
+- **Next:** Prompt 5 (MCP servers).
+
+## Entry 5 — 2026-12-19
+
+- **Status:** Configured and tested all four project MCP servers in `~/.gemini/config/mcp_config.json` (`dart` via `/home/rythm/flutter/bin/dart mcp-server`, `github` via `@modelcontextprotocol/server-github`, `filesystem` scoped strictly to `/home/rythm/Desktop/storium`, and `context7` at `https://mcp.context7.com/mcp`), added local secret patterns to `.gitignore`, and documented configurations, access scopes, minimum-privilege GitHub PAT instructions, and test results in `docs/MCP_SETUP.md`.
+- **Next:** Prompt 6 (workflows and skills).
+
+## Entry 6 — 2026-12-19
+
+- **Status:** Added five reusable workspace workflows in `.agents/workflows/` (`/new-feature`, `/review`, `/test`, `/handoff`, `/release`) and two project skills in `.agents/skills/` (`flutter-desktop-linux`, `safe-file-operations`), verified `flutter analyze` and `flutter test`, and committed as `chore: add workflows and skills`.
+- **Next:** Prompt 7 (agent roles).
+
+## Entry 7 — 2026-12-19
+
+- **Status:** Defined five specialized agent roles (`Planner`, `Builder`, `Tester`, `Reviewer`, `Safety Auditor`) in `docs/AGENTS.md` with purpose, allowed actions, prohibitions, and ready-to-paste starter prompts, plus instructions for running `Builder` and `Tester` in parallel in the Agent Manager without file conflicts.
+- **Next:** Prompt 8 (continuous integration).
+
+## Entry 8 — 2026-12-19
+
+- **Status:** Built the application shell, calm light/dark design system (`ThemeMode.system` with single accent `#2B6CB0` in `lib/core/theme/app_theme.dart` and `lib/core/theme/app_spacing.dart`), side navigation (`AppSidebar` + `AppDestination` + `AppShell` with `AnimatedSwitcher` fade/slide transitions), six placeholder feature pages (`DashboardPage`, `CleanupPage`, `MediaReviewPage`, `UpdatesPage`, `AutomationPage`, `SettingsPage`), and a `960x640` minimum window size in `linux/runner/my_application.cc`.
+- **Reusable Widgets (`lib/core/widgets/`):**
+  - `AppCard` (`app_card.dart`)
+  - `StatTile` (`stat_tile.dart`)
+  - `PrimaryButton` (`primary_button.dart`)
+  - `EmptyState` (`empty_state.dart`)
+  - `AppProgressBar` (`app_progress_bar.dart`)
+- **Next:** Prompt 10 (local database).
+
+## Entry 9 — 2026-12-19
+
+- **Status:** Added local SQLite persistence (`sqlite3` package via pure Dart FFI) on branch `feature/local-database`, storing the database in the user's standard Linux app data directory (`$XDG_DATA_HOME/storage_keeper/storage_keeper.db` or `~/.local/share/storage_keeper/storage_keeper.db` via `AppDataPathResolver`), with `AppDatabase`, typed `SettingsService` (`DefaultSettingsService`), abstract repository interfaces + SQLite implementations for all 5 tables, and unit tests using `:memory:` databases (`flutter analyze` clean, all 13 tests passing).
+- **Database Schema (v1, `PRAGMA foreign_keys = ON`):**
+  - `action_log`: `id`, `action_type`, `target_path`, `destination_path`, `undo_data`, `status`, `created_at`, `undone_at`
+  - `trash_index`: `id`, `original_path`, `holding_path` (unique), `size_bytes`, `deleted_at`, `expires_at`, `restored_at`, `action_log_id` (FK -> `action_log.id`)
+  - `rules`: `id`, `name`, `rule_type`, `pattern`, `action`, `destination`, `is_enabled`, `priority`, `created_at`, `updated_at`
+  - `settings`: `key` (PK), `value`, `value_type`, `updated_at`
+  - `scan_cache`: `path` (PK), `size_bytes`, `modified_at`, `category`, `sha256`, `scanned_at`
+- **Next:** Prompt 11 (sandbox data).
+
+## Entry 10 — 2026-12-19
+
+- **Status:** Added deterministic developer sandbox generator [`tool/sandbox.py`](../tool/sandbox.py) and one-step reset script [`tool/reset_sandbox.sh`](../tool/reset_sandbox.sh) targeting `~/StorageKeeperSandbox` (505 files across 2020–2026: 300 PNG images including unique, exact duplicates, resized copies, and blurry images; 20 FFmpeg videos; 30 audio clips; 100 PDFs/documents; 10 old installer stubs; and 45 messy `Downloads/` files). Documented usage in `docs/SANDBOX.md` and added the mandatory rule to `GEMINI.md` and `.agents/rules/project-rules.md` that all manual testing uses `~/StorageKeeperSandbox` only.
+- **Next:** Prompt 12 (Safe Trash).
+
+## Entry 11 — 2026-12-19
+
+- **Status:** Built the pure-Dart `SafeTrashService` (`DefaultSafeTrashService`) and `SafeTrashFileSystem` (`LocalSafeTrashFileSystem`) on branch `feature/safe-trash` (`lib/core/services/safe_trash_service.dart`, `lib/core/services/safe_trash_file_system.dart`, `lib/core/services/safe_trash_models.dart`), handling holding-area name clashes, missing files, directories, cross-device `EXDEV` fallback (pre-flight disk space check, `.staging.<n>` copy, byte-for-byte verification, source deletion only after verification), permission errors (`EACCES`/`EPERM`), low disk space (`ENOSPC`), DB rollback, and recoverable undo/restore. Verified with `flutter analyze` (0 issues), `flutter test` (all 35 tests passing), and a **Safety Auditor** pass.
+- **Public Interface (`SafeTrashService`):**
+  - `Future<String> get holdingDirectoryPath`
+  - `Future<int> getRetentionDays()` / `Future<void> setRetentionDays(int days)` (default `30` days via `SettingsService` key `trash_retention_days`)
+  - `Future<TrashIndexEntry> moveToHolding(String filePath)`
+  - `Future<TrashRestoreResult> restore(TrashIndexEntry item, {String? destinationPath, RestoreDestinationPrompt? onDestinationTaken})`
+  - `Future<TrashPurgeResult> purgeExpired({DateTime? asOf})`
+  - `Future<TrashUndoResult> undoLast({RestoreDestinationPrompt? onDestinationTaken})`
+  - `Future<List<TrashIndexEntry>> listActive()`
+- **Phase Status:** Phase 1 is complete.
+- **Next:** Prompt 13 (storage dashboard).
+
+## Entry 12 — 2026-12-19
+
+- **Status:** Built the background isolate storage scanner (`IsolateStorageScanner`, `LinuxDiskSpaceProvider`, `ScanSnapshotAggregator`, `FileCategorizer`) and the Dashboard screen (`DashboardController`, `DashboardPage`, `CategoryBreakdownChart`, `BiggestFoldersCard`, `DashboardActionsRow`) on branch `feature/storage-dashboard`, wired to `AppShell`, `StorageKeeperApp`, and `lib/main.dart`. Added `ByteFormatter` and `ScanCacheRepository.getAll()` so cached scan results load instantaneously on reopen and refresh in the background with live progress and cooperative cancellation. Verified with `flutter analyze` (0 issues), `flutter test` (all 39 tests passing), and `flutter build linux --debug`.
+- **Next:** Prompt 14 (junk cleaner).
+
+## Entry 13 — 2026-12-19
+
+- **Status:** Built the Cleanup screen (`CleanupPage`, `CleanupController`, `CleanupCategoryCard`, `CleanupPreviewCard`, `CleanupResultCard`) and background-isolate `LocalCleanupService` (`CleanupService`, `CleanupCategory`, `CleanupItem`, `CleanupExecutionResult`, `CleanupUndoResult`) on branch `feature/junk-cleaner`, wired into `AppShell`, `StorageKeeperApp`, and `lib/main.dart`. Scans all seven categories (user caches, thumbnails cache, desktop trash, browser caches, old logs, leftover package downloads, and old crash reports) with plain-language explanations, sizes, an always-visible exact removal preview, a dry-run toggle, Safe Trash integration for home-directory items, `'Handled in the Updates phase'` notices for admin-required system categories, and a post-cleanup result card with space recovered and batch Undo. Verified with `flutter analyze` (0 issues), `flutter test` (all 43 tests passing), and `flutter build linux --debug`.
+- **Next:** Prompt 15 (large and old files).
+
+## Entry 14 — 2026-12-19
+
+- **Status:** Added **Biggest Files** and **Forgotten Files** tools to the Cleanup screen (`CleanupPage`, `FileFinderController`, `FileFinderView`, `FilePreviewPanel`, `FileFinderService`, `LocalFileFinderService`, and `file_finder_models.dart`) on branch `feature/large-and-old-files`, wired into `AppShell`, `StorageKeeperApp`, and `lib/main.dart`.
+  - **Biggest Files:** Background-isolate file scanner, sortable list (`Size`, `Name`, `Type`, `Folder`, `Modified`, `Last opened`, asc/desc), filters by storage type and folder, inline image/text preview panel, and one-click `Show in folder` (`xdg-open`).
+  - **Forgotten Files:** Configurable inactivity period (`30 days`, `90 days`, `6 months`, `1 year`, `2 years`) for files not opened or changed, plus heuristic detection for already-used installers and archives (extracted sibling folder/file, post-modification access, or aged `Downloads` packages).
+  - **Performance & Safety:** Fixed-extent virtualized `ListView.builder` (`itemExtent: 64`) and cached controller filtering/sorting verified with 20,000+ rows; explicit confirmation dialog before moving selected files to `SafeTrashService` with post-move `CleanupResultCard` and batch `Undo`.
+  - **Verification:** `flutter analyze` (0 issues), `flutter test` (all 49 tests passing), and `flutter build linux --debug` succeeded.
+- **Next:** Prompt 16 (duplicates).
+
+## Entry 15 — 2026-12-19
+
+- **Status:** Built two-stage duplicate & similar photo detection (`PerceptualHasher`, `LocalDuplicateService`, `DuplicateService`, `duplicate_models.dart`, `DuplicateController`, `DuplicatesView`, `DuplicateGroupCard`) on branch `feature/duplicates`, wired into `CleanupPage` (`CleanupTab.duplicates`), `AppShell`, `StorageKeeperApp`, and `lib/main.dart`.
+  - **Stage 1 (Exact Duplicates):** Groups regular files by exact byte size, filters by a fast 64-bit FNV-1a partial content fingerprint (head/middle/tail 8 KB slices), and confirms byte-for-byte equality with chunked comparison.
+  - **Stage 2 (Similar Photos):** Computes a 128-bit bidirectional `dHash` (horizontal 9x8 + vertical 8x9) and 4x4 RGB color signature in a background isolate (pure-Dart PNG decoder with `ffmpeg` fallback for other formats), with an adjustable similarity slider (`75%`–`98%`, default `92%`) that re-clusters cached fingerprints instantaneously without rescanning disk.
+  - **Side-by-Side Review & Safety:** Groups copies side by side with thumbnails, resolution, size, folder, and date; auto-suggests which copy to keep (highest quality, best location, oldest date) while letting the user override the keep copy or toggle individual removals; moves removed copies to `SafeTrashService` after explicit confirmation with batch `Undo`.
+  - **Sandbox Accuracy (`~/StorageKeeperSandbox`, 505 files / 269 photos, 2.28 s):** Exact duplicates: 41 groups / 49 extra copies (100% precision & recall on `_copy_` PNGs and identical `VID_*.mp4`s). Similar photos: 40/40 (100%) `_resized_` recall across `85%`–`95%`; at `92%` default, 50 groups / 64 extra copies (40/64 precision on synthetic gradient images); at `95%`, 47 groups / 50 extra copies (40/50 precision).
+  - **Verification:** `flutter analyze` (0 issues), `flutter test` (all 53 tests passing), and `flutter build linux --debug` succeeded.
+- **Phase Status:** Phase 2 is complete.
+- **Next:** Prompt 17 (media library).
+
+## Entry 16 — 2026-12-19
+
+- **Status:** Built the media library index (`SqliteMediaIndexRepository` with SQLite schema v2 `media_index` table, `MediaMetadataExtractor`, `MediaThumbnailGenerator`, `LocalMediaIndexService`, `MediaIndexService`, `media_models.dart`) and a virtualized verification grid (`MediaLibraryController`, `MediaReviewPage`, `MediaGridTile`, `MediaDetailDialog`, `MediaFoldersDialog`) on branch `feature/media-library`, wired into `AppShell`, `StorageKeeperApp`, and `lib/main.dart` (no swipe UI yet).
+  - **Indexing & Metadata:** Background isolate (`Isolate.spawn`) scans user-selected included folders while strictly skipping never-touch excluded folders (including nested subfolders), extracting date, size, type (`photo`/`video`/`audio`), duration, and dimensions via pure-Dart header parsers + `ffprobe`.
+  - **Thumbnails & Video Previews:** Generates and caches image thumbnails, representative video frames, and embedded audio cover art (falling back to a waveform icon when audio has no cover art) under `$XDG_CACHE_HOME/storage_keeper/media_thumbs/`, plus on-demand short video preview clips under `media_previews/`.
+  - **10,000-Item Grid Verification:** Virtualized `GridView.builder` with bounded LRU in-memory thumbnail cache (`maxCachedThumbnails = 240`), type filters, search, and sorting verified with 10,000 items.
+  - **Verification:** `flutter analyze` (0 issues), `flutter test` (all 59 tests passing), and `flutter build linux --debug` succeeded.
+- **Next:** Prompt 18 (swipe review).
+
+## Entry 17 — 2026-12-21
+
+- **Status:** Built the full-screen Tinder-style Swipe Review screen (`SwipeReviewPage`, `SwipeCardView`, `ReviewTrayPanel`, `SwipeReviewController`, `SwipeMediaPlayer` / `MediaKitSwipeMediaPlayer`, `LocalSwipeReviewService`, `SwipeReviewService`, `swipe_review_models.dart`) on branch `feature/swipe-review`, wired into `MediaReviewPage`, `AppShell`, `StorageKeeperApp`, and `lib/main.dart` (with `MediaKit.ensureInitialized()`).
+  - **Card Stack & Gestures:** Full-screen card stack with mouse, trackpad, and touch drag (`left` = Delete, `right` = Keep, `down` = Decide later), proportional card tilt, smooth fly-off/spring-back animations, and coloured `DELETE` / `KEEP` / `DECIDE LATER` stamps while dragging.
+  - **Media Playback & Preloading:** Added `media_kit`, `media_kit_video`, and `media_kit_libs_linux` so videos autoplay muted with tap-to-unmute and an interactive scrubber, and audio files display a compact player with cover art/waveform fallback, play/pause, mute toggle, and scrubber. Preloads the next 3 cards (plus `precacheImage` for photos) for instant transitions.
+  - **Keyboard Shortcuts & Controls:** `ArrowLeft`, `ArrowRight`, `ArrowDown`, and `Z` (one-step undo), plus progress bar, reviewed counter, and running `Space saved` total.
+  - **Review Tray & Safe Trash:** Swiping left stages items in the Review Tray (showing thumbnails and staged size) without deleting; clicking `Confirm delete all` moves all staged items to `SafeTrashService` and removes them from `media_index` (`SqliteMediaIndexRepository.deleteByPaths`).
+  - **Verification:** `flutter analyze` (0 issues), `flutter test` (all 64 tests passing), and `flutter build linux --debug` verified.
+- **Next:** Prompt 19 (drag and drop folders).
+
+## Entry 18 — 2026-12-21
+
+- **Status:** Added drag-and-drop Folder Targets to the Swipe Review screen and Media Library grid (`FolderTargetsPanel`, `FolderTargetsController`, `LocalFolderTargetService`, `FolderTargetService`, `folder_target_models.dart`, `name_clash_dialog.dart`) on branch `feature/drag-drop-folders`, wired into `SwipeReviewPage`, `MediaReviewPage`, `AppShell`, `StorageKeeperApp`, and `lib/main.dart`.
+  - **Folder Targets Side Panel:** Large `DragTarget<List<MediaItem>>` drop cards that users can add, rename, reorder (up/down), pin/unpin (pinned targets stay at the top), configure with optional date subfolders (`None`, `Year (YYYY)`, `Year / Month (YYYY/YYYY-MM)`), or remove, persisted via `SettingsService`.
+  - **Swipe & Multi-Select Bulk Drag:** Dragging the current photo or video card onto a folder target in `SwipeReviewPage` files the item and immediately loads the next card; `MediaReviewPage` supports multi-select (`Select`, `Select all`, `Clear`, `Swipe selected`) and bulk dragging selected items onto any folder target. Works uniformly for photos, videos, and audio (extensible to documents).
+  - **Safe Moves, Edge Cases & Undo:** `LocalFolderTargetService` handles atomic same-drive `rename`, cross-device `EXDEV` moves (pre-flight disk space check, staging copy, byte-for-byte verification, source deletion only after verification), read-only/permission errors (`EACCES`/`EPERM`/`EROFS`) with clear messages, and name clashes (`Keep both (rename)` / `Skip` / bulk `Keep all` / `Skip all`). Every move is logged to SQLite `action_log` (`move_to_folder`), keeps `media_index` in sync, and is undoable — undoing from `SwipeReviewPage` (`Z` / `Undo (Z)`) restores both the file on disk and the card back onto the stack.
+  - **Verification:** `flutter analyze` (0 issues), `flutter test` (all 71 tests passing), and `flutter build linux --debug` verified.
+- **Next:** Prompt 20 (smart sessions).
+
+## Entry 19 — 2026-12-21
+
+- **Status:** Added ready-made Smart Review Sessions (`SmartSessionKind`, `SmartSessionSummary`, `SmartSessionDeck`, `FolderSuggestion`, `SmartSessionService`, `LocalSmartSessionService`, `SmartSessionsController`, `SessionPickerDialog`) on branch `feature/smart-sessions`, wired into `MediaReviewPage`, `SwipeReviewPage`, `SwipeReviewController`, `AppShell`, `StorageKeeperApp`, and `lib/main.dart`.
+  - **Six Ready-Made Sessions:** `Quick 20` (curated ~2-minute high-impact deck), `Screenshots` (filename/folder detection), `Blurry Photos` (background-isolate Laplacian variance sharpness scoring via `PerceptualHasher.computeSharpnessScore`), `Duplicates & Near-Duplicates` (exact byte verification + `PerceptualHasher` clustering), `Largest Videos` (sorted by size descending), and `This Month's New Media`.
+  - **Session Picker & Summary Screen:** `SessionPickerDialog` displays item counts, combined sizes, and estimated review times for each preset; `SwipeReviewPage` now finishes with a Session Summary card showing items **Kept**, **Filed**, **Deleted**, and **Space saved** (plus `Confirm delete all` when items remain staged in the Review Tray).
+  - **Confirmation-Gated Folder Suggestions:** `LocalSmartSessionService.suggestFolderForItem` proposes destination targets using file type and capture date (`YYYY/YYYY-MM` or configured date mode) and always requires an explicit `Confirm Move` click before moving any file.
+  - **Verification:** `flutter analyze` (0 issues), `flutter test` (all 76 tests passing), and `flutter build linux --debug` verified.
+- **Next:** Prompt 21 (audio, documents and Downloads inbox).
+
+## Entry 20 — 2026-12-21
+
+- **Status:** Extended sorting to Audio, Documents, Downloads Inbox, and Simple Rules on branch `feature/audio-docs-downloads`, wired into `MediaReviewPage`, `AutomationPage`, `AppShell`, `StorageKeeperApp`, and `lib/main.dart`:
+  - **Audio Organizer (`AudioOrganizerView`, `AudioOrganizerController`, `LocalAudioOrganizerService`):** Background-isolate scan extracting tags and stream metadata (`ffprobe` + pure-Dart fallback), grouping by **Artist**, **Album**, **Podcasts**, **Voice Notes**, and **Flagged** (exact duplicates + low-quality `< 128 kbps` / `< 22050 Hz` copies), inline playback via `SwipeMediaPlayer` before deciding, and safe filing/trashing via `SafeFileMover` & `SafeTrashService` with Undo.
+  - **Documents Organizer (`DocumentsOrganizerView`, `DocumentsOrganizerController`, `LocalDocumentOrganizerService`):** Background-isolate scan classifying PDFs, Text & Notes, Spreadsheets, Word & Slides, and Data & Config; sorting/filtering by type and age bucket (`Last 30 days` through `2+ years`); split-pane inline preview for PDFs (`pdftotext` + pure-Dart `BT...ET` fallback) and UTF-8 text files; and safe filing/trashing with confirmation & Undo.
+  - **Downloads Inbox (`DownloadsInboxView`, `DownloadsInboxController`, `LocalDownloadsInboxService`):** One-by-one triage of new arrivals in Downloads (newest first) with quick **File**, **Keep**, **Delete** (`SafeTrashService`), and **Undo** actions, plus rule-suggested destinations.
+  - **Simple Rules (`AutomationPage`, `AutomationController`, `RuleFormDialog`, `LocalSortingRuleService`):** Friendly rule builder (including quick presets like `"Receipts go to Finance"`), persisted in SQLite `rules` via `RulesRepository`, with dry-run folder preview, confirmation-gated batch apply, and Undo.
+  - **Verification:** `flutter analyze` (0 issues), `flutter test` (all 84 tests passing), and `flutter build linux --debug` verified.
+- **Phase Status:** Phase 3 is complete.
+- **Next:** Prompt 22 (update manager, read only).
+
+## Entry 21 — 2026-12-21
+
+- **Status:** Built the read-only Updates screen (`UpdatesPage`, `UpdatesController`, `UpdateSummaryStrip`, `SourceStatusBanner`, `UpdateListTile`, `LocalUpdateService`, `UpdateService`, `UpdateParsers`, `UpdateCommandRunner`, `RebootStatusReader`, and `update_models.dart`) on branch `feature/update-manager-readonly`, wired into `AppShell`, `StorageKeeperApp`, and `lib/main.dart`:
+  - **Multi-Source Read-Only Inspection:** Lists pending **System (APT)**, **Snap**, and **Flatpak** updates with display name, current version, new version, download size (`apt-cache show`, `snap refresh --list`, `flatpak remote-ls --updates`), and security flags (`-security` APT suites).
+  - **Restart Detection:** Reads `/var/run/reboot-required` and `/var/run/reboot-required.pkgs`, marks kernel/systemd/glibc/dbus/core-snap/snapd updates with a `Restart required` badge, and shows a pending-reboot notice when applicable.
+  - **On-Demand & Background Checks:** Hydrates cached snapshots immediately via `SettingsService`, triggers background refreshes when stale or on a periodic timer, supports on-demand `Check for Updates`, and displays the `Last checked` timestamp.
+  - **Graceful Missing-Manager Handling & Separated Parsing:** `UpdateCommandRunner` isolates OS process execution from pure-Dart `UpdateParsers`, gracefully reporting `PackageManagerStatus.missing` (`Not installed`) or `PackageManagerStatus.error` per source without failing other sources.
+  - **Verification:** `flutter analyze` (0 issues), `flutter test` (all 95 tests passing, including `update_parsers_test.dart`, `local_update_service_test.dart`, and `updates_controller_test.dart`), and `flutter build linux --debug` verified.
+- **Next:** Prompt 23 (installing updates).
+
+## Entry 22 — 2026-12-21
+
+- **Status:** Implemented update installation, administrator-authenticated system cleanup, restart handling, and update history on branch `feature/install-updates`, wired into `UpdatesPage`, `UpdatesController`, `LocalUpdateService`, and `lib/main.dart`:
+  - **Install Selected or All Updates with Live Progress & Logs:** Added multi-select checkboxes (`UpdateListTile`, `_SelectionBar`), `Install Selected (N)` / `Install All` actions, and `UpdateCommandRunner.runStreaming` (`Process.start`) feeding `UpdateInstallProgressCard` with live progress and scrollable monospace logs.
+  - **Standard Ubuntu Authentication (`pkexec`):** Privileged APT and Snap operations invoke `pkexec` so the main Flutter app never runs as root, while Flatpak runs unprivileged with `--noninteractive` and polkit integration.
+  - **Error Classification & Retry:** Added `UpdateErrorClassifier` and `UpdateCommandValidator` to classify locked package systems, interrupted downloads, and cancelled `pkexec` prompts (`exitCode == 126`) with clear messages and one-click `Retry`.
+  - **Restart-Needed Banner:** Added `RestartNeededBanner` with a `Restart Later` dismissal choice and confirmation-gated `Restart Now` (`systemctl reboot`).
+  - **Post-Update & Prompt 14 Admin Cleanup:** Added `PostUpdateCleanupCard` offering `apt-get autoremove --purge -y`, disabled Snap revision removal, `flatpak uninstall --unused`, and the three administrator-only categories deferred in Prompt 14 (`Leftover package downloads`, `Old system logs`, `Old crash reports`) through the same `pkexec` + live log flow.
+  - **Update History & Safety Audit:** Persisted `UpdateHistoryEntry` records (viewed via `UpdateHistoryDialog`) and `ActionLogRepository` entries; ran the **Safety Auditor** pass on every executable command (**PASS**).
+  - **Verification:** `flutter analyze` (0 issues), `flutter test` (all 106 tests passing, including `update_safety_test.dart` and `updates_page_test.dart`), and `flutter build linux --debug` verified.
+- **Phase Status:** Phase 4 is complete.
+- **Next:** Prompt 24 (automation).
+
+## Entry 23 — 2026-12-21
+
+- **Status:** Implemented automatic cleanup & update scheduling, headless CLI mode, and low disk space one-click cleaning on branch `feature/automation`, wired into `lib/main.dart`, `AutomationPage`, `AutomationController`, `DashboardPage`, and `DashboardController`:
+  - **Headless CLI Mode (`HeadlessCliParser`, `HeadlessTaskRunner`):** Invoking `storage_keeper --task=<name> [--dry-run]` (or `--list-tasks` / `--help`) executes a single named task (`safe-junk-cleanup`, `purge-expired-trash`, `check-updates`, `install-updates`) in pure Dart without booting the Flutter UI and exits with a clear status code.
+  - **User-Level Scheduled Jobs (`SystemdSchedulerService`):** Registers and unregisters `~/.config/systemd/user/storage-keeper-*.{service,timer}` units for `Daily`, `Weekly`, and `When idle` (`Nice=19`, `IOSchedulingClass=idle`) cadences via `systemctl --user`.
+  - **Automation Screen (`AutomationPage`, `ScheduledAutomationSection`):** Added a `Scheduled Tasks` / `Sorting Rules` switcher with plain-language toggles for all 4 jobs, schedule dropdowns (`Daily`, `Weekly`, `When idle`), a **Dry-Run Preview** card, and a shared **Never Touch Folders** list (`media_excluded_folders`).
+  - **Strict Safety Rule:** `LocalAutomationService` strictly restricts automatic cleanup to non-admin safe junk categories outside never-touch folders; personal media and documents are never auto-deleted (only queued for user review), and background update installation only runs non-interactive Flatpak updates while leaving system/Snap updates for user approval.
+  - **Low Disk Space Alert (`DashboardPage`, `DashboardController`):** Displays a dismissible low-disk-space alert when free space drops below `10 GiB` or `10%`, offering one-click **Clean Safe Junk Now** via `SafeTrashService` and refreshing the dashboard scan.
+  - **Verification:** `flutter analyze` (0 issues), `flutter test` (all 117 tests passing, including `automation_service_test.dart`, `automation_page_test.dart`, and `dashboard_page_test.dart`), and `flutter build linux --debug` verified.
+- **Next:** Prompt 25 (notifications, tray and reports).
+
+## Entry 24 — 2026-12-21
+
+- **Status:** Finished the quiet-companion experience on branch `feature/quiet-companion`, wired into `AppShell`, `StorageKeeperApp`, `lib/main.dart`, and the Linux GTK runner:
+  - **Desktop Notifications (`DesktopNotificationService`, `LocalDesktopNotificationService`):** Dispatches local `notify-send` alerts for weekly media review reminders (e.g., `'85 new photos, about 3 minutes'`), updates ready, low disk space, and automatic-run summaries (including headless CLI runs via `HeadlessTaskRunner`), with per-type cooldowns and toggle preferences.
+  - **System Tray & Start Minimised (`TrayManager`, `SystemTrayService`, `MethodChannelSystemTrayService`, `my_application.cc`):** Added native D-Bus `org.kde.StatusNotifierItem` + `com.canonical.dbusmenu` tray icon with quick actions (`Open Storage Keeper`, `Quick Clean`, `Check for Updates`, `Swipe Review`, `Quit`), close-to-tray support, and `start_minimized` / `--minimized` startup support without adding external packages.
+  - **Activity Screen & Weekly Report Card (`ActivityPage`, `ActivityController`, `WeeklyReportCard`, `LocalActivityService`):** Added the `Activity` destination displaying chronological `action_log` entries filterable by date (`All time`, `Today`, `Last 7 days`, `Last 30 days`) and type (`All`, `Cleanup & Trash`, `Sorting & Moves`, `Updates`, `Automation`), safe **Undo** for Safe Trash and file-move actions, and a 7-day **Weekly Report Card** summarizing space recovered, items sorted, and updates installed.
+  - **Settings Screen (`SettingsPage`, `SettingsController`):** Added toggles for all four notification types (plus `Test Notification`), `Show system tray icon`, `Start minimised`, and Safe Trash retention days.
+  - **Verification:** `flutter analyze` (0 issues), `flutter test` (all 125 tests passing, including `notification_service_test.dart`, `local_activity_service_test.dart`, `activity_page_test.dart`, `settings_page_test.dart`, and `widget_test.dart`), and `flutter build linux --debug` verified.
+- **Phase Status:** Phase 5 is complete.
+- **Next:** Prompt 26 (repository dashboard).
+
+## Entry 25 — 2026-12-21
+
+- **Status:** Added the read-only **Developer** section (`DeveloperPage`, `DeveloperController`, `RepoCard`, `LocalDeveloperRepoService`, `DeveloperRepoService`, `GitStatusParser`, `ProjectTypeDetector`, and `developer_models.dart`) on branch `feature/developer-repos`, wired into `AppDestination.developer`, `AppShell`, `StorageKeeperApp`, and `lib/main.dart`:
+  - **Repository Discovery & Project Detection:** Background-isolate recursive scanner (`Isolate.spawn`) finds all Git repositories (including nested ones) inside user-selected folders, avoids double-counting nested repo sizes, and classifies projects (`Flutter / Dart`, `Node`, `Rust`, `Go`, `Java`, `Python`, `Other`).
+  - **Read-Only Local Git Status:** Inspects repositories strictly via local `git` CLI (`status --porcelain=v2 --branch`, `log -1 --format=%ct`, `remote -v`) with `GIT_TERMINAL_PROMPT=0` and zero network calls, showing name, path, branch, remote, last commit date, uncommitted changes, unpushed commits, commits behind remote, total size on disk, and regenerable build/dependency size.
+  - **Search, Sort & Filters:** Supports text search, sorting (`Name`, `Total size`, `Regenerable size`, `Last commit`, `Uncommitted changes`), project type dropdown, and quick filter chips (`Has uncommitted work`, `Not touched in 90 days`, `Unpushed commits`, `Behind remote`).
+  - **Sandbox Generator Extension:** Extended [`tool/sandbox.py`](../tool/sandbox.py) (`generate_developer_repos`) to create 15 fake Git repositories under `~/StorageKeeperSandbox/Developer` with realistic build/dependency directories, nested repos, local-only bare remotes (ahead/behind/synced), dirty working trees, and stale commits.
+  - **Verification:** `flutter analyze` (0 issues), `flutter test` (all 132 tests passing, including `git_status_parser_test.dart`, `local_developer_repo_service_test.dart`, `developer_page_test.dart`, and `widget_test.dart`), `flutter build linux --debug`, and `./tool/reset_sandbox.sh` verified.
+- **Next:** Prompt 27 (developer cache cleaner).
+
+## Entry 26 — 2026-12-22
+
+- **Status:** Implemented the **Developer Cache & Build Cleaner** (`DeveloperCacheView`, `DeveloperCacheController`, `LocalDeveloperCacheService`, `DeveloperCacheService`, `ArtifactCatalog`, `DockerInspector`, and `developer_cache_models.dart`) on branch `feature/developer-cache-cleaner`, wired into `DeveloperPage`, `AppShell`, `StorageKeeperApp`, `SettingsController`, `SettingsPage`, and `lib/main.dart`:
+  - **Per-Project Regenerable Artifacts:** Scans discovered repositories in a background isolate for dependency folders (`node_modules`, `.venv`, `venv`, `.pub-cache`), build outputs (`build`, `dist`, `target`, `coverage`), and tool caches (`.dart_tool`, `.next`, `.gradle`, `__pycache__`, `.pytest_cache`, etc.), displaying size, last activity, and the exact rebuild command (`flutter pub get`, `npm install`, `cargo build`, etc.).
+  - **Strict Safety Rules:** Never touches source files, `.git` folders, or untracked files; dirty or untracked repositories are blocked by default and require explicit user confirmation before cleaning.
+  - **Global Caches & Old SDK Versions:** Inspects local package manager caches (`~/.npm`, `~/.cache/yarn`, `~/.local/share/pnpm/store`, `~/.cache/pip`, `~/.cache/uv`, `~/.pub-cache`, `~/.cargo/registry/cache`), toolchain caches (`~/.cache/go-build`, `~/.gradle/caches`, `~/.m2/repository`), and older SDK versions (`~/.nvm/versions/node`, `~/.rustup/toolchains`, `~/.pyenv/versions`, always preserving the newest active version).
+  - **Optional Docker Inspection & Preview:** Inspects stopped containers, images, and unused volumes using Docker's own CLI (`docker ps -a`, `docker images`, `docker volume ls`) with an explicit command preview (`docker rm`, `docker rmi`, `docker volume rm`) and confirmation before execution.
+  - **Safe Trash with Shorter Dev Retention:** Extended `SafeTrashService` and `SafeTrashFileSystem` to support directory trashing/restoration/purging and a separate `dev_artifact_trash_retention_days` setting (default `7` days, configurable in both `DeveloperCacheView` and `SettingsPage`), plus one-click `Undo`.
+  - **Stale Project Cleanup (`Clean projects not touched in N days`):** Added configurable inactivity threshold (`30`/`60`/`90`/`180` days) with a **Dry Run** preview and dirty-repo confirmation gate.
+  - **Verification:** `flutter analyze` (0 issues), `flutter test -j 2` (all 139 tests passing, including `safe_trash_service_test.dart`, `docker_inspector_test.dart`, `local_developer_cache_service_test.dart`, and `developer_cache_view_test.dart`), and `flutter build linux --debug` verified.
+- **Next:** Prompt 28 (Git housekeeping).
+
+## Entry 27 — 2026-12-22
+
+- **Status:** Added safe Git repository maintenance actions (`GitMaintenanceService`, `LocalGitMaintenanceService`, `GitMaintenanceParser`, `git_maintenance_models.dart`, `RepoMaintenanceDialog`, updated `DeveloperController`, `DeveloperPage`, `RepoCard`, `LocalActivityService`, and `lib/main.dart`) on branch `feature/git-housekeeping`:
+  - **One-Click Fetch All:** Fetches all repositories with remotes in sequence, reporting live progress (`AppProgressBar`) and per-repository errors without aborting the batch.
+  - **Clean Fast-Forward Pull Only:** Evaluates pull eligibility and runs `git pull --ff-only` only when the working tree is clean, HEAD is attached, a remote is configured, and no unpushed commits block a fast-forward.
+  - **Merged & Stale Branch Cleanup with Action-Log Undo:** Lists merged and stale (90+ days) local branches while strictly excluding the checked-out, default, and protected branches (`main`, `master`, `develop`, `trunk`, `production`, `prod`, `staging`, `release/*`, `hotfix/*`). Records the branch's tip commit ID in `action_log` (`git_branch_delete`) before deletion so Undo (both in the Developer UI and `ActivityPage`) recreates the branch at that commit.
+  - **Old Stashes & Unpushed-Work Warnings:** Lists stashes highlighting old entries (`30+` days) and displays prominent warnings whenever unpushed commits or uncommitted changes are present before risky actions.
+  - **Large History Reporting & Safe Suggestions:** Reports `.git` folder size, pack size, and loose objects; flags unusually large history (`>= 100 MiB`) with copyable safe cleanup commands (`git gc --prune=now`, `git repack`, `git reflog expire`) and a manual-only `git filter-repo --analyze` note without ever rewriting history automatically.
+  - **Existing Git Config & Credentials:** Invokes the user's `git` CLI with `GIT_TERMINAL_PROMPT=0` so existing SSH/credential helpers are used and no tokens or passwords are ever stored in the app.
+  - **Verification:** `flutter analyze` (0 issues), `flutter test -j 2` (all 147 tests passing, including `git_maintenance_parser_test.dart`, `local_git_maintenance_service_test.dart`, and `git_maintenance_ui_test.dart`), and `flutter build linux --debug` verified.
+- **Next:** Prompt 29 (dependency manager).
+
+## Entry 28 — 2026-12-22
+
+- **Status:** Implemented cross-project **Dependency Manager** (`DependencyManagerService`, `LocalDependencyManagerService`, `DependencyCommandRunner`, `DependencyParsers`, `dependency_models.dart`, `DependencyManagerController`, `DependencyManagerView`, `DependencyUpdateResultDialog`) on branch `feature/dependency-manager`, wired into `DeveloperPage` (`Dependencies` tab), `AppShell`, `StorageKeeperApp`, and `lib/main.dart`:
+  - **Manifest, Lockfile & Outdated Inspection:** Detects manifests and lockfiles across Flutter/Dart (`pubspec.yaml`, `pubspec.lock`), Node (`package.json`, `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`), Rust (`Cargo.toml`, `Cargo.lock`), Go (`go.mod`, `go.sum`), Python (`pyproject.toml`, `requirements.txt`, `uv.lock`, `poetry.lock`, `Pipfile.lock`), and Java (`pom.xml`, `build.gradle.kts`, `gradle.lockfile`). Runs each ecosystem's official outdated CLI (`flutter/dart pub outdated --json`, `npm/yarn/pnpm outdated --json`, `cargo outdated --format json`, `go list -m -u -json all`, `pip list --outdated --format=json`, `mvn versions:display-dependency-updates`), displaying `Current`, `Wanted`, and `Latest` versions with `Patch` / `Minor` / `Major` classification.
+  - **Security Advisories & Licenses:** Runs ecosystem audit and metadata tools (`npm audit --json`, `npm ls --json --long`, `cargo audit --json`, `cargo metadata`, `govulncheck -json`, `pip-audit --format json`) to show advisories with severity and package licenses.
+  - **Cross-Project View & Shared Cache Space:** Aggregates packages used across multiple projects, highlights version mismatches, and calculates shared local cache space (`~/.pub-cache`, `~/.cargo/registry/cache`, `~/go/pkg/mod`).
+  - **Safe Branch-Only Dependency Update & One-Click Revert:** Refuses if the working tree is dirty or HEAD is detached, creates a new `chore/update-<pkg>-<version>` branch (never commits to `main`), runs the ecosystem update and project test suite, displays `git diff` and test output in `DependencyUpdateResultDialog`, and provides one-click **Revert Update** logged in `action_log`.
+  - **Separated Parsing & Unit Tests:** Isolated process execution (`DependencyCommandRunner`) from pure-Dart parsing (`DependencyParsers`) and unit-tested all parsers with saved sample outputs.
+  - **Verification:** `flutter analyze` (0 issues), `flutter test -j 2` (all 159 tests passing, including `dependency_parsers_test.dart`, `local_dependency_manager_service_test.dart`, and `dependency_manager_ui_test.dart`), and `flutter build linux --debug` verified.
+- **Next:** Prompt 30 (developer automation).
+
+## Entry 29 — 2026-12-22
+
+- **Status:** Integrated developer tasks into the **Updates** screen, **Automation** screen, **Notifications**, and **Activity Weekly Report** on branch `feature/developer-automation`, wired into `lib/main.dart` and `HeadlessTaskRunner`:
+  - **Developer Toolchains in Updates (`DeveloperToolchainParsers`, `DeveloperToolchainService`, `LocalUpdateService`, `UpdateListTile`, `UpdatesPage`, `SourceStatusBanner`):** Added `UpdateSource.developer` (`Dev Toolchains`) covering **Flutter & Dart SDK** (`flutter --version --machine` + `git ls-remote`, updated unprivileged via `flutter upgrade`), **Node.js & version managers** (`nvm` / `fnm`), **Rust toolchain** (`rustup check` / `rustup update`), and **global CLI tools** (`npm outdated -g --json` / `npm install -g`), each displaying release notes and a safe rollback note in `UpdateListTile` plus a `Dev Toolchains` filter chip.
+  - **Optional Developer Schedules in Automation (`AutomationTaskKind`, `AutomationSchedule.monthly`, `SystemdSchedulerService`, `LocalAutomationService`, `ScheduledAutomationSection`):** Added `Monthly` cadence (`OnCalendar=monthly`) and three optional developer tasks (`dev-fetch-repos` weekly, `dev-check-dependencies` weekly, `dev-stale-build-suggestion` monthly) obeying the strict safety rule: automation only fetches and reports, never pulls into a dirty tree, never updates dependencies, and never deletes anything from a repository without user review.
+  - **Developer Notifications (`DesktopNotificationService`, `NotificationType.developerAlerts`):** Added `notifySecurityAdvisories` (e.g., `'Security advisory found in 2 projects'`) and `notifyUnpushedCommits` (e.g., `'3 repositories have unpushed commits'`).
+  - **Developer Weekly Report (`DeveloperWeeklyReport`, `DeveloperWeeklyReportCard`, `LocalActivityService`, `ActivityPage`):** Added a 7-day Developer Weekly Report card showing **Space recovered**, **Repos needing attention**, and **Updates available**.
+  - **Verification:** `flutter analyze` (0 issues), `flutter test -j 2` (all 167 tests passing, including `developer_toolchain_test.dart`, `developer_automation_test.dart`, `developer_weekly_report_test.dart`, and `notification_service_test.dart`), and `flutter build linux --debug` verified.
+- **Phase Status:** Phase 6 is complete.
+- **Next:** Prompt 31 (hardening).
+
+## Entry 30 — 2026-12-22
+
+- **Status:** Completed pre-release audit and hardening across four separate branches merged into `feature/hardening`:
+  - **Safety Audit & Fixes (`fix/safety-hardening`):** Traced every delete, move, overwrite, and OS/Git/dependency/Docker command path in [`docs/SAFETY_AUDIT.md`](SAFETY_AUDIT.md). Fixed `LocalDependencyManagerService._safeRestoreBranch` so `git reset --hard HEAD` only runs when `HEAD` is on the update branch; added strict package/version validation in `_buildUpdateCommand` and leading-dash guards in `DockerInspector.removeItem`; added `--` separators to `git branch`, `df`, and `xdg-open`; added process timeouts to Docker, dependency, Git (`GIT_SSH_COMMAND='ssh -o BatchMode=yes'`), and `ffmpeg` runners; and added byte-for-byte + destination-existence checks to `SafeFileMover`'s cross-drive `EXDEV` path.
+  - **Edge-Case Tests (`test/edge-case-hardening`):** Added [`test/hardening_edge_cases_test.dart`](../test/hardening_edge_cases_test.dart) covering missing files, branch-reset/flag-injection guards, `ENOSPC` full-disk abort, `chmod 000` unreadable directories, 10,000-file folders, concurrent mid-scan deletions, and unusual filenames (spaces, quotes, Unicode/emoji, newlines, leading `-`).
+  - **100,000-File Performance (`fix/performance-100k`):** Benchmarked `~/StorageKeeperSandbox/perf_100k` (100,000 files) and optimized `IsolateStorageScanner` (`statSync` + periodic yields, `3,317 ms -> 1,698 ms`, peak RSS `300.1 MiB -> 212.9 MiB`), `LocalDuplicateService` (unreadable-dir-safe queue + synchronous buffer-reused `statSync`/`openSync`/`readIntoSync`, `17,399 ms -> 10,797 ms` even under 100% size-collision worst case, peak RSS `385.3 MiB -> 276.3 MiB`), and `DuplicateController.undoLastMove` (preserves `_lastRootPath` instead of falling back to `$HOME`).
+  - **Accessibility (`fix/accessibility-hardening`):** Fixed dark-theme `error` contrast (`#E53E3E -> #C53030`, >= 4.5:1 WCAG AA with white text), scaled `itemExtent` in `FileFinderView` and `DocumentsOrganizerView` with `MediaQuery.textScalerOf`, added `Alt+1`..`Alt+8` keyboard shortcuts and `FocusTraversalGroup`s in `AppShell`, and added [`test/accessibility_test.dart`](../test/accessibility_test.dart) (contrast, `Alt+1..8`, `2.0x` text scale).
+- **Open Risks:**
+  - `DockerInspector.removeItem` and `LocalUpdateService` `pkexec` admin cleanup (`/var/log`, `/var/crash`, `apt-get autoremove`) are inherently non-recoverable OS/Docker actions, though both are explicit-confirmation-gated and logged.
+  - `LocalDeveloperRepoService._defaultCommandRunner` (`git status`/`log`/`remote`) and `LocalDeveloperCacheService._hasUntrackedFiles` still use `Process.runSync` without a wall-clock timeout; in normal local repos this is instantaneous, but a corrupted/network-mounted `.git` folder could block the isolate.
+  - Full-page `2.0x` text-scale overflow testing was verified on the `AppShell` / `DashboardPage` entrypoint; individual secondary tabs (e.g., dense developer tables) should be visually spot-checked on target DPI during packaging QA.
+- **Next:** Prompt 32 (packaging).
+
+## Entry 31 — 2026-12-22 (Release v1.0.0)
+
+- **Status:** Prepared **Storium** `v1.0.0` (`storage_keeper` `1.0.0+1`) for release:
+  - **App Identity, Icon, Desktop Entry & Metadata:** Updated `linux/CMakeLists.txt` (`APPLICATION_ID` `io.github.omkarkamat.storium`), `linux/runner/my_application.cc` (window title `Storium`, icon name `storage_keeper`), and `pubspec.yaml` (`1.0.0+1` + description). Added `linux/packaging/storium.svg`, generated `48x48`–`512x512` PNG icons via `packaging/generate_icons.py`, and created & validated `linux/packaging/storage_keeper.desktop` (`desktop-file-validate`) and `linux/packaging/io.github.omkarkamat.storium.metainfo.xml` (`appstreamcli validate --no-net`).
+  - **`.deb` & Snap Packaging:** Added `packaging/deb/build_deb.sh` (producing `dist/storium_1.0.0_amd64.deb` with `libgtk-3-0t64 | libgtk-3-0`, `libglib2.0-0t64 | libglib2.0-0`, `libmpv2 | libmpv1`, `libgl1`, `libstdc++6`, desktop/icon/AppStream integration, and `postinst`/`postrm` cache hooks) and `snap/snapcraft.yaml` (`core24`, `gnome` extension, strict confinement). Verified `.deb` installation in a clean `ubuntu:24.04` Docker container (`apt-get install /dist/storium_1.0.0_amd64.deb` and `xvfb-run -a storage_keeper --list-tasks`).
+  - **Release Docs, Screenshots & GitHub Actions:** Added `CHANGELOG.md` (`1.0.0`), `docs/USER_GUIDE.md`, `README.md` (with install steps and rendered screenshots in `docs/screenshots/{dashboard,cleanup,updates,developer}.png`), and `.github/workflows/release.yml` (triggered on `v*` tags to run `flutter analyze`, `flutter test`, build `.deb`, tarball, and `.snap` via `snapcore/action-build@v1`, generate `SHA256SUMS.txt`, and publish to GitHub Releases).
+- **What Was Built (v1.0.0 Summary):**
+  - Phases 1–6 + Pre-Release Hardening: Safe Trash + SQLite action log, Storage Dashboard, Safe Junk Cleaner, Biggest & Forgotten Files, Duplicate & Similar Photos, Media Library, Swipe Review + Folder Targets + Smart Sessions, Audio/Documents/Downloads Inbox + Sorting Rules, Unified Updates (APT/Snap/Flatpak/Dev Toolchains) with `pkexec`, Developer Repo Dashboard + Cache Cleaner + Git Housekeeping + Dependency Manager, User `systemd` Automation + Headless CLI + Notifications + D-Bus System Tray + Activity Weekly Reports, and 1.0.0 Linux Packaging.
+- **What Was Deferred:**
+  - **Local Snap build & VM install test:** `snapcraft`, `lxd`, and `multipass` are not installed on this host, so `snap/snapcraft.yaml` was authored and wired into `.github/workflows/release.yml` (`snapcore/action-build@v1`) rather than built/installed locally.
+  - **APT PPA / Snap Store publishing & GPG signing:** Automated GitHub Release attachments (`SHA256SUMS.txt`) are ready; GPG-signed `.deb` apt repository / Snap Store credentials are left for post-1.0 distribution setup.
+  - **Open Hardening Risks:** `Process.runSync` wall-clock timeouts in `LocalDeveloperRepoService` and `LocalDeveloperCacheService` (tracked from Entry 30).
+- **Suggested Roadmap for v1.1:**
+  - Publish signed `.deb` APT repository and Snap Store channel (`latest/stable`) with automated CI credentials.
+  - Add wall-clock timeouts to remaining `LocalDeveloperRepoService` / `LocalDeveloperCacheService` `git` invocations.
+  - Add Wayland native system tray fallback / `libappindicator` compatibility polish and `2.0x` DPI visual spot-checks on secondary Developer tables.
+  - Add exportable CSV/JSON storage & activity reports and custom user-defined Smart Session filters.
+- **Next:** Tag `v1.0.0` and push tag to trigger `.github/workflows/release.yml`.

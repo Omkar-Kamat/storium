@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+BUNDLE_DIR="${ROOT_DIR}/build/linux/x64/release/bundle"
+VERSION="${1:-1.0.0}"
+ARCH="amd64"
+PKG_NAME="storium"
+STAGE_DIR="${ROOT_DIR}/build/deb/${PKG_NAME}_${VERSION}_${ARCH}"
+DIST_DIR="${ROOT_DIR}/dist"
+OUT_DEB="${DIST_DIR}/${PKG_NAME}_${VERSION}_${ARCH}.deb"
+
+if [[ ! -x "${BUNDLE_DIR}/storage_keeper" ]]; then
+  echo "Release bundle not found at ${BUNDLE_DIR}. Run 'flutter build linux --release' first." >&2
+  exit 1
+fi
+
+rm -rf "${STAGE_DIR}"
+mkdir -p "${STAGE_DIR}/DEBIAN"
+mkdir -p "${STAGE_DIR}/opt/storage_keeper"
+mkdir -p "${STAGE_DIR}/usr/bin"
+mkdir -p "${STAGE_DIR}/usr/share/applications"
+mkdir -p "${STAGE_DIR}/usr/share/metainfo"
+mkdir -p "${STAGE_DIR}/usr/share/icons/hicolor/scalable/apps"
+mkdir -p "${DIST_DIR}"
+
+cp -a "${BUNDLE_DIR}/." "${STAGE_DIR}/opt/storage_keeper/"
+chmod 0755 "${STAGE_DIR}/opt/storage_keeper/storage_keeper"
+ln -s /opt/storage_keeper/storage_keeper "${STAGE_DIR}/usr/bin/storage_keeper"
+
+install -m 0644 "${ROOT_DIR}/linux/packaging/storage_keeper.desktop" \
+  "${STAGE_DIR}/usr/share/applications/storage_keeper.desktop"
+install -m 0644 "${ROOT_DIR}/linux/packaging/io.github.omkarkamat.storium.metainfo.xml" \
+  "${STAGE_DIR}/usr/share/metainfo/io.github.omkarkamat.storium.metainfo.xml"
+install -m 0644 "${ROOT_DIR}/linux/packaging/storium.svg" \
+  "${STAGE_DIR}/usr/share/icons/hicolor/scalable/apps/storage_keeper.svg"
+
+for size in 48 64 128 256 512; do
+  mkdir -p "${STAGE_DIR}/usr/share/icons/hicolor/${size}x${size}/apps"
+  install -m 0644 \
+    "${ROOT_DIR}/linux/packaging/icons/${size}x${size}/storage_keeper.png" \
+    "${STAGE_DIR}/usr/share/icons/hicolor/${size}x${size}/apps/storage_keeper.png"
+done
+
+INSTALLED_SIZE="$(du -sk "${STAGE_DIR}/opt" "${STAGE_DIR}/usr" | awk '{sum += $1} END {print sum}')"
+
+cat > "${STAGE_DIR}/DEBIAN/control" <<EOF
+Package: ${PKG_NAME}
+Version: ${VERSION}
+Section: utils
+Priority: optional
+Architecture: ${ARCH}
+Installed-Size: ${INSTALLED_SIZE}
+Maintainer: Omkar Kamat <https://github.com/Omkar-Kamat/storium>
+Homepage: https://github.com/Omkar-Kamat/storium
+Depends: libgtk-3-0t64 | libgtk-3-0, libglib2.0-0t64 | libglib2.0-0, libmpv2 | libmpv1, libgl1, libstdc++6
+Recommends: ffmpeg, libnotify-bin, xdg-utils, pkexec | policykit-1
+Description: Local-first storage cleaner, update manager, and media organizer
+ Storium (storage_keeper) is an Ubuntu desktop application that cleans
+ storage safely with a recoverable Safe Trash holding area, manages APT,
+ Snap, Flatpak, and developer toolchain updates, and sorts photos, videos,
+ audio, and documents using swipe review and drag-and-drop workflows.
+EOF
+
+cat > "${STAGE_DIR}/DEBIAN/postinst" <<'EOF'
+#!/bin/sh
+set -e
+if command -v update-desktop-database >/dev/null 2>&1; then
+  update-desktop-database -q /usr/share/applications || true
+fi
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+  gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true
+fi
+EOF
+chmod 0755 "${STAGE_DIR}/DEBIAN/postinst"
+
+cat > "${STAGE_DIR}/DEBIAN/postrm" <<'EOF'
+#!/bin/sh
+set -e
+if command -v update-desktop-database >/dev/null 2>&1; then
+  update-desktop-database -q /usr/share/applications || true
+fi
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+  gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true
+fi
+EOF
+chmod 0755 "${STAGE_DIR}/DEBIAN/postrm"
+
+dpkg-deb --build --root-owner-group "${STAGE_DIR}" "${OUT_DEB}"
+echo "Built ${OUT_DEB}"

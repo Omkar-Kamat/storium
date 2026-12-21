@@ -1,0 +1,217 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:storage_keeper/core/services/notification_service.dart';
+import 'package:storage_keeper/core/theme/app_spacing.dart';
+import 'package:storage_keeper/core/widgets/widgets.dart';
+
+import 'settings_controller.dart';
+
+/// Settings screen for desktop notifications, system tray, startup behaviour,
+/// and Safe Trash retention.
+class SettingsPage extends StatefulWidget {
+  /// Creates the [SettingsPage].
+  const SettingsPage({
+    this.controller,
+    super.key,
+  });
+
+  /// Optional controller backing the Settings screen.
+  final SettingsController? controller;
+
+  @override
+  State<SettingsPage> createState() => _SettingsPageState();
+}
+
+class _SettingsPageState extends State<SettingsPage> {
+  static const List<int> _retentionOptions = <int>[7, 14, 30, 60, 90];
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller?.initialize();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final controller = widget.controller;
+
+    if (controller == null) {
+      return SingleChildScrollView(
+        padding: const EdgeInsets.all(AppSpacing.xl),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Settings', style: theme.textTheme.headlineMedium),
+            const SizedBox(height: AppSpacing.xs),
+            Text(
+              'Notifications, system tray, staging retention, and local-only privacy preferences.',
+              style: theme.textTheme.bodyMedium,
+            ),
+            const SizedBox(height: AppSpacing.lg),
+            const AppCard(
+              title: 'Settings unavailable',
+              subtitle: 'No settings controller is connected.',
+              child: EmptyState(
+                icon: Icons.settings_outlined,
+                title: 'Preferences unavailable',
+                description: 'Connect a SettingsController to manage preferences.',
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return AnimatedBuilder(
+      animation: controller,
+      builder: (context, _) {
+        return SingleChildScrollView(
+          padding: const EdgeInsets.all(AppSpacing.xl),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Settings', style: theme.textTheme.headlineMedium),
+              const SizedBox(height: AppSpacing.xs),
+              Text(
+                'Control desktop notifications, system tray behaviour, and Safe Trash defaults.',
+                style: theme.textTheme.bodyMedium,
+              ),
+              const SizedBox(height: AppSpacing.lg),
+              if (controller.statusMessage != null) ...[
+                AppCard(
+                  title: 'Notification status',
+                  child: Row(
+                    children: [
+                      Expanded(child: Text(controller.statusMessage!)),
+                      TextButton(
+                        onPressed: controller.clearStatus,
+                        child: const Text('Dismiss'),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.lg),
+              ],
+              AppCard(
+                title: 'Desktop Notifications',
+                subtitle:
+                    'Choose which quiet-companion alerts Storage Keeper sends.',
+                trailing: OutlinedButton.icon(
+                  onPressed: controller.sendTestNotification,
+                  icon: const Icon(Icons.notifications_active_outlined, size: 18),
+                  label: const Text('Test Notification'),
+                ),
+                child: Column(
+                  children: [
+                    for (final type in NotificationType.values)
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(type.label),
+                        subtitle: Text(type.description),
+                        value: controller.notifications.isEnabled(type),
+                        onChanged: (value) => controller.setNotificationEnabled(
+                          type,
+                          enabled: value,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: AppSpacing.lg),
+              AppCard(
+                title: 'System Tray & Startup',
+                subtitle:
+                    'Keep Storage Keeper quietly accessible in the desktop tray.',
+                child: Column(
+                  children: [
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Show system tray icon'),
+                      subtitle: const Text(
+                        'Adds a tray icon with quick actions and keeps the app running when closed.',
+                      ),
+                      value: controller.trayEnabled,
+                      onChanged: (value) =>
+                          controller.setTrayEnabled(enabled: value),
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Start minimised'),
+                      subtitle: const Text(
+                        'Launch hidden in the system tray instead of opening the main window.',
+                      ),
+                      value: controller.startMinimized,
+                      onChanged: (value) =>
+                          controller.setStartMinimized(startMinimized: value),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: AppSpacing.lg),
+              AppCard(
+                title: 'Safe Trash Retention',
+                subtitle:
+                    'Trashed files are held locally for recovery before automatic expiry.',
+                child: Column(
+                  children: [
+                    Row(
+                      children: [
+                        const Expanded(
+                          child: Text('Keep trashed items for'),
+                        ),
+                        DropdownButton<int>(
+                          value:
+                              _retentionOptions.contains(controller.retentionDays)
+                                  ? controller.retentionDays
+                                  : 30,
+                          onChanged: (value) {
+                            if (value != null) {
+                              controller.setRetentionDays(value);
+                            }
+                          },
+                          items: [
+                            for (final days in _retentionOptions)
+                              DropdownMenuItem<int>(
+                                value: days,
+                                child: Text('$days days'),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: AppSpacing.sm),
+                    Row(
+                      children: [
+                        const Expanded(
+                          child: Text('Keep developer artifacts for'),
+                        ),
+                        DropdownButton<int>(
+                          value: const <int>[3, 7, 14, 30]
+                                  .contains(controller.devArtifactRetentionDays)
+                              ? controller.devArtifactRetentionDays
+                              : 7,
+                          onChanged: (value) {
+                            if (value != null) {
+                              controller.setDevArtifactRetentionDays(value);
+                            }
+                          },
+                          items: [
+                            for (final days in const <int>[3, 7, 14, 30])
+                              DropdownMenuItem<int>(
+                                value: days,
+                                child: Text('$days days'),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}

@@ -1,0 +1,146 @@
+import '../../../core/database/database.dart';
+import '../../../core/services/notification_service.dart';
+import '../../../core/services/safe_trash_service.dart';
+import '../../../core/services/settings_service.dart';
+import '../../cleanup/data/local_cleanup_service.dart';
+import '../../developer/data/local_dependency_manager_service.dart';
+import '../../developer/data/local_developer_cache_service.dart';
+import '../../developer/data/local_developer_repo_service.dart';
+import '../../developer/data/local_git_maintenance_service.dart';
+import '../../updates/data/local_update_service.dart';
+import '../domain/automation_models.dart';
+import '../domain/automation_service.dart';
+import 'headless_cli_parser.dart';
+import 'local_automation_service.dart';
+import 'systemd_scheduler_service.dart';
+
+/// Pure-Dart runner for executing a single named Storage Keeper task in
+/// headless mode and exiting cleanly.
+class HeadlessTaskRunner {
+  /// Creates a [HeadlessTaskRunner].
+  const HeadlessTaskRunner({
+    this.automationService,
+    void Function(String line)? stdoutWrite,
+    void Function(String line)? stderrWrite,
+  })  : _stdout = stdoutWrite,
+        _stderr = stderrWrite;
+
+  /// Optional injected automation service (used for testing).
+  final AutomationService? automationService;
+  final void Function(String line)? _stdout;
+  final void Function(String line)? _stderr;
+
+  void _out(String line) {
+    final fn = _stdout;
+    if (fn != null) {
+      fn(line);
+    } else {
+      // ignore: avoid_print
+      print(line);
+    }
+  }
+
+  void _err(String line) {
+    final fn = _stderr;
+    if (fn != null) {
+      fn(line);
+    } else {
+      // ignore: avoid_print
+      print('[ERROR] $line');
+    }
+  }
+
+  /// Executes headless CLI [options] and returns a process exit code.
+  Future<int> run(HeadlessCliOptions options) async {
+    if (options.errorMessage != null) {
+      _err(options.errorMessage!);
+      _out(HeadlessCliParser.usageText());
+      return 2;
+    }
+
+    if (options.showHelp) {
+      _out(HeadlessCliParser.usageText());
+      return 0;
+    }
+
+    if (options.listTasks) {
+      for (final task in AutomationTaskKind.values) {
+        _out('${task.cliName}\t${task.title}');
+      }
+      return 0;
+    }
+
+    final task = options.taskKind;
+    if (task == null) {
+      _err('No task specified.');
+      return 2;
+    }
+
+    AppDatabase? ownedDatabase;
+    try {
+      final service = automationService ??
+          () {
+            final db = AppDatabase.open();
+            ownedDatabase = db;
+            final settingsRepo = SqliteSettingsRepository(db);
+            final trashRepo = SqliteTrashIndexRepository(db);
+            final actionLogRepo = SqliteActionLogRepository(db);
+            final settings = DefaultSettingsService(settingsRepo);
+            final safeTrash = DefaultSafeTrashService(
+              trashIndexRepository: trashRepo,
+              actionLogRepository: actionLogRepo,
+              settingsService: settings,
+            );
+            final cleanup = LocalCleanupService(safeTrashService: safeTrash);
+            final updates = LocalUpdateService(
+              settingsService: settings,
+              actionLogRepository: actionLogRepo,
+              cleanupService: cleanup,
+            );
+            final devRepoService = LocalDeveloperRepoService(
+              settingsService: settings,
+            );
+            final gitMaintenance = LocalGitMaintenanceService(
+              actionLogRepository: actionLogRepo,
+            );
+            final depManager = LocalDependencyManagerService(
+              actionLogRepository: actionLogRepo,
+            );
+            final devCache = LocalDeveloperCacheService(
+              safeTrashService: safeTrash,
+              actionLogRepository: actionLogRepo,
+            );
+            return LocalAutomationService(
+              settingsService: settings,
+              cleanupService: cleanup,
+              safeTrashService: safeTrash,
+              updateService: updates,
+              schedulerService: SystemdSchedulerService(),
+              actionLogRepository: actionLogRepo,
+              notificationService: LocalDesktopNotificationService(
+                settingsService: settings,
+              ),
+              developerRepoService: devRepoService,
+              gitMaintenanceService: gitMaintenance,
+              dependencyManagerService: depManager,
+              developerCacheService: devCache,
+            );
+          }();
+
+      final result = await service.runTask(task, dryRun: options.dryRun);
+      _out('[${task.cliName}] ${result.summary}');
+      if (!result.success) {
+        if (result.errorMessage != null) {
+          _err(result.errorMessage!);
+        }
+        return 1;
+      }
+      return 0;
+    } catch (error) {
+      _err('Headless task failed: $error');
+      return 1;
+    } finally {
+      ownedDatabase?.close();
+    }
+  }
+}

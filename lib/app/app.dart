@@ -1,0 +1,142 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:storage_keeper/app/shell/app_shell.dart';
+import 'package:storage_keeper/core/services/system_tray_service.dart';
+import 'package:storage_keeper/core/theme/app_theme.dart';
+import 'package:storage_keeper/features/activity/ui/activity_controller.dart';
+import 'package:storage_keeper/features/automation/ui/automation_controller.dart';
+import 'package:storage_keeper/features/cleanup/ui/cleanup_controller.dart';
+import 'package:storage_keeper/features/cleanup/ui/duplicate_controller.dart';
+import 'package:storage_keeper/features/cleanup/ui/file_finder_controller.dart';
+import 'package:storage_keeper/features/dashboard/ui/dashboard_controller.dart';
+import 'package:storage_keeper/features/developer/ui/dependency_manager_controller.dart';
+import 'package:storage_keeper/features/developer/ui/developer_cache_controller.dart';
+import 'package:storage_keeper/features/developer/ui/developer_controller.dart';
+import 'package:storage_keeper/features/media_review/domain/swipe_review_service.dart';
+import 'package:storage_keeper/features/media_review/ui/audio_organizer_controller.dart';
+import 'package:storage_keeper/features/media_review/ui/documents_organizer_controller.dart';
+import 'package:storage_keeper/features/media_review/ui/downloads_inbox_controller.dart';
+import 'package:storage_keeper/features/media_review/ui/folder_targets_controller.dart';
+import 'package:storage_keeper/features/media_review/ui/media_library_controller.dart';
+import 'package:storage_keeper/features/media_review/ui/smart_sessions_controller.dart';
+import 'package:storage_keeper/features/settings/ui/settings_controller.dart';
+import 'package:storage_keeper/features/updates/ui/updates_controller.dart';
+
+/// Root widget for the Storage Keeper desktop application.
+class StorageKeeperApp extends StatelessWidget {
+  /// Creates the root [StorageKeeperApp] widget.
+  const StorageKeeperApp({
+    this.themeMode = ThemeMode.system,
+    this.dashboardController,
+    this.cleanupController,
+    this.fileFinderController,
+    this.duplicateController,
+    this.mediaLibraryController,
+    this.swipeReviewService,
+    this.folderTargetsController,
+    this.smartSessionsController,
+    this.audioOrganizerController,
+    this.documentsOrganizerController,
+    this.downloadsInboxController,
+    this.automationController,
+    this.updatesController,
+    this.activityController,
+    this.developerController,
+    this.developerCacheController,
+    this.dependencyManagerController,
+    this.settingsController,
+    this.trayService,
+    super.key,
+  });
+
+  /// Theme mode used by [MaterialApp], defaulting to [ThemeMode.system].
+  final ThemeMode themeMode;
+
+  /// Optional controller wired to the Dashboard screen.
+  final DashboardController? dashboardController;
+
+  /// Optional controller wired to the Cleanup screen.
+  final CleanupController? cleanupController;
+
+  /// Optional controller wired to the Biggest & Forgotten files tools.
+  final FileFinderController? fileFinderController;
+
+  /// Optional controller wired to the Duplicates tool.
+  final DuplicateController? duplicateController;
+
+  /// Optional controller wired to the Media Library screen.
+  final MediaLibraryController? mediaLibraryController;
+
+  /// Optional service wired to full-screen Swipe Review.
+  final SwipeReviewService? swipeReviewService;
+
+  /// Optional controller wired to Media Review folder targets.
+  final FolderTargetsController? folderTargetsController;
+
+  /// Optional controller wired to Media Review smart sessions.
+  final SmartSessionsController? smartSessionsController;
+
+  /// Optional controller wired to Audio Organizer.
+  final AudioOrganizerController? audioOrganizerController;
+
+  /// Optional controller wired to Documents Organizer.
+  final DocumentsOrganizerController? documentsOrganizerController;
+
+  /// Optional controller wired to Downloads Inbox.
+  final DownloadsInboxController? downloadsInboxController;
+
+  /// Optional controller wired to Automation rules.
+  final AutomationController? automationController;
+
+  /// Optional controller wired to the Updates screen.
+  final UpdatesController? updatesController;
+
+  /// Optional controller wired to the Activity screen.
+  final ActivityController? activityController;
+
+  /// Optional controller wired to the Developer screen.
+  final DeveloperController? developerController;
+
+  /// Optional controller wired to the Developer Cache & Build Cleaner.
+  final DeveloperCacheController? developerCacheController;
+
+  /// Optional controller wired to the Developer Dependency Manager.
+  final DependencyManagerController? dependencyManagerController;
+
+  /// Optional controller wired to the Settings screen.
+  final SettingsController? settingsController;
+
+  /// Optional desktop system tray & window bridge.
+  final SystemTrayService? trayService;
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'Storage Keeper',
+      debugShowCheckedModeBanner: false,
+      theme: AppTheme.light(),
+      darkTheme: AppTheme.dark(),
+      themeMode: themeMode,
+      home: AppShell(
+        dashboardController: dashboardController,
+        cleanupController: cleanupController,
+        fileFinderController: fileFinderController,
+        duplicateController: duplicateController,
+        mediaLibraryController: mediaLibraryController,
+        swipeReviewService: swipeReviewService,
+        folderTargetsController: folderTargetsController,
+        smartSessionsController: smartSessionsController,
+        audioOrganizerController: audioOrganizerController,
+        documentsOrganizerController: documentsOrganizerController,
+        downloadsInboxController: downloadsInboxController,
+        automationController: automationController,
+        updatesController: updatesController,
+        activityController: activityController,
+        developerController: developerController,
+        developerCacheController: developerCacheController,
+        dependencyManagerController: dependencyManagerController,
+        settingsController: settingsController,
+        trayService: trayService,
+      ),
+    );
+  }
+}
