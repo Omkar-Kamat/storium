@@ -19,6 +19,8 @@ class SwipeReviewController extends ChangeNotifier {
     required List<MediaItem> items,
     required this.service,
     this.preloadAheadCount = 3,
+    this.sessionTitle,
+    this.itemHints = const <String, String>{},
     this.onItemsTrashed,
     this.onUndoFiledMove,
   }) : _queue = List<MediaItem>.from(items) {
@@ -30,6 +32,12 @@ class SwipeReviewController extends ChangeNotifier {
 
   /// Number of upcoming cards to preload ahead of the current card.
   final int preloadAheadCount;
+
+  /// Optional human-readable title of the active smart review session.
+  final String? sessionTitle;
+
+  /// Optional per-path context hints (e.g., blurriness or duplicate similarity).
+  final Map<String, String> itemHints;
 
   /// Optional callback invoked when items are moved to Safe Trash.
   final ValueChanged<List<String>>? onItemsTrashed;
@@ -44,6 +52,7 @@ class SwipeReviewController extends ChangeNotifier {
   final List<MediaItem> _laterItems = <MediaItem>[];
   int _keptCount = 0;
   int _filedCount = 0;
+  int _confirmedTrashedCount = 0;
   int _confirmedSavedBytes = 0;
 
   SwipeUndoRecord? _lastDecision;
@@ -99,6 +108,15 @@ class SwipeReviewController extends ChangeNotifier {
 
   /// Count of items filed into folder targets in the current pass.
   int get filedCount => _filedCount;
+
+  /// Count of items confirmed moved to Safe Trash in this session.
+  int get confirmedTrashedCount => _confirmedTrashedCount;
+
+  /// Total items deleted or staged for deletion (confirmed + Review Tray).
+  int get deletedCount => _confirmedTrashedCount + _reviewTray.length;
+
+  /// Optional context hint for [item] from the active smart session.
+  String? hintFor(MediaItem item) => itemHints[item.path];
 
   /// Total bytes currently staged in the Review Tray.
   int get trayBytes =>
@@ -271,6 +289,7 @@ class SwipeReviewController extends ChangeNotifier {
       final batch = List<MediaItem>.unmodifiable(_reviewTray);
       final result = await service.confirmDeleteAll(batch);
       _lastTrashResult = result;
+      _confirmedTrashedCount += result.trashedCount;
       _confirmedSavedBytes += result.bytesMovedToTrash;
 
       final trashedSet = result.trashedPaths.toSet();

@@ -14,9 +14,11 @@ import 'package:storage_keeper/features/dashboard/data/isolate_storage_scanner.d
 import 'package:storage_keeper/features/dashboard/ui/dashboard_controller.dart';
 import 'package:storage_keeper/features/media_review/data/local_folder_target_service.dart';
 import 'package:storage_keeper/features/media_review/data/local_media_index_service.dart';
+import 'package:storage_keeper/features/media_review/data/local_smart_session_service.dart';
 import 'package:storage_keeper/features/media_review/data/local_swipe_review_service.dart';
 import 'package:storage_keeper/features/media_review/ui/folder_targets_controller.dart';
 import 'package:storage_keeper/features/media_review/ui/media_library_controller.dart';
+import 'package:storage_keeper/features/media_review/ui/smart_sessions_controller.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -83,6 +85,10 @@ void main() {
   final folderTargetsController = FolderTargetsController(
     service: folderTargetService,
   );
+  final smartSessionService = LocalSmartSessionService();
+  final smartSessionsController = SmartSessionsController(
+    service: smartSessionService,
+  );
 
   runApp(
     StorageKeeperApp(
@@ -93,6 +99,7 @@ void main() {
       mediaLibraryController: mediaLibraryController,
       swipeReviewService: swipeReviewService,
       folderTargetsController: folderTargetsController,
+      smartSessionsController: smartSessionsController,
     ),
   );
 }

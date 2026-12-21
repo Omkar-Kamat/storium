@@ -10,6 +10,7 @@ import 'folder_targets_controller.dart';
 import 'folder_targets_panel.dart';
 import 'name_clash_dialog.dart';
 import 'review_tray_panel.dart';
+import 'smart_sessions_controller.dart';
 import 'swipe_card_view.dart';
 import 'swipe_media_player.dart';
 import 'swipe_review_controller.dart';
@@ -20,6 +21,7 @@ class SwipeReviewPage extends StatefulWidget {
   const SwipeReviewPage({
     required this.controller,
     this.folderTargetsController,
+    this.smartSessionsController,
     this.onLibraryChanged,
     this.playerFactory = defaultSwipeMediaPlayerFactory,
     super.key,
@@ -30,6 +32,9 @@ class SwipeReviewPage extends StatefulWidget {
 
   /// Optional controller managing destination folder targets for drag-to-file.
   final FolderTargetsController? folderTargetsController;
+
+  /// Optional controller providing confirmation-gated folder suggestions.
+  final SmartSessionsController? smartSessionsController;
 
   /// Optional callback invoked when a file is moved to a folder target.
   final VoidCallback? onLibraryChanged;
@@ -366,6 +371,15 @@ class _SwipeReviewPageState extends State<SwipeReviewPage>
                                       : _buildCardStack(context, ctrl),
                                 ),
                               ),
+                              if (!ctrl.isComplete &&
+                                  ctrl.currentItem != null &&
+                                  widget.smartSessionsController != null &&
+                                  foldersCtrl != null)
+                                _buildFolderSuggestionBar(
+                                  context,
+                                  ctrl,
+                                  foldersCtrl,
+                                ),
                               _buildActionBar(context, ctrl),
                             ],
                           ),
@@ -407,7 +421,7 @@ class _SwipeReviewPageState extends State<SwipeReviewPage>
           ),
           const SizedBox(width: AppSpacing.xs),
           Text(
-            'Swipe Review',
+            ctrl.sessionTitle ?? 'Swipe Review',
             style: theme.textTheme.titleLarge?.copyWith(
               fontWeight: FontWeight.w600,
             ),
@@ -605,18 +619,50 @@ class _SwipeReviewPageState extends State<SwipeReviewPage>
   Widget _buildCardStack(BuildContext context, SwipeReviewController ctrl) {
     final topItem = ctrl.currentItem!;
     final upcoming = ctrl.upcomingItems;
+    final hint = ctrl.hintFor(topItem);
     final (dragDecision, dragIntensity) = _computeDragFeedback();
     final rotationAngle = (_dragOffset.dx / 380).clamp(-0.35, 0.35);
 
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 760, maxHeight: 680),
-        child: Stack(
-          alignment: Alignment.center,
+        child: Column(
           children: [
-            for (var i = upcoming.length - 1; i >= 0; i--)
-              _buildBackgroundCard(upcoming[i], depth: i + 1, ctrl: ctrl),
-            _buildTopCardWidget(topItem, ctrl, dragDecision, dragIntensity, rotationAngle),
+            if (hint != null) ...[
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  hint,
+                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                ),
+              ),
+              const SizedBox(height: AppSpacing.xs),
+            ],
+            Expanded(
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  for (var i = upcoming.length - 1; i >= 0; i--)
+                    _buildBackgroundCard(upcoming[i], depth: i + 1, ctrl: ctrl),
+                  _buildTopCardWidget(
+                    topItem,
+                    ctrl,
+                    dragDecision,
+                    dragIntensity,
+                    rotationAngle,
+                  ),
+                ],
+              ),
+            ),
           ],
         ),
       ),
@@ -778,16 +824,97 @@ class _SwipeReviewPageState extends State<SwipeReviewPage>
     );
   }
 
+  Widget _buildFolderSuggestionBar(
+    BuildContext context,
+    SwipeReviewController ctrl,
+    FolderTargetsController foldersCtrl,
+  ) {
+    final item = ctrl.currentItem;
+    final sessionsCtrl = widget.smartSessionsController;
+    if (item == null || sessionsCtrl == null) {
+      return const SizedBox.shrink();
+    }
+    final suggestion = sessionsCtrl.suggestFolderForItem(
+      item,
+      foldersCtrl.targets,
+    );
+    if (suggestion == null) {
+      return const SizedBox.shrink();
+    }
+
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final disabled = _isAnimating || ctrl.isTrashing || foldersCtrl.isBusy;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.xl,
+        0,
+        AppSpacing.xl,
+        AppSpacing.xs,
+      ),
+      child: Container(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.md,
+          vertical: AppSpacing.xs,
+        ),
+        decoration: BoxDecoration(
+          color: colorScheme.secondaryContainer.withValues(alpha: 0.45),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: colorScheme.outlineVariant,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.auto_awesome_outlined,
+              size: 16,
+              color: colorScheme.primary,
+            ),
+            const SizedBox(width: AppSpacing.xs),
+            Flexible(
+              child: Text(
+                'Suggested folder: ${suggestion.target.name}/'
+                '${suggestion.suggestedSubfolderLabel} '
+                '(${suggestion.reason})',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  fontWeight: FontWeight.w500,
+                ),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            const SizedBox(width: AppSpacing.sm),
+            FilledButton.tonalIcon(
+              onPressed: disabled
+                  ? null
+                  : () => _fileItemsToFolder(
+                        suggestion.targetWithSuggestedDateMode,
+                        <MediaItem>[item],
+                      ),
+              icon: const Icon(Icons.drive_file_move_outlined, size: 16),
+              label: const Text('Confirm Move'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildCompletionView(
     BuildContext context,
     SwipeReviewController ctrl,
   ) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
+    final heading = ctrl.sessionTitle != null
+        ? '${ctrl.sessionTitle} complete'
+        : 'Review pass complete';
 
     return Center(
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 480),
+        constraints: const BoxConstraints(maxWidth: 580),
         child: Card(
           child: Padding(
             padding: const EdgeInsets.all(AppSpacing.xl),
@@ -801,20 +928,17 @@ class _SwipeReviewPageState extends State<SwipeReviewPage>
                 ),
                 const SizedBox(height: AppSpacing.md),
                 Text(
-                  'Review pass complete',
+                  heading,
                   style: theme.textTheme.headlineSmall,
                   textAlign: TextAlign.center,
                 ),
-                const SizedBox(height: AppSpacing.sm),
+                const SizedBox(height: AppSpacing.xs),
                 Text(
-                  'Reviewed ${ctrl.totalCount} item(s) · Kept ${ctrl.keptCount} · '
-                  '${ctrl.filedCount > 0 ? 'Filed ${ctrl.filedCount} · ' : ''}'
-                  '${ctrl.reviewTray.length} in Review Tray · '
-                  '${ByteFormatter.format(ctrl.spaceSavedBytes)} space saved.',
+                  'Reviewed ${ctrl.totalCount} '
+                  '${ctrl.totalCount == 1 ? 'item' : 'items'}',
                   style: theme.textTheme.bodyMedium?.copyWith(
                     color: colorScheme.onSurfaceVariant,
                   ),
-                  textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: AppSpacing.lg),
                 Wrap(
@@ -822,8 +946,60 @@ class _SwipeReviewPageState extends State<SwipeReviewPage>
                   runSpacing: AppSpacing.sm,
                   alignment: WrapAlignment.center,
                   children: [
-                    if (ctrl.laterItems.isNotEmpty)
+                    _SummaryStatChip(
+                      icon: Icons.check_circle_outline_rounded,
+                      label: 'Kept',
+                      value: '${ctrl.keptCount}',
+                      accentColor: const Color(0xFF16A34A),
+                    ),
+                    _SummaryStatChip(
+                      icon: Icons.drive_file_move_outlined,
+                      label: 'Filed',
+                      value: '${ctrl.filedCount}',
+                      accentColor: colorScheme.primary,
+                    ),
+                    _SummaryStatChip(
+                      icon: Icons.delete_outline_rounded,
+                      label: 'Deleted',
+                      value: '${ctrl.deletedCount}',
+                      accentColor: const Color(0xFFDC2626),
+                    ),
+                    _SummaryStatChip(
+                      icon: Icons.savings_outlined,
+                      label: 'Space saved',
+                      value: ByteFormatter.format(ctrl.spaceSavedBytes),
+                      accentColor: colorScheme.primary,
+                    ),
+                  ],
+                ),
+                if (ctrl.reviewTray.isNotEmpty) ...[
+                  const SizedBox(height: AppSpacing.md),
+                  Text(
+                    '${ctrl.reviewTray.length} item(s) still staged in Review '
+                    'Tray — confirm to move them to Safe Trash.',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: colorScheme.onSurfaceVariant,
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                ],
+                const SizedBox(height: AppSpacing.lg),
+                Wrap(
+                  spacing: AppSpacing.sm,
+                  runSpacing: AppSpacing.sm,
+                  alignment: WrapAlignment.center,
+                  children: [
+                    if (ctrl.reviewTray.isNotEmpty)
                       FilledButton.icon(
+                        onPressed:
+                            ctrl.isTrashing ? null : ctrl.confirmDeleteAll,
+                        icon: const Icon(Icons.delete_sweep_outlined),
+                        label: Text(
+                          'Confirm delete all (${ctrl.reviewTray.length})',
+                        ),
+                      ),
+                    if (ctrl.laterItems.isNotEmpty)
+                      FilledButton.tonalIcon(
                         onPressed: ctrl.reviewLaterItems,
                         icon: const Icon(Icons.replay_rounded),
                         label: Text(
@@ -841,6 +1017,58 @@ class _SwipeReviewPageState extends State<SwipeReviewPage>
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _SummaryStatChip extends StatelessWidget {
+  const _SummaryStatChip({
+    required this.icon,
+    required this.label,
+    required this.value,
+    required this.accentColor,
+  });
+
+  final IconData icon;
+  final String label;
+  final String value;
+  final Color accentColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    return Container(
+      constraints: const BoxConstraints(minWidth: 118),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.md,
+        vertical: AppSpacing.sm,
+      ),
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: colorScheme.outlineVariant),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 20, color: accentColor),
+          const SizedBox(height: 4),
+          Text(
+            value,
+            style: theme.textTheme.titleMedium?.copyWith(
+              fontWeight: FontWeight.w700,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+          Text(
+            label,
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ],
       ),
     );
   }

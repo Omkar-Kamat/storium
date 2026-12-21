@@ -172,3 +172,12 @@ lib/
   - **Safe Moves, Edge Cases & Undo:** `LocalFolderTargetService` handles atomic same-drive `rename`, cross-device `EXDEV` moves (pre-flight disk space check, staging copy, byte-for-byte verification, source deletion only after verification), read-only/permission errors (`EACCES`/`EPERM`/`EROFS`) with clear messages, and name clashes (`Keep both (rename)` / `Skip` / bulk `Keep all` / `Skip all`). Every move is logged to SQLite `action_log` (`move_to_folder`), keeps `media_index` in sync, and is undoable — undoing from `SwipeReviewPage` (`Z` / `Undo (Z)`) restores both the file on disk and the card back onto the stack.
   - **Verification:** `flutter analyze` (0 issues), `flutter test` (all 71 tests passing), and `flutter build linux --debug` verified.
 - **Next:** Prompt 20 (smart sessions).
+
+## Entry 19 — 2026-12-21
+
+- **Status:** Added ready-made Smart Review Sessions (`SmartSessionKind`, `SmartSessionSummary`, `SmartSessionDeck`, `FolderSuggestion`, `SmartSessionService`, `LocalSmartSessionService`, `SmartSessionsController`, `SessionPickerDialog`) on branch `feature/smart-sessions`, wired into `MediaReviewPage`, `SwipeReviewPage`, `SwipeReviewController`, `AppShell`, `StorageKeeperApp`, and `lib/main.dart`.
+  - **Six Ready-Made Sessions:** `Quick 20` (curated ~2-minute high-impact deck), `Screenshots` (filename/folder detection), `Blurry Photos` (background-isolate Laplacian variance sharpness scoring via `PerceptualHasher.computeSharpnessScore`), `Duplicates & Near-Duplicates` (exact byte verification + `PerceptualHasher` clustering), `Largest Videos` (sorted by size descending), and `This Month's New Media`.
+  - **Session Picker & Summary Screen:** `SessionPickerDialog` displays item counts, combined sizes, and estimated review times for each preset; `SwipeReviewPage` now finishes with a Session Summary card showing items **Kept**, **Filed**, **Deleted**, and **Space saved** (plus `Confirm delete all` when items remain staged in the Review Tray).
+  - **Confirmation-Gated Folder Suggestions:** `LocalSmartSessionService.suggestFolderForItem` proposes destination targets using file type and capture date (`YYYY/YYYY-MM` or configured date mode) and always requires an explicit `Confirm Move` click before moving any file.
+  - **Verification:** `flutter analyze` (0 issues), `flutter test` (all 76 tests passing), and `flutter build linux --debug` verified.
+- **Next:** Prompt 21 (audio, documents and Downloads inbox).

@@ -302,6 +302,117 @@ class PerceptualHasher {
   /// Attempts to decode 8-bit non-interlaced PNG [bytes] in pure Dart and
   /// return its [DecodedImageHash]. Returns `null` for unsupported formats.
   static DecodedImageHash? tryHashPngBytes(Uint8List bytes) {
+    final decoded = _decodePngPixels(bytes);
+    if (decoded == null) {
+      return null;
+    }
+    return fingerprintsFromPixels(
+      pixels: decoded.pixels,
+      width: decoded.width,
+      height: decoded.height,
+      channels: decoded.channels,
+    );
+  }
+
+  /// Computes a resolution-normalized Laplacian variance sharpness score for
+  /// the image at [path] (higher = sharper, lower = blurrier). Returns `null`
+  /// if the image cannot be decoded.
+  static Future<double?> computeSharpnessScore(String path) async {
+    final file = File(path);
+    if (!await file.exists()) {
+      return null;
+    }
+
+    try {
+      if (path.toLowerCase().endsWith('.png')) {
+        final bytes = await file.readAsBytes();
+        final decoded = _decodePngPixels(bytes);
+        if (decoded != null) {
+          return sharpnessFromPixels(
+            pixels: decoded.pixels,
+            width: decoded.width,
+            height: decoded.height,
+            channels: decoded.channels,
+          );
+        }
+      }
+    } catch (_) {
+      // Fall back to ffmpeg below.
+    }
+
+    return _sharpnessWithFfmpeg(path);
+  }
+
+  /// Computes a Laplacian variance sharpness score on a 64x64 downsampled
+  /// grayscale grid from raw [pixels].
+  static double sharpnessFromPixels({
+    required Uint8List pixels,
+    required int width,
+    required int height,
+    required int channels,
+  }) {
+    if (width < 3 || height < 3 || pixels.isEmpty) {
+      return 0;
+    }
+
+    const targetW = 64;
+    const targetH = 64;
+    final sampleW = width < targetW ? width : targetW;
+    final sampleH = height < targetH ? height : targetH;
+    final gray = Float64List(sampleW * sampleH);
+
+    for (var gy = 0; gy < sampleH; gy++) {
+      final y0 = (gy * height) ~/ sampleH;
+      final y1 = (((gy + 1) * height) ~/ sampleH).clamp(y0 + 1, height);
+      for (var gx = 0; gx < sampleW; gx++) {
+        final x0 = (gx * width) ~/ sampleW;
+        final x1 = (((gx + 1) * width) ~/ sampleW).clamp(x0 + 1, width);
+        var sum = 0.0;
+        var count = 0;
+        for (var y = y0; y < y1; y++) {
+          for (var x = x0; x < x1; x++) {
+            final idx = (y * width + x) * channels;
+            if (channels == 1) {
+              sum += pixels[idx];
+            } else {
+              sum +=
+                  0.299 * pixels[idx] +
+                  0.587 * pixels[idx + 1] +
+                  0.114 * pixels[idx + 2];
+            }
+            count++;
+          }
+        }
+        gray[gy * sampleW + gx] = count > 0 ? sum / count : 0.0;
+      }
+    }
+
+    var sumLap = 0.0;
+    var sumLapSq = 0.0;
+    var lapCount = 0;
+    for (var y = 1; y < sampleH - 1; y++) {
+      for (var x = 1; x < sampleW - 1; x++) {
+        final idx = y * sampleW + x;
+        final lap =
+            4.0 * gray[idx] -
+            gray[idx - 1] -
+            gray[idx + 1] -
+            gray[idx - sampleW] -
+            gray[idx + sampleW];
+        sumLap += lap;
+        sumLapSq += lap * lap;
+        lapCount++;
+      }
+    }
+    if (lapCount == 0) {
+      return 0;
+    }
+    final mean = sumLap / lapCount;
+    return (sumLapSq / lapCount) - (mean * mean);
+  }
+
+  static ({Uint8List pixels, int width, int height, int channels})?
+  _decodePngPixels(Uint8List bytes) {
     if (bytes.length < 33) {
       return null;
     }
@@ -428,7 +539,7 @@ class PerceptualHasher {
           rgb[i * 3 + 2] = palette[idx + 2];
         }
       }
-      return fingerprintsFromPixels(
+      return (
         pixels: rgb,
         width: width,
         height: height,
@@ -442,7 +553,7 @@ class PerceptualHasher {
       for (var i = 0; i < gray.length; i++) {
         gray[i] = unfiltered[i * 2];
       }
-      return fingerprintsFromPixels(
+      return (
         pixels: gray,
         width: width,
         height: height,
@@ -450,12 +561,51 @@ class PerceptualHasher {
       );
     }
 
-    return fingerprintsFromPixels(
+    return (
       pixels: unfiltered,
       width: width,
       height: height,
       channels: srcChannels,
     );
+  }
+
+  static Future<double?> _sharpnessWithFfmpeg(String path) async {
+    try {
+      final result = await Process.run(
+        'ffmpeg',
+        <String>[
+          '-v',
+          'error',
+          '-i',
+          path,
+          '-frames:v',
+          '1',
+          '-vf',
+          'scale=64:64:flags=area',
+          '-f',
+          'rawvideo',
+          '-pix_fmt',
+          'gray',
+          '-',
+        ],
+        stdoutEncoding: null,
+      );
+      if (result.exitCode != 0) {
+        return null;
+      }
+      final stdoutBytes = result.stdout;
+      if (stdoutBytes is! List<int> || stdoutBytes.length < 64 * 64) {
+        return null;
+      }
+      return sharpnessFromPixels(
+        pixels: Uint8List.fromList(stdoutBytes.sublist(0, 64 * 64)),
+        width: 64,
+        height: 64,
+        channels: 1,
+      );
+    } catch (_) {
+      return null;
+    }
   }
 
   static Future<DecodedImageHash?> _hashWithFfmpeg(String path) async {

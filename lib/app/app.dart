@@ -8,6 +8,7 @@ import 'package:storage_keeper/features/dashboard/ui/dashboard_controller.dart';
 import 'package:storage_keeper/features/media_review/domain/swipe_review_service.dart';
 import 'package:storage_keeper/features/media_review/ui/folder_targets_controller.dart';
 import 'package:storage_keeper/features/media_review/ui/media_library_controller.dart';
+import 'package:storage_keeper/features/media_review/ui/smart_sessions_controller.dart';
 
 /// Root widget for the Storage Keeper desktop application.
 class StorageKeeperApp extends StatelessWidget {
@@ -21,6 +22,7 @@ class StorageKeeperApp extends StatelessWidget {
     this.mediaLibraryController,
     this.swipeReviewService,
     this.folderTargetsController,
+    this.smartSessionsController,
     super.key,
   });
 
@@ -48,6 +50,9 @@ class StorageKeeperApp extends StatelessWidget {
   /// Optional controller wired to Media Review folder targets.
   final FolderTargetsController? folderTargetsController;
 
+  /// Optional controller wired to Media Review smart sessions.
+  final SmartSessionsController? smartSessionsController;
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
@@ -64,6 +69,7 @@ class StorageKeeperApp extends StatelessWidget {
         mediaLibraryController: mediaLibraryController,
         swipeReviewService: swipeReviewService,
         folderTargetsController: folderTargetsController,
+        smartSessionsController: smartSessionsController,
       ),
     );
   }

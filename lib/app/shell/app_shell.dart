@@ -12,6 +12,7 @@ import 'package:storage_keeper/features/media_review/domain/swipe_review_service
 import 'package:storage_keeper/features/media_review/ui/folder_targets_controller.dart';
 import 'package:storage_keeper/features/media_review/ui/media_library_controller.dart';
 import 'package:storage_keeper/features/media_review/ui/media_review_page.dart';
+import 'package:storage_keeper/features/media_review/ui/smart_sessions_controller.dart';
 import 'package:storage_keeper/features/settings/ui/settings_page.dart';
 import 'package:storage_keeper/features/updates/ui/updates_page.dart';
 
@@ -27,6 +28,7 @@ class AppShell extends StatefulWidget {
     this.mediaLibraryController,
     this.swipeReviewService,
     this.folderTargetsController,
+    this.smartSessionsController,
     super.key,
   });
 
@@ -53,6 +55,9 @@ class AppShell extends StatefulWidget {
 
   /// Optional controller managing folder drop targets for media review.
   final FolderTargetsController? folderTargetsController;
+
+  /// Optional controller managing ready-made smart review sessions.
+  final SmartSessionsController? smartSessionsController;
 
   @override
   State<AppShell> createState() => _AppShellState();
@@ -96,6 +101,7 @@ class _AppShellState extends State<AppShell> {
         controller: widget.mediaLibraryController,
         swipeReviewService: widget.swipeReviewService,
         folderTargetsController: widget.folderTargetsController,
+        smartSessionsController: widget.smartSessionsController,
       ),
       AppDestination.updates => const UpdatesPage(
         key: ValueKey(AppDestination.updates),

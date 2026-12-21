@@ -12,6 +12,8 @@ import 'media_folders_dialog.dart';
 import 'media_grid_tile.dart';
 import 'media_library_controller.dart';
 import 'name_clash_dialog.dart';
+import 'session_picker_dialog.dart';
+import 'smart_sessions_controller.dart';
 import 'swipe_media_player.dart';
 import 'swipe_review_controller.dart';
 import 'swipe_review_page.dart';
@@ -23,6 +25,7 @@ class MediaReviewPage extends StatefulWidget {
     this.controller,
     this.swipeReviewService,
     this.folderTargetsController,
+    this.smartSessionsController,
     this.playerFactory = defaultSwipeMediaPlayerFactory,
     super.key,
   });
@@ -35,6 +38,9 @@ class MediaReviewPage extends StatefulWidget {
 
   /// Optional controller managing folder drop targets for swipe and bulk drag.
   final FolderTargetsController? folderTargetsController;
+
+  /// Optional controller managing ready-made smart review sessions.
+  final SmartSessionsController? smartSessionsController;
 
   /// Factory creating [SwipeMediaPlayer] instances for video/audio cards.
   final SwipeMediaPlayerFactory playerFactory;
@@ -216,6 +222,14 @@ class _MediaReviewPageState extends State<MediaReviewPage> {
                         : Icons.check_box_outline_blank_rounded,
                   ),
                   label: Text(ctrl.isSelectionMode ? 'Done' : 'Select'),
+                ),
+              if (widget.swipeReviewService != null &&
+                  widget.smartSessionsController != null &&
+                  ctrl.allItems.isNotEmpty)
+                FilledButton.tonalIcon(
+                  onPressed: () => _openSmartSessionPicker(context, ctrl),
+                  icon: const Icon(Icons.auto_awesome_rounded),
+                  label: const Text('Smart Sessions'),
                 ),
               if (widget.swipeReviewService != null &&
                   ctrl.filteredItems.isNotEmpty)
@@ -405,10 +419,45 @@ class _MediaReviewPageState extends State<MediaReviewPage> {
     );
   }
 
+  Future<void> _openSmartSessionPicker(
+    BuildContext context,
+    MediaLibraryController ctrl,
+  ) async {
+    final sessionsCtrl = widget.smartSessionsController;
+    final swipeService = widget.swipeReviewService;
+    if (sessionsCtrl == null || swipeService == null) {
+      return;
+    }
+
+    final selectedKind = await showSessionPickerDialog(
+      context: context,
+      controller: sessionsCtrl,
+      allItems: ctrl.allItems,
+    );
+    if (selectedKind == null || !context.mounted) {
+      return;
+    }
+
+    final deck = await sessionsCtrl.buildDeck(selectedKind, ctrl.allItems);
+    if (deck == null || deck.items.isEmpty || !context.mounted) {
+      return;
+    }
+
+    _openSwipeReview(
+      context,
+      ctrl,
+      customItems: deck.items,
+      sessionTitle: deck.title,
+      itemHints: deck.itemHints,
+    );
+  }
+
   void _openSwipeReview(
     BuildContext context,
     MediaLibraryController ctrl, {
     List<MediaItem>? customItems,
+    String? sessionTitle,
+    Map<String, String> itemHints = const <String, String>{},
   }) {
     final swipeService = widget.swipeReviewService;
     final items = customItems ?? ctrl.filteredItems;
@@ -419,6 +468,8 @@ class _MediaReviewPageState extends State<MediaReviewPage> {
     final swipeController = SwipeReviewController(
       items: items,
       service: swipeService,
+      sessionTitle: sessionTitle,
+      itemHints: itemHints,
       onItemsTrashed: ctrl.removeTrashedPaths,
       onUndoFiledMove: foldersCtrl == null
           ? null
@@ -435,6 +486,7 @@ class _MediaReviewPageState extends State<MediaReviewPage> {
         builder: (_) => SwipeReviewPage(
           controller: swipeController,
           folderTargetsController: foldersCtrl,
+          smartSessionsController: widget.smartSessionsController,
           onLibraryChanged: ctrl.reloadFromRepository,
           playerFactory: widget.playerFactory,
         ),
