@@ -3,6 +3,7 @@ import 'dart:io';
 
 import '../../../core/database/models/action_log_entry.dart';
 import '../../../core/database/repositories/action_log_repository.dart';
+import '../../../core/services/notification_service.dart';
 import '../../../core/services/safe_trash_service.dart';
 import '../../../core/services/settings_service.dart';
 import '../../../core/utils/byte_formatter.dart';
@@ -29,6 +30,7 @@ class LocalAutomationService implements AutomationService {
     required this.updateService,
     required this.schedulerService,
     this.actionLogRepository,
+    this.notificationService,
     AutomationFolderPicker? folderPicker,
     DateTime Function()? clock,
   })  : _folderPicker = folderPicker ?? _defaultFolderPicker,
@@ -48,6 +50,9 @@ class LocalAutomationService implements AutomationService {
 
   /// Update check & install service.
   final UpdateService updateService;
+
+  /// Optional desktop notification service for automatic-run summaries.
+  final DesktopNotificationService? notificationService;
 
   /// User-level OS job scheduler.
   final AutomationSchedulerService schedulerService;
@@ -181,6 +186,15 @@ class LocalAutomationService implements AutomationService {
     if (!dryRun) {
       await _recordLastRun(result);
       await _logAutomationAction(result);
+      await notificationService?.notifyAutomaticRunSummary(
+        taskTitle: task.title,
+        summary: result.summary,
+      );
+      if (task == AutomationTaskKind.updateChecks && result.itemsAffected > 0) {
+        await notificationService?.notifyUpdatesReady(
+          updateCount: result.itemsAffected,
+        );
+      }
     }
 
     return result;

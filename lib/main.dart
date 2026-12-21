@@ -1,12 +1,17 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:storage_keeper/app/app.dart';
+import 'package:storage_keeper/app/shell/method_channel_system_tray_service.dart';
 import 'package:storage_keeper/core/database/database.dart';
+import 'package:storage_keeper/core/services/notification_service.dart';
 import 'package:storage_keeper/core/services/safe_file_mover.dart';
 import 'package:storage_keeper/core/services/safe_trash_service.dart';
 import 'package:storage_keeper/core/services/settings_service.dart';
+import 'package:storage_keeper/features/activity/data/local_activity_service.dart';
+import 'package:storage_keeper/features/activity/ui/activity_controller.dart';
 import 'package:storage_keeper/features/automation/data/headless_cli_parser.dart';
 import 'package:storage_keeper/features/automation/data/headless_task_runner.dart';
 import 'package:storage_keeper/features/automation/data/local_automation_service.dart';
@@ -34,6 +39,7 @@ import 'package:storage_keeper/features/media_review/ui/downloads_inbox_controll
 import 'package:storage_keeper/features/media_review/ui/folder_targets_controller.dart';
 import 'package:storage_keeper/features/media_review/ui/media_library_controller.dart';
 import 'package:storage_keeper/features/media_review/ui/smart_sessions_controller.dart';
+import 'package:storage_keeper/features/settings/ui/settings_controller.dart';
 import 'package:storage_keeper/features/updates/data/local_update_service.dart';
 import 'package:storage_keeper/features/updates/ui/updates_controller.dart';
 
@@ -54,6 +60,12 @@ Future<void> main(List<String> args) async {
   final trashIndexRepository = SqliteTrashIndexRepository(database);
   final actionLogRepository = SqliteActionLogRepository(database);
   final settingsService = DefaultSettingsService(settingsRepository);
+  final notificationService = LocalDesktopNotificationService(
+    settingsService: settingsService,
+  );
+  final trayService = MethodChannelSystemTrayService(
+    settingsService: settingsService,
+  );
   final safeTrashService = DefaultSafeTrashService(
     trashIndexRepository: trashIndexRepository,
     actionLogRepository: actionLogRepository,
@@ -75,7 +87,10 @@ Future<void> main(List<String> args) async {
     actionLogRepository: actionLogRepository,
     cleanupService: cleanupService,
   );
-  final updatesController = UpdatesController(service: updateService);
+  final updatesController = UpdatesController(
+    service: updateService,
+    notificationService: notificationService,
+  );
 
   final schedulerService = SystemdSchedulerService();
   final automationService = LocalAutomationService(
@@ -85,11 +100,13 @@ Future<void> main(List<String> args) async {
     updateService: updateService,
     schedulerService: schedulerService,
     actionLogRepository: actionLogRepository,
+    notificationService: notificationService,
   );
 
   final dashboardController = DashboardController(
     scanner: storageScanner,
     automationService: automationService,
+    notificationService: notificationService,
   );
 
   final fileFinderService = LocalFileFinderService(
@@ -180,6 +197,27 @@ Future<void> main(List<String> args) async {
     service: downloadsInboxService,
   );
 
+  final activityService = LocalActivityService(
+    actionLogRepository: actionLogRepository,
+    trashIndexRepository: trashIndexRepository,
+    safeTrashService: safeTrashService,
+    fileMover: fileMover,
+    mediaIndexRepository: mediaIndexRepository,
+  );
+  final activityController = ActivityController(service: activityService);
+  final settingsController = SettingsController(
+    notificationService: notificationService,
+    trayService: trayService,
+    safeTrashService: safeTrashService,
+  );
+
+  unawaited(
+    _checkWeeklyReviewNotification(
+      mediaIndexRepository: mediaIndexRepository,
+      notificationService: notificationService,
+    ),
+  );
+
   runApp(
     StorageKeeperApp(
       dashboardController: dashboardController,
@@ -195,6 +233,30 @@ Future<void> main(List<String> args) async {
       downloadsInboxController: downloadsInboxController,
       automationController: automationController,
       updatesController: updatesController,
+      activityController: activityController,
+      settingsController: settingsController,
+      trayService: trayService,
     ),
   );
+}
+
+Future<void> _checkWeeklyReviewNotification({
+  required MediaIndexRepository mediaIndexRepository,
+  required DesktopNotificationService notificationService,
+}) async {
+  try {
+    final photos = await mediaIndexRepository.getAll(mediaType: 'photo');
+    final weekAgo = DateTime.now().toUtc().subtract(const Duration(days: 7));
+    final recentCount =
+        photos.where((item) => item.dateTaken.isAfter(weekAgo)).length;
+    if (recentCount > 0) {
+      final estimatedMinutes = (recentCount / 28).ceil().clamp(1, 30);
+      await notificationService.notifyWeeklyReview(
+        newPhotoCount: recentCount,
+        estimatedMinutes: estimatedMinutes,
+      );
+    }
+  } catch (_) {
+    // Weekly review check is best-effort and must never block app startup.
+  }
 }

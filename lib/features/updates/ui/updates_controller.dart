@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:storage_keeper/core/services/notification_service.dart';
 import 'package:storage_keeper/features/updates/domain/update_models.dart';
 import 'package:storage_keeper/features/updates/domain/update_service.dart';
 
@@ -9,12 +10,14 @@ class UpdatesController extends ChangeNotifier {
   /// Creates an [UpdatesController] backed by [service].
   UpdatesController({
     required this._service,
+    this._notificationService,
     this.backgroundCheckInterval = const Duration(minutes: 30),
     this.enablePeriodicBackgroundChecks = true,
     DateTime Function()? clock,
   }) : _clock = clock ?? DateTime.now;
 
   final UpdateService _service;
+  final DesktopNotificationService? _notificationService;
 
   /// Interval between automatic background checks while the screen is active.
   final Duration backgroundCheckInterval;
@@ -255,6 +258,14 @@ class UpdatesController extends ChangeNotifier {
       _errorMessage = null;
       final validIds = result.updates.map((u) => u.id).toSet();
       _selectedIds.removeWhere((id) => !validIds.contains(id));
+      if (result.updates.isNotEmpty && _notificationService != null) {
+        unawaited(
+          _notificationService.notifyUpdatesReady(
+            updateCount: result.updates.length,
+            securityCount: result.securityCount,
+          ),
+        );
+      }
     } catch (error) {
       if (_disposed) {
         return;

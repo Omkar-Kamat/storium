@@ -4,7 +4,7 @@ import 'package:storage_keeper/app/app.dart';
 import 'package:storage_keeper/core/widgets/widgets.dart';
 
 void main() {
-  testWidgets('StorageKeeperApp renders shell and navigates all 6 destinations', (
+  testWidgets('StorageKeeperApp renders shell and navigates all 7 destinations', (
     WidgetTester tester,
   ) async {
     tester.view.physicalSize = const Size(1280, 720);
@@ -20,7 +20,8 @@ void main() {
       ('Media Review', 'Media index not configured'),
       ('Updates', 'Update service not wired'),
       ('Automation', 'No automation rules active'),
-      ('Settings', 'Preferences coming soon'),
+      ('Activity', 'Activity log unavailable'),
+      ('Settings', 'Preferences unavailable'),
     ];
 
     for (final (label, _) in expectedDestinations) {

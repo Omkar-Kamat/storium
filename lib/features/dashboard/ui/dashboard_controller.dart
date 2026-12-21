@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../../../core/services/notification_service.dart';
+import '../../../core/utils/byte_formatter.dart';
 import '../../automation/domain/automation_models.dart';
 import '../../automation/domain/automation_service.dart';
 import '../domain/storage_scan_models.dart';
@@ -13,6 +15,7 @@ class DashboardController extends ChangeNotifier {
   DashboardController({
     this.scanner,
     this.automationService,
+    this.notificationService,
     this.lowDiskThresholdBytes = defaultLowDiskThresholdBytes,
     this.lowDiskFreeFraction = defaultLowDiskFreeFraction,
   });
@@ -28,6 +31,9 @@ class DashboardController extends ChangeNotifier {
 
   /// Optional automation service used for one-click low-disk safe cleanup.
   final AutomationService? automationService;
+
+  /// Optional desktop notification service for low disk space alerts.
+  final DesktopNotificationService? notificationService;
 
   /// Free-byte threshold below which the low disk space alert is shown.
   final int lowDiskThresholdBytes;
@@ -171,6 +177,15 @@ class DashboardController extends ChangeNotifier {
         return;
       }
       _snapshot = freshSnapshot;
+      if (isLowDiskSpace && notificationService != null) {
+        unawaited(
+          notificationService!.notifyLowSpace(
+            freeSpaceLabel: ByteFormatter.format(
+              freshSnapshot.volumeStats.freeBytes,
+            ),
+          ),
+        );
+      }
     } on ScanCancelledException {
       // Preserve the existing snapshot when the user cancels a scan.
     } catch (error) {

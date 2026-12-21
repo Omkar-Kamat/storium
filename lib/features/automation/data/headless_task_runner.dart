@@ -1,4 +1,5 @@
 import '../../../core/database/database.dart';
+import '../../../core/services/notification_service.dart';
 import '../../../core/services/safe_trash_service.dart';
 import '../../../core/services/settings_service.dart';
 import '../../cleanup/data/local_cleanup_service.dart';
@@ -99,6 +100,9 @@ class HeadlessTaskRunner {
               updateService: updates,
               schedulerService: SystemdSchedulerService(),
               actionLogRepository: actionLogRepo,
+              notificationService: LocalDesktopNotificationService(
+                settingsService: settings,
+              ),
             );
           }();
 

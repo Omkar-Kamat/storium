@@ -37,6 +37,13 @@ enum AppDestination {
     selectedIcon: Icons.auto_awesome,
   ),
 
+  /// Chronological log of actions with Undo and Weekly Report Card.
+  activity(
+    label: 'Activity',
+    icon: Icons.history_outlined,
+    selectedIcon: Icons.history,
+  ),
+
   /// Application preferences and safety defaults.
   settings(
     label: 'Settings',

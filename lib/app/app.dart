@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:storage_keeper/app/shell/app_shell.dart';
+import 'package:storage_keeper/core/services/system_tray_service.dart';
 import 'package:storage_keeper/core/theme/app_theme.dart';
+import 'package:storage_keeper/features/activity/ui/activity_controller.dart';
 import 'package:storage_keeper/features/automation/ui/automation_controller.dart';
 import 'package:storage_keeper/features/cleanup/ui/cleanup_controller.dart';
 import 'package:storage_keeper/features/cleanup/ui/duplicate_controller.dart';
@@ -13,6 +15,7 @@ import 'package:storage_keeper/features/media_review/ui/downloads_inbox_controll
 import 'package:storage_keeper/features/media_review/ui/folder_targets_controller.dart';
 import 'package:storage_keeper/features/media_review/ui/media_library_controller.dart';
 import 'package:storage_keeper/features/media_review/ui/smart_sessions_controller.dart';
+import 'package:storage_keeper/features/settings/ui/settings_controller.dart';
 import 'package:storage_keeper/features/updates/ui/updates_controller.dart';
 
 /// Root widget for the Storage Keeper desktop application.
@@ -33,6 +36,9 @@ class StorageKeeperApp extends StatelessWidget {
     this.downloadsInboxController,
     this.automationController,
     this.updatesController,
+    this.activityController,
+    this.settingsController,
+    this.trayService,
     super.key,
   });
 
@@ -78,6 +84,15 @@ class StorageKeeperApp extends StatelessWidget {
   /// Optional controller wired to the Updates screen.
   final UpdatesController? updatesController;
 
+  /// Optional controller wired to the Activity screen.
+  final ActivityController? activityController;
+
+  /// Optional controller wired to the Settings screen.
+  final SettingsController? settingsController;
+
+  /// Optional desktop system tray & window bridge.
+  final SystemTrayService? trayService;
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
@@ -100,6 +115,9 @@ class StorageKeeperApp extends StatelessWidget {
         downloadsInboxController: downloadsInboxController,
         automationController: automationController,
         updatesController: updatesController,
+        activityController: activityController,
+        settingsController: settingsController,
+        trayService: trayService,
       ),
     );
   }

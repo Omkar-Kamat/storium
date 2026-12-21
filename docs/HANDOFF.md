@@ -226,3 +226,14 @@ lib/
   - **Low Disk Space Alert (`DashboardPage`, `DashboardController`):** Displays a dismissible low-disk-space alert when free space drops below `10 GiB` or `10%`, offering one-click **Clean Safe Junk Now** via `SafeTrashService` and refreshing the dashboard scan.
   - **Verification:** `flutter analyze` (0 issues), `flutter test` (all 117 tests passing, including `automation_service_test.dart`, `automation_page_test.dart`, and `dashboard_page_test.dart`), and `flutter build linux --debug` verified.
 - **Next:** Prompt 25 (notifications, tray and reports).
+
+## Entry 24 — 2026-12-21
+
+- **Status:** Finished the quiet-companion experience on branch `feature/quiet-companion`, wired into `AppShell`, `StorageKeeperApp`, `lib/main.dart`, and the Linux GTK runner:
+  - **Desktop Notifications (`DesktopNotificationService`, `LocalDesktopNotificationService`):** Dispatches local `notify-send` alerts for weekly media review reminders (e.g., `'85 new photos, about 3 minutes'`), updates ready, low disk space, and automatic-run summaries (including headless CLI runs via `HeadlessTaskRunner`), with per-type cooldowns and toggle preferences.
+  - **System Tray & Start Minimised (`TrayManager`, `SystemTrayService`, `MethodChannelSystemTrayService`, `my_application.cc`):** Added native D-Bus `org.kde.StatusNotifierItem` + `com.canonical.dbusmenu` tray icon with quick actions (`Open Storage Keeper`, `Quick Clean`, `Check for Updates`, `Swipe Review`, `Quit`), close-to-tray support, and `start_minimized` / `--minimized` startup support without adding external packages.
+  - **Activity Screen & Weekly Report Card (`ActivityPage`, `ActivityController`, `WeeklyReportCard`, `LocalActivityService`):** Added the `Activity` destination displaying chronological `action_log` entries filterable by date (`All time`, `Today`, `Last 7 days`, `Last 30 days`) and type (`All`, `Cleanup & Trash`, `Sorting & Moves`, `Updates`, `Automation`), safe **Undo** for Safe Trash and file-move actions, and a 7-day **Weekly Report Card** summarizing space recovered, items sorted, and updates installed.
+  - **Settings Screen (`SettingsPage`, `SettingsController`):** Added toggles for all four notification types (plus `Test Notification`), `Show system tray icon`, `Start minimised`, and Safe Trash retention days.
+  - **Verification:** `flutter analyze` (0 issues), `flutter test` (all 125 tests passing, including `notification_service_test.dart`, `local_activity_service_test.dart`, `activity_page_test.dart`, `settings_page_test.dart`, and `widget_test.dart`), and `flutter build linux --debug` verified.
+- **Phase Status:** Phase 5 is complete.
+- **Next:** Prompt 26 (repository dashboard).

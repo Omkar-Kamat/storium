@@ -1,6 +1,11 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:storage_keeper/app/shell/app_destination.dart';
 import 'package:storage_keeper/app/shell/app_sidebar.dart';
+import 'package:storage_keeper/core/services/system_tray_service.dart';
+import 'package:storage_keeper/features/activity/ui/activity_controller.dart';
+import 'package:storage_keeper/features/activity/ui/activity_page.dart';
 import 'package:storage_keeper/features/automation/ui/automation_controller.dart';
 import 'package:storage_keeper/features/automation/ui/automation_page.dart';
 import 'package:storage_keeper/features/cleanup/ui/cleanup_controller.dart';
@@ -17,6 +22,7 @@ import 'package:storage_keeper/features/media_review/ui/folder_targets_controlle
 import 'package:storage_keeper/features/media_review/ui/media_library_controller.dart';
 import 'package:storage_keeper/features/media_review/ui/media_review_page.dart';
 import 'package:storage_keeper/features/media_review/ui/smart_sessions_controller.dart';
+import 'package:storage_keeper/features/settings/ui/settings_controller.dart';
 import 'package:storage_keeper/features/settings/ui/settings_page.dart';
 import 'package:storage_keeper/features/updates/ui/updates_controller.dart';
 import 'package:storage_keeper/features/updates/ui/updates_page.dart';
@@ -39,6 +45,9 @@ class AppShell extends StatefulWidget {
     this.downloadsInboxController,
     this.automationController,
     this.updatesController,
+    this.activityController,
+    this.settingsController,
+    this.trayService,
     super.key,
   });
 
@@ -84,6 +93,15 @@ class AppShell extends StatefulWidget {
   /// Optional controller managing read-only update checks in [UpdatesPage].
   final UpdatesController? updatesController;
 
+  /// Optional controller managing the Activity log & Weekly Report Card.
+  final ActivityController? activityController;
+
+  /// Optional controller managing application preferences in [SettingsPage].
+  final SettingsController? settingsController;
+
+  /// Optional desktop system tray & window bridge.
+  final SystemTrayService? trayService;
+
   @override
   State<AppShell> createState() => _AppShellState();
 }
@@ -95,6 +113,26 @@ class _AppShellState extends State<AppShell> {
   void initState() {
     super.initState();
     _selectedDestination = widget.initialDestination;
+    unawaited(widget.trayService?.initialize(onAction: _handleTrayAction));
+  }
+
+  void _handleTrayAction(TrayAction action) {
+    if (!mounted) {
+      return;
+    }
+    switch (action) {
+      case TrayAction.open:
+        unawaited(widget.trayService?.showWindow());
+      case TrayAction.quickClean:
+        _selectDestination(AppDestination.cleanup);
+      case TrayAction.checkUpdates:
+        _selectDestination(AppDestination.updates);
+        unawaited(widget.updatesController?.checkNow());
+      case TrayAction.swipeReview:
+        _selectDestination(AppDestination.mediaReview);
+      case TrayAction.quit:
+        unawaited(widget.trayService?.quit());
+    }
   }
 
   void _selectDestination(AppDestination destination) {
@@ -139,8 +177,13 @@ class _AppShellState extends State<AppShell> {
         key: const ValueKey(AppDestination.automation),
         controller: widget.automationController,
       ),
-      AppDestination.settings => const SettingsPage(
-        key: ValueKey(AppDestination.settings),
+      AppDestination.activity => ActivityPage(
+        key: const ValueKey(AppDestination.activity),
+        controller: widget.activityController,
+      ),
+      AppDestination.settings => SettingsPage(
+        key: const ValueKey(AppDestination.settings),
+        controller: widget.settingsController,
       ),
     };
   }
