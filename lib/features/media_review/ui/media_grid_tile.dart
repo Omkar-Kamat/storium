@@ -15,6 +15,10 @@ class MediaGridTile extends StatelessWidget {
     required this.thumbnailBytes,
     required this.isLoadingThumbnail,
     required this.onTap,
+    this.isSelected = false,
+    this.showSelectionControl = false,
+    this.onToggleSelect,
+    this.dragItems,
     super.key,
   });
 
@@ -30,13 +34,31 @@ class MediaGridTile extends StatelessWidget {
   /// Callback invoked when the user clicks the tile.
   final VoidCallback onTap;
 
+  /// Whether this tile is selected in multi-select mode.
+  final bool isSelected;
+
+  /// Whether to show the selection checkbox overlay.
+  final bool showSelectionControl;
+
+  /// Callback invoked when the selection checkbox is toggled.
+  final VoidCallback? onToggleSelect;
+
+  /// Items carried when dragging this tile onto a folder target.
+  final List<MediaItem>? dragItems;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
 
-    return Card(
+    final card = Card(
       clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: isSelected
+            ? BorderSide(color: colorScheme.primary, width: 2.5)
+            : BorderSide.none,
+      ),
       child: InkWell(
         onTap: onTap,
         child: Column(
@@ -55,6 +77,31 @@ class MediaGridTile extends StatelessWidget {
                       label: item.type.singularLabel,
                     ),
                   ),
+                  if (showSelectionControl || isSelected)
+                    Positioned(
+                      top: AppSpacing.xs,
+                      right: AppSpacing.xs,
+                      child: Material(
+                        color: isSelected
+                            ? colorScheme.primary
+                            : Colors.black54,
+                        shape: const CircleBorder(),
+                        child: InkWell(
+                          customBorder: const CircleBorder(),
+                          onTap: onToggleSelect ?? onTap,
+                          child: Padding(
+                            padding: const EdgeInsets.all(4),
+                            child: Icon(
+                              isSelected
+                                  ? Icons.check_rounded
+                                  : Icons.circle_outlined,
+                              size: 16,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
                   if (item.durationLabel != null)
                     Positioned(
                       bottom: AppSpacing.xs,
@@ -92,6 +139,46 @@ class MediaGridTile extends StatelessWidget {
           ],
         ),
       ),
+    );
+
+    final payload = dragItems;
+    if (payload == null || payload.isEmpty) {
+      return card;
+    }
+
+    return Draggable<List<MediaItem>>(
+      data: payload,
+      dragAnchorStrategy: pointerDragAnchorStrategy,
+      feedback: Material(
+        elevation: 6,
+        borderRadius: BorderRadius.circular(12),
+        color: colorScheme.primaryContainer,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.drive_file_move_outlined,
+                size: 18,
+                color: colorScheme.onPrimaryContainer,
+              ),
+              const SizedBox(width: 8),
+              Text(
+                payload.length == 1
+                    ? payload.first.name
+                    : 'Move ${payload.length} items',
+                style: theme.textTheme.labelLarge?.copyWith(
+                  color: colorScheme.onPrimaryContainer,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      childWhenDragging: Opacity(opacity: 0.45, child: card),
+      child: card,
     );
   }
 

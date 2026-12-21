@@ -9,6 +9,7 @@ import 'package:storage_keeper/features/cleanup/ui/file_finder_controller.dart';
 import 'package:storage_keeper/features/dashboard/ui/dashboard_controller.dart';
 import 'package:storage_keeper/features/dashboard/ui/dashboard_page.dart';
 import 'package:storage_keeper/features/media_review/domain/swipe_review_service.dart';
+import 'package:storage_keeper/features/media_review/ui/folder_targets_controller.dart';
 import 'package:storage_keeper/features/media_review/ui/media_library_controller.dart';
 import 'package:storage_keeper/features/media_review/ui/media_review_page.dart';
 import 'package:storage_keeper/features/settings/ui/settings_page.dart';
@@ -25,6 +26,7 @@ class AppShell extends StatefulWidget {
     this.duplicateController,
     this.mediaLibraryController,
     this.swipeReviewService,
+    this.folderTargetsController,
     super.key,
   });
 
@@ -48,6 +50,9 @@ class AppShell extends StatefulWidget {
 
   /// Optional service powering full-screen Swipe Review.
   final SwipeReviewService? swipeReviewService;
+
+  /// Optional controller managing folder drop targets for media review.
+  final FolderTargetsController? folderTargetsController;
 
   @override
   State<AppShell> createState() => _AppShellState();
@@ -90,6 +95,7 @@ class _AppShellState extends State<AppShell> {
         key: const ValueKey(AppDestination.mediaReview),
         controller: widget.mediaLibraryController,
         swipeReviewService: widget.swipeReviewService,
+        folderTargetsController: widget.folderTargetsController,
       ),
       AppDestination.updates => const UpdatesPage(
         key: ValueKey(AppDestination.updates),

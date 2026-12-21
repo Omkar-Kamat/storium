@@ -43,6 +43,9 @@ class MediaLibraryController extends ChangeNotifier {
   MediaIndexProgress? _progress;
   String? _errorMessage;
 
+  final Set<String> _selectedPaths = <String>{};
+  bool _selectionMode = false;
+
   /// Current included and never-touch excluded folder configuration.
   MediaLibraryConfig get config => _config;
 
@@ -78,6 +81,23 @@ class MediaLibraryController extends ChangeNotifier {
 
   /// Latest user-facing error message, if any.
   String? get errorMessage => _errorMessage;
+
+  /// Whether multi-select mode is active in the grid view.
+  bool get isSelectionMode => _selectionMode || _selectedPaths.isNotEmpty;
+
+  /// Number of currently selected items in the grid view.
+  int get selectedCount => _selectedPaths.length;
+
+  /// Currently selected paths in the grid view.
+  Set<String> get selectedPaths => Set<String>.unmodifiable(_selectedPaths);
+
+  /// Selected [MediaItem]s in current filtered order.
+  List<MediaItem> get selectedItems => _filteredItems
+      .where((item) => _selectedPaths.contains(item.path))
+      .toList(growable: false);
+
+  /// Returns `true` if [path] is currently selected.
+  bool isSelected(String path) => _selectedPaths.contains(path);
 
   /// Count of indexed items per [MediaType].
   Map<MediaType, int> get typeCounts {
@@ -264,6 +284,56 @@ class MediaLibraryController extends ChangeNotifier {
     _ascending = nextAsc;
     _rebuildFilteredItems();
     notifyListeners();
+  }
+
+  /// Toggles multi-select mode in the grid view (clearing selection when off).
+  void toggleSelectionMode() {
+    _selectionMode = !_selectionMode;
+    if (!_selectionMode) {
+      _selectedPaths.clear();
+    }
+    notifyListeners();
+  }
+
+  /// Toggles selection of [item] in the grid view.
+  void toggleItemSelection(MediaItem item) {
+    if (_selectedPaths.contains(item.path)) {
+      _selectedPaths.remove(item.path);
+    } else {
+      _selectedPaths.add(item.path);
+      _selectionMode = true;
+    }
+    notifyListeners();
+  }
+
+  /// Selects all items in [filteredItems].
+  void selectAllFiltered() {
+    _selectionMode = true;
+    _selectedPaths
+      ..clear()
+      ..addAll(_filteredItems.map((item) => item.path));
+    notifyListeners();
+  }
+
+  /// Clears all selected items and exits selection mode.
+  void clearSelection() {
+    _selectionMode = false;
+    _selectedPaths.clear();
+    notifyListeners();
+  }
+
+  /// Reloads indexed items from the repository after file moves or undos.
+  Future<void> reloadFromRepository() async {
+    try {
+      _allItems = await service.getIndexedItems();
+      final validPaths = _allItems.map((item) => item.path).toSet();
+      _selectedPaths.removeWhere((path) => !validPaths.contains(path));
+      _rebuildFilteredItems();
+      notifyListeners();
+    } catch (error) {
+      _errorMessage = 'Failed to refresh media index: $error';
+      notifyListeners();
+    }
   }
 
   /// Returns cached thumbnail bytes if loaded, or triggers background loading.

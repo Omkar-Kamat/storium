@@ -3,8 +3,12 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/utils/byte_formatter.dart';
+import '../domain/folder_target_models.dart';
 import '../domain/media_models.dart';
 import '../domain/swipe_review_models.dart';
+import 'folder_targets_controller.dart';
+import 'folder_targets_panel.dart';
+import 'name_clash_dialog.dart';
 import 'review_tray_panel.dart';
 import 'swipe_card_view.dart';
 import 'swipe_media_player.dart';
@@ -15,12 +19,20 @@ class SwipeReviewPage extends StatefulWidget {
   /// Creates a [SwipeReviewPage].
   const SwipeReviewPage({
     required this.controller,
+    this.folderTargetsController,
+    this.onLibraryChanged,
     this.playerFactory = defaultSwipeMediaPlayerFactory,
     super.key,
   });
 
   /// Controller managing the card stack, preloading, undo, and Review Tray.
   final SwipeReviewController controller;
+
+  /// Optional controller managing destination folder targets for drag-to-file.
+  final FolderTargetsController? folderTargetsController;
+
+  /// Optional callback invoked when a file is moved to a folder target.
+  final VoidCallback? onLibraryChanged;
 
   /// Factory creating [SwipeMediaPlayer] instances for video/audio cards.
   final SwipeMediaPlayerFactory playerFactory;
@@ -41,6 +53,7 @@ class _SwipeReviewPageState extends State<SwipeReviewPage>
   SwipeDecision? _pendingDecision;
   bool _isAnimating = false;
   bool _showTray = true;
+  bool _showFolders = true;
 
   @override
   void initState() {
@@ -50,6 +63,10 @@ class _SwipeReviewPageState extends State<SwipeReviewPage>
       duration: const Duration(milliseconds: 220),
     )..addListener(_onAnimTick);
     widget.controller.addListener(_onControllerChanged);
+    final foldersCtrl = widget.folderTargetsController;
+    if (foldersCtrl != null && !foldersCtrl.isInitialized) {
+      foldersCtrl.initialize();
+    }
   }
 
   @override
@@ -110,6 +127,7 @@ class _SwipeReviewPageState extends State<SwipeReviewPage>
       SwipeDecision.delete => Offset(-size.width * 1.15, _dragOffset.dy * 0.4),
       SwipeDecision.keep => Offset(size.width * 1.15, _dragOffset.dy * 0.4),
       SwipeDecision.later => Offset(_dragOffset.dx * 0.3, size.height * 1.05),
+      SwipeDecision.filed => Offset(-size.width * 1.15, _dragOffset.dy * 0.4),
     };
 
     setState(() {
@@ -167,14 +185,18 @@ class _SwipeReviewPageState extends State<SwipeReviewPage>
   }
 
   void _onPanEnd(DragEndDetails details) {
+    _evaluateSwipeRelease(details.velocity);
+  }
+
+  void _evaluateSwipeRelease(Velocity velocity) {
     if (_isAnimating || widget.controller.isComplete) {
       return;
     }
 
     final dx = _dragOffset.dx;
     final dy = _dragOffset.dy;
-    final vx = details.velocity.pixelsPerSecond.dx;
-    final vy = details.velocity.pixelsPerSecond.dy;
+    final vx = velocity.pixelsPerSecond.dx;
+    final vy = velocity.pixelsPerSecond.dy;
 
     if (dx.abs() >= dy.abs()) {
       if (dx < -105 || (dx < -40 && vx < -650)) {
@@ -191,6 +213,44 @@ class _SwipeReviewPageState extends State<SwipeReviewPage>
     }
 
     _springBack();
+  }
+
+  Future<void> _fileItemsToFolder(
+    FolderTarget target,
+    List<MediaItem> items,
+  ) async {
+    final foldersCtrl = widget.folderTargetsController;
+    final current = widget.controller.currentItem;
+    if (foldersCtrl == null || items.isEmpty || current == null) {
+      return;
+    }
+
+    setState(() {
+      _dragOffset = Offset.zero;
+    });
+
+    final result = await foldersCtrl.moveItems(
+      items,
+      target: target,
+      onNameClash: (sourcePath, destinationPath) => showNameClashDialog(
+        context: context,
+        sourcePath: sourcePath,
+        destinationPath: destinationPath,
+      ),
+    );
+
+    if (!mounted) {
+      return;
+    }
+
+    if (result.movedItems.isNotEmpty &&
+        result.movedItems.first.originalPath == current.path) {
+      widget.controller.recordFiledDecision(
+        result.movedItems.first,
+        targetName: target.name,
+      );
+      widget.onLibraryChanged?.call();
+    }
   }
 
   KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
@@ -249,19 +309,47 @@ class _SwipeReviewPageState extends State<SwipeReviewPage>
       child: Scaffold(
         body: SafeArea(
           child: ListenableBuilder(
-            listenable: widget.controller,
+            listenable: Listenable.merge(<Listenable?>[
+              widget.controller,
+              widget.folderTargetsController,
+            ]),
             builder: (context, _) {
               final ctrl = widget.controller;
+              final foldersCtrl = widget.folderTargetsController;
               return Column(
                 children: [
                   _buildTopBar(context, ctrl),
                   if (ctrl.lastTrashResult != null)
                     _buildTrashBanner(context, ctrl),
+                  if (foldersCtrl?.statusMessage != null)
+                    _buildFolderStatusBanner(
+                      context,
+                      foldersCtrl!,
+                    ),
                   if (ctrl.errorMessage != null)
                     _buildErrorBanner(context, ctrl.errorMessage!),
+                  if (foldersCtrl?.errorMessage != null)
+                    _buildErrorBanner(
+                      context,
+                      foldersCtrl!.errorMessage!,
+                      onDismiss: foldersCtrl.clearMessages,
+                    ),
                   Expanded(
                     child: Row(
                       children: [
+                        if (foldersCtrl != null && _showFolders)
+                          FolderTargetsPanel(
+                            controller: foldersCtrl,
+                            isDropEnabled:
+                                !ctrl.isComplete && !_isAnimating && !ctrl.isTrashing,
+                            onDropItems: _fileItemsToFolder,
+                            onTapTarget: ctrl.currentItem == null
+                                ? null
+                                : (target) => _fileItemsToFolder(
+                                      target,
+                                      <MediaItem>[ctrl.currentItem!],
+                                    ),
+                          ),
                         Expanded(
                           child: Column(
                             children: [
@@ -388,6 +476,16 @@ class _SwipeReviewPageState extends State<SwipeReviewPage>
             icon: const Icon(Icons.undo_rounded, size: 18),
             label: const Text('Undo (Z)'),
           ),
+          if (widget.folderTargetsController != null) ...[
+            const SizedBox(width: AppSpacing.sm),
+            FilledButton.tonalIcon(
+              onPressed: () => setState(() => _showFolders = !_showFolders),
+              icon: const Icon(Icons.folder_outlined, size: 18),
+              label: Text(
+                'Folders (${widget.folderTargetsController!.targets.length})',
+              ),
+            ),
+          ],
           const SizedBox(width: AppSpacing.sm),
           FilledButton.tonalIcon(
             onPressed: () => setState(() => _showTray = !_showTray),
@@ -432,7 +530,44 @@ class _SwipeReviewPageState extends State<SwipeReviewPage>
     );
   }
 
-  Widget _buildErrorBanner(BuildContext context, String message) {
+  Widget _buildFolderStatusBanner(
+    BuildContext context,
+    FolderTargetsController foldersCtrl,
+  ) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.lg,
+        vertical: AppSpacing.sm,
+      ),
+      color: colorScheme.primaryContainer.withValues(alpha: 0.45),
+      child: Row(
+        children: [
+          Icon(Icons.drive_file_move_outlined, color: colorScheme.primary),
+          const SizedBox(width: AppSpacing.sm),
+          Expanded(
+            child: Text(
+              foldersCtrl.statusMessage!,
+              style: theme.textTheme.bodyMedium,
+            ),
+          ),
+          IconButton(
+            tooltip: 'Dismiss',
+            onPressed: foldersCtrl.clearMessages,
+            icon: const Icon(Icons.close_rounded, size: 18),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildErrorBanner(
+    BuildContext context,
+    String message, {
+    VoidCallback? onDismiss,
+  }) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     return Container(
@@ -442,11 +577,27 @@ class _SwipeReviewPageState extends State<SwipeReviewPage>
         vertical: AppSpacing.sm,
       ),
       color: colorScheme.errorContainer,
-      child: Text(
-        message,
-        style: theme.textTheme.bodyMedium?.copyWith(
-          color: colorScheme.onErrorContainer,
-        ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              message,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: colorScheme.onErrorContainer,
+              ),
+            ),
+          ),
+          if (onDismiss != null)
+            IconButton(
+              tooltip: 'Dismiss',
+              onPressed: onDismiss,
+              icon: Icon(
+                Icons.close_rounded,
+                size: 18,
+                color: colorScheme.onErrorContainer,
+              ),
+            ),
+        ],
       ),
     );
   }
@@ -465,31 +616,81 @@ class _SwipeReviewPageState extends State<SwipeReviewPage>
           children: [
             for (var i = upcoming.length - 1; i >= 0; i--)
               _buildBackgroundCard(upcoming[i], depth: i + 1, ctrl: ctrl),
-            Transform.translate(
-              offset: _dragOffset,
-              child: Transform.rotate(
-                angle: rotationAngle,
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onPanStart: _onPanStart,
-                  onPanUpdate: _onPanUpdate,
-                  onPanEnd: _onPanEnd,
-                  child: SwipeCardView(
-                    key: ValueKey<String>(topItem.path),
-                    item: topItem,
-                    isTopCard: true,
-                    playerFactory: widget.playerFactory,
-                    preloadedBytes: ctrl.preloadedBytesFor(topItem),
-                    isPreloading: ctrl.isPreloading(topItem),
-                    dragDecision: dragDecision,
-                    dragIntensity: dragIntensity,
-                  ),
-                ),
-              ),
-            ),
+            _buildTopCardWidget(topItem, ctrl, dragDecision, dragIntensity, rotationAngle),
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildTopCardWidget(
+    MediaItem topItem,
+    SwipeReviewController ctrl,
+    SwipeDecision? dragDecision,
+    double dragIntensity,
+    double rotationAngle,
+  ) {
+    final card = SwipeCardView(
+      key: ValueKey<String>(topItem.path),
+      item: topItem,
+      isTopCard: true,
+      playerFactory: widget.playerFactory,
+      preloadedBytes: ctrl.preloadedBytesFor(topItem),
+      isPreloading: ctrl.isPreloading(topItem),
+      dragDecision: dragDecision,
+      dragIntensity: dragIntensity,
+    );
+
+    final transformedCard = Transform.translate(
+      offset: _dragOffset,
+      child: Transform.rotate(
+        angle: rotationAngle,
+        child: card,
+      ),
+    );
+
+    if (widget.folderTargetsController == null) {
+      return Transform.translate(
+        offset: _dragOffset,
+        child: Transform.rotate(
+          angle: rotationAngle,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onPanStart: _onPanStart,
+            onPanUpdate: _onPanUpdate,
+            onPanEnd: _onPanEnd,
+            child: card,
+          ),
+        ),
+      );
+    }
+
+    return Draggable<List<MediaItem>>(
+      data: <MediaItem>[topItem],
+      dragAnchorStrategy: pointerDragAnchorStrategy,
+      maxSimultaneousDrags: (_isAnimating || ctrl.isComplete) ? 0 : 1,
+      onDragUpdate: (details) {
+        if (_isAnimating || ctrl.isComplete) {
+          return;
+        }
+        setState(() {
+          _dragOffset += details.delta;
+        });
+      },
+      onDragEnd: (details) {
+        if (details.wasAccepted) {
+          if (mounted) {
+            setState(() {
+              _dragOffset = Offset.zero;
+            });
+          }
+          return;
+        }
+        _evaluateSwipeRelease(details.velocity);
+      },
+      feedback: _SwipeDragFeedbackPill(item: topItem),
+      childWhenDragging: transformedCard,
+      child: transformedCard,
     );
   }
 
@@ -607,6 +808,7 @@ class _SwipeReviewPageState extends State<SwipeReviewPage>
                 const SizedBox(height: AppSpacing.sm),
                 Text(
                   'Reviewed ${ctrl.totalCount} item(s) · Kept ${ctrl.keptCount} · '
+                  '${ctrl.filedCount > 0 ? 'Filed ${ctrl.filedCount} · ' : ''}'
                   '${ctrl.reviewTray.length} in Review Tray · '
                   '${ByteFormatter.format(ctrl.spaceSavedBytes)} space saved.',
                   style: theme.textTheme.bodyMedium?.copyWith(
@@ -638,6 +840,49 @@ class _SwipeReviewPageState extends State<SwipeReviewPage>
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SwipeDragFeedbackPill extends StatelessWidget {
+  const _SwipeDragFeedbackPill({required this.item});
+
+  final MediaItem item;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    return Material(
+      elevation: 6,
+      borderRadius: BorderRadius.circular(12),
+      color: colorScheme.primaryContainer,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.drive_file_move_outlined,
+              size: 18,
+              color: colorScheme.onPrimaryContainer,
+            ),
+            const SizedBox(width: 8),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 200),
+              child: Text(
+                item.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.labelLarge?.copyWith(
+                  color: colorScheme.onPrimaryContainer,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );

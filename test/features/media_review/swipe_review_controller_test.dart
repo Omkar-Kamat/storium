@@ -86,14 +86,14 @@ void main() {
       expect(controller.canUndo, isTrue);
 
       // One-step undo restores photo_b and disables further undo
-      controller.undo();
+      await controller.undo();
       expect(controller.currentIndex, 1);
       expect(controller.currentItem?.path, '/media/b.png');
       expect(controller.laterItems, isEmpty);
       expect(controller.canUndo, isFalse);
 
       // Second undo is a no-op (strictly one-step)
-      controller.undo();
+      await controller.undo();
       expect(controller.currentIndex, 1);
       expect(controller.reviewTray.length, 1);
 

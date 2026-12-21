@@ -2,12 +2,16 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/widgets/widgets.dart';
+import '../domain/folder_target_models.dart';
 import '../domain/media_models.dart';
 import '../domain/swipe_review_service.dart';
+import 'folder_targets_controller.dart';
+import 'folder_targets_panel.dart';
 import 'media_detail_dialog.dart';
 import 'media_folders_dialog.dart';
 import 'media_grid_tile.dart';
 import 'media_library_controller.dart';
+import 'name_clash_dialog.dart';
 import 'swipe_media_player.dart';
 import 'swipe_review_controller.dart';
 import 'swipe_review_page.dart';
@@ -18,6 +22,7 @@ class MediaReviewPage extends StatefulWidget {
   const MediaReviewPage({
     this.controller,
     this.swipeReviewService,
+    this.folderTargetsController,
     this.playerFactory = defaultSwipeMediaPlayerFactory,
     super.key,
   });
@@ -28,6 +33,9 @@ class MediaReviewPage extends StatefulWidget {
   /// Optional service powering full-screen swipe review.
   final SwipeReviewService? swipeReviewService;
 
+  /// Optional controller managing folder drop targets for swipe and bulk drag.
+  final FolderTargetsController? folderTargetsController;
+
   /// Factory creating [SwipeMediaPlayer] instances for video/audio cards.
   final SwipeMediaPlayerFactory playerFactory;
 
@@ -37,6 +45,7 @@ class MediaReviewPage extends StatefulWidget {
 
 class _MediaReviewPageState extends State<MediaReviewPage> {
   final TextEditingController _searchController = TextEditingController();
+  bool _showFolderTargets = false;
 
   @override
   void initState() {
@@ -44,6 +53,10 @@ class _MediaReviewPageState extends State<MediaReviewPage> {
     final ctrl = widget.controller;
     if (ctrl != null && !ctrl.isInitialized) {
       ctrl.initialize();
+    }
+    final foldersCtrl = widget.folderTargetsController;
+    if (foldersCtrl != null && !foldersCtrl.isInitialized) {
+      foldersCtrl.initialize();
     }
   }
 
@@ -61,39 +74,82 @@ class _MediaReviewPageState extends State<MediaReviewPage> {
     }
 
     return ListenableBuilder(
-      listenable: ctrl,
+      listenable: Listenable.merge(<Listenable?>[
+        ctrl,
+        widget.folderTargetsController,
+      ]),
       builder: (context, _) {
         final theme = Theme.of(context);
         final items = ctrl.filteredItems;
         final counts = ctrl.typeCounts;
+        final foldersCtrl = widget.folderTargetsController;
+        final showTargets =
+            foldersCtrl != null && (_showFolderTargets || ctrl.isSelectionMode);
 
-        return Padding(
-          padding: const EdgeInsets.all(AppSpacing.xl),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _buildHeader(context, ctrl, theme),
-              if (ctrl.isIndexing && ctrl.progress != null) ...[
-                const SizedBox(height: AppSpacing.md),
-                _buildProgressBanner(ctrl.progress!),
-              ],
-              if (ctrl.errorMessage != null) ...[
-                const SizedBox(height: AppSpacing.sm),
-                Text(
-                  ctrl.errorMessage!,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.error,
-                  ),
-                ),
-              ],
-              const SizedBox(height: AppSpacing.md),
-              _buildFilterToolbar(ctrl, counts),
-              const SizedBox(height: AppSpacing.md),
-              Expanded(
-                child: _buildGridContent(context, ctrl, items),
+        return Row(
+          children: [
+            if (showTargets)
+              FolderTargetsPanel(
+                controller: foldersCtrl,
+                onDropItems: (target, droppedItems) =>
+                    _handleGridMove(ctrl, foldersCtrl, target, droppedItems),
+                onTapTarget: ctrl.selectedCount > 0
+                    ? (target) => _handleGridMove(
+                          ctrl,
+                          foldersCtrl,
+                          target,
+                          ctrl.selectedItems,
+                        )
+                    : null,
               ),
-            ],
-          ),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.all(AppSpacing.xl),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _buildHeader(context, ctrl, theme),
+                    if (ctrl.isIndexing && ctrl.progress != null) ...[
+                      const SizedBox(height: AppSpacing.md),
+                      _buildProgressBanner(ctrl.progress!),
+                    ],
+                    if (foldersCtrl?.statusMessage != null) ...[
+                      const SizedBox(height: AppSpacing.sm),
+                      _buildFolderStatusBanner(context, ctrl, foldersCtrl!),
+                    ],
+                    if (foldersCtrl?.errorMessage != null) ...[
+                      const SizedBox(height: AppSpacing.sm),
+                      Text(
+                        foldersCtrl!.errorMessage!,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.error,
+                        ),
+                      ),
+                    ],
+                    if (ctrl.errorMessage != null) ...[
+                      const SizedBox(height: AppSpacing.sm),
+                      Text(
+                        ctrl.errorMessage!,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.error,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: AppSpacing.md),
+                    _buildFilterToolbar(ctrl, counts),
+                    if (ctrl.isSelectionMode) ...[
+                      const SizedBox(height: AppSpacing.sm),
+                      _buildSelectionBar(context, ctrl),
+                    ],
+                    const SizedBox(height: AppSpacing.md),
+                    Expanded(
+                      child: _buildGridContent(context, ctrl, items),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
         );
       },
     );
@@ -129,35 +185,62 @@ class _MediaReviewPageState extends State<MediaReviewPage> {
             ],
           ),
         ),
-        OutlinedButton.icon(
-          onPressed: () => _openFoldersDialog(context, ctrl),
-          icon: const Icon(Icons.folder_outlined),
-          label: const Text('Folders'),
+        const SizedBox(width: AppSpacing.md),
+        Flexible(
+          child: Wrap(
+            spacing: AppSpacing.sm,
+            runSpacing: AppSpacing.sm,
+            alignment: WrapAlignment.end,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              OutlinedButton.icon(
+                onPressed: () => _openFoldersDialog(context, ctrl),
+                icon: const Icon(Icons.folder_outlined),
+                label: const Text('Folders'),
+              ),
+              if (widget.folderTargetsController != null)
+                OutlinedButton.icon(
+                  onPressed: () =>
+                      setState(() => _showFolderTargets = !_showFolderTargets),
+                  icon: const Icon(Icons.drive_file_move_outlined),
+                  label: Text(
+                    _showFolderTargets ? 'Hide Targets' : 'Folder Targets',
+                  ),
+                ),
+              if (ctrl.filteredItems.isNotEmpty)
+                OutlinedButton.icon(
+                  onPressed: ctrl.toggleSelectionMode,
+                  icon: Icon(
+                    ctrl.isSelectionMode
+                        ? Icons.check_box_rounded
+                        : Icons.check_box_outline_blank_rounded,
+                  ),
+                  label: Text(ctrl.isSelectionMode ? 'Done' : 'Select'),
+                ),
+              if (widget.swipeReviewService != null &&
+                  ctrl.filteredItems.isNotEmpty)
+                FilledButton.icon(
+                  onPressed: () => _openSwipeReview(context, ctrl),
+                  icon: const Icon(Icons.swipe_rounded),
+                  label: Text('Swipe Review (${ctrl.filteredItems.length})'),
+                ),
+              if (ctrl.isIndexing)
+                OutlinedButton.icon(
+                  onPressed: ctrl.cancelIndexing,
+                  icon: const Icon(Icons.stop_outlined),
+                  label: const Text('Cancel'),
+                )
+              else
+                PrimaryButton(
+                  label: 'Scan Media',
+                  icon: Icons.refresh_rounded,
+                  onPressed: ctrl.config.includedFolders.isEmpty
+                      ? () => _openFoldersDialog(context, ctrl)
+                      : () => ctrl.startIndexing(),
+                ),
+            ],
+          ),
         ),
-        if (widget.swipeReviewService != null &&
-            ctrl.filteredItems.isNotEmpty) ...[
-          const SizedBox(width: AppSpacing.sm),
-          FilledButton.icon(
-            onPressed: () => _openSwipeReview(context, ctrl),
-            icon: const Icon(Icons.swipe_rounded),
-            label: Text('Swipe Review (${ctrl.filteredItems.length})'),
-          ),
-        ],
-        const SizedBox(width: AppSpacing.sm),
-        if (ctrl.isIndexing)
-          OutlinedButton.icon(
-            onPressed: ctrl.cancelIndexing,
-            icon: const Icon(Icons.stop_outlined),
-            label: const Text('Cancel'),
-          )
-        else
-          PrimaryButton(
-            label: 'Scan Media',
-            icon: Icons.refresh_rounded,
-            onPressed: ctrl.config.includedFolders.isEmpty
-                ? () => _openFoldersDialog(context, ctrl)
-                : () => ctrl.startIndexing(),
-          ),
       ],
     );
   }
@@ -298,12 +381,25 @@ class _MediaReviewPageState extends State<MediaReviewPage> {
       itemCount: items.length,
       itemBuilder: (context, index) {
         final item = items[index];
+        final isSelected = ctrl.isSelected(item.path);
+        final dragPayload = widget.folderTargetsController == null
+            ? null
+            : (isSelected && ctrl.selectedItems.isNotEmpty
+                ? ctrl.selectedItems
+                : <MediaItem>[item]);
+
         return MediaGridTile(
           key: ValueKey<String>(item.path),
           item: item,
           thumbnailBytes: ctrl.thumbnailBytesFor(item),
           isLoadingThumbnail: ctrl.isThumbnailLoading(item.path),
-          onTap: () => _openDetailDialog(context, ctrl, item),
+          isSelected: isSelected,
+          showSelectionControl: ctrl.isSelectionMode,
+          dragItems: dragPayload,
+          onToggleSelect: () => ctrl.toggleItemSelection(item),
+          onTap: ctrl.isSelectionMode
+              ? () => ctrl.toggleItemSelection(item)
+              : () => _openDetailDialog(context, ctrl, item),
         );
       },
     );
@@ -311,25 +407,160 @@ class _MediaReviewPageState extends State<MediaReviewPage> {
 
   void _openSwipeReview(
     BuildContext context,
-    MediaLibraryController ctrl,
-  ) {
+    MediaLibraryController ctrl, {
+    List<MediaItem>? customItems,
+  }) {
     final swipeService = widget.swipeReviewService;
-    if (swipeService == null || ctrl.filteredItems.isEmpty) {
+    final items = customItems ?? ctrl.filteredItems;
+    if (swipeService == null || items.isEmpty) {
       return;
     }
+    final foldersCtrl = widget.folderTargetsController;
     final swipeController = SwipeReviewController(
-      items: ctrl.filteredItems,
+      items: items,
       service: swipeService,
       onItemsTrashed: ctrl.removeTrashedPaths,
+      onUndoFiledMove: foldersCtrl == null
+          ? null
+          : (records) async {
+              final result = await foldersCtrl.undoMoveRecords(records);
+              if (result.restoredItems.isNotEmpty) {
+                await ctrl.reloadFromRepository();
+              }
+              return result;
+            },
     );
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => SwipeReviewPage(
           controller: swipeController,
+          folderTargetsController: foldersCtrl,
+          onLibraryChanged: ctrl.reloadFromRepository,
           playerFactory: widget.playerFactory,
         ),
       ),
     );
+  }
+
+  Widget _buildSelectionBar(
+    BuildContext context,
+    MediaLibraryController ctrl,
+  ) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.md,
+        vertical: AppSpacing.sm,
+      ),
+      decoration: BoxDecoration(
+        color: colorScheme.primaryContainer.withValues(alpha: 0.4),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Wrap(
+        spacing: AppSpacing.sm,
+        runSpacing: AppSpacing.xs,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text(
+            '${ctrl.selectedCount} selected — drag any selected tile to a folder target',
+            style: theme.textTheme.labelLarge?.copyWith(
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          TextButton(
+            onPressed: ctrl.selectAllFiltered,
+            child: const Text('Select all'),
+          ),
+          TextButton(
+            onPressed: ctrl.clearSelection,
+            child: const Text('Clear'),
+          ),
+          if (widget.swipeReviewService != null && ctrl.selectedCount > 0)
+            FilledButton.tonalIcon(
+              onPressed: () => _openSwipeReview(
+                context,
+                ctrl,
+                customItems: ctrl.selectedItems,
+              ),
+              icon: const Icon(Icons.swipe_rounded, size: 16),
+              label: Text('Swipe selected (${ctrl.selectedCount})'),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFolderStatusBanner(
+    BuildContext context,
+    MediaLibraryController ctrl,
+    FolderTargetsController foldersCtrl,
+  ) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.md,
+        vertical: AppSpacing.xs,
+      ),
+      decoration: BoxDecoration(
+        color: colorScheme.primaryContainer.withValues(alpha: 0.45),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.drive_file_move_outlined, color: colorScheme.primary),
+          const SizedBox(width: AppSpacing.sm),
+          Expanded(
+            child: Text(
+              foldersCtrl.statusMessage!,
+              style: theme.textTheme.bodyMedium,
+            ),
+          ),
+          if (foldersCtrl.canUndoLastMove)
+            TextButton.icon(
+              onPressed: () async {
+                await foldersCtrl.undoLastMove();
+                await ctrl.reloadFromRepository();
+              },
+              icon: const Icon(Icons.undo_rounded, size: 16),
+              label: const Text('Undo'),
+            ),
+          IconButton(
+            tooltip: 'Dismiss',
+            onPressed: foldersCtrl.clearMessages,
+            icon: const Icon(Icons.close_rounded, size: 18),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _handleGridMove(
+    MediaLibraryController ctrl,
+    FolderTargetsController foldersCtrl,
+    FolderTarget target,
+    List<MediaItem> items,
+  ) async {
+    if (items.isEmpty) {
+      return;
+    }
+    final result = await foldersCtrl.moveItems(
+      items,
+      target: target,
+      onNameClash: (sourcePath, destinationPath) => showNameClashDialog(
+        context: context,
+        sourcePath: sourcePath,
+        destinationPath: destinationPath,
+        isBulk: items.length > 1,
+      ),
+    );
+    if (result.movedItems.isNotEmpty) {
+      await ctrl.reloadFromRepository();
+      if (ctrl.selectedCount > 0) {
+        ctrl.clearSelection();
+      }
+    }
   }
 
   void _openFoldersDialog(BuildContext context, MediaLibraryController ctrl) {

@@ -582,6 +582,12 @@ class _SwipeDecisionStamp extends StatelessWidget {
           Alignment.topCenter,
           0.0,
         ),
+      SwipeDecision.filed => (
+          'FILE',
+          const Color(0xFF2B6CB0),
+          Alignment.topLeft,
+          -0.12,
+        ),
     };
 
     return IgnorePointer(

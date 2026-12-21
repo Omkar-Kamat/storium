@@ -163,3 +163,12 @@ lib/
   - **Review Tray & Safe Trash:** Swiping left stages items in the Review Tray (showing thumbnails and staged size) without deleting; clicking `Confirm delete all` moves all staged items to `SafeTrashService` and removes them from `media_index` (`SqliteMediaIndexRepository.deleteByPaths`).
   - **Verification:** `flutter analyze` (0 issues), `flutter test` (all 64 tests passing), and `flutter build linux --debug` verified.
 - **Next:** Prompt 19 (drag and drop folders).
+
+## Entry 18 — 2026-12-21
+
+- **Status:** Added drag-and-drop Folder Targets to the Swipe Review screen and Media Library grid (`FolderTargetsPanel`, `FolderTargetsController`, `LocalFolderTargetService`, `FolderTargetService`, `folder_target_models.dart`, `name_clash_dialog.dart`) on branch `feature/drag-drop-folders`, wired into `SwipeReviewPage`, `MediaReviewPage`, `AppShell`, `StorageKeeperApp`, and `lib/main.dart`.
+  - **Folder Targets Side Panel:** Large `DragTarget<List<MediaItem>>` drop cards that users can add, rename, reorder (up/down), pin/unpin (pinned targets stay at the top), configure with optional date subfolders (`None`, `Year (YYYY)`, `Year / Month (YYYY/YYYY-MM)`), or remove, persisted via `SettingsService`.
+  - **Swipe & Multi-Select Bulk Drag:** Dragging the current photo or video card onto a folder target in `SwipeReviewPage` files the item and immediately loads the next card; `MediaReviewPage` supports multi-select (`Select`, `Select all`, `Clear`, `Swipe selected`) and bulk dragging selected items onto any folder target. Works uniformly for photos, videos, and audio (extensible to documents).
+  - **Safe Moves, Edge Cases & Undo:** `LocalFolderTargetService` handles atomic same-drive `rename`, cross-device `EXDEV` moves (pre-flight disk space check, staging copy, byte-for-byte verification, source deletion only after verification), read-only/permission errors (`EACCES`/`EPERM`/`EROFS`) with clear messages, and name clashes (`Keep both (rename)` / `Skip` / bulk `Keep all` / `Skip all`). Every move is logged to SQLite `action_log` (`move_to_folder`), keeps `media_index` in sync, and is undoable — undoing from `SwipeReviewPage` (`Z` / `Undo (Z)`) restores both the file on disk and the card back onto the stack.
+  - **Verification:** `flutter analyze` (0 issues), `flutter test` (all 71 tests passing), and `flutter build linux --debug` verified.
+- **Next:** Prompt 20 (smart sessions).

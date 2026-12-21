@@ -12,8 +12,10 @@ import 'package:storage_keeper/features/cleanup/ui/duplicate_controller.dart';
 import 'package:storage_keeper/features/cleanup/ui/file_finder_controller.dart';
 import 'package:storage_keeper/features/dashboard/data/isolate_storage_scanner.dart';
 import 'package:storage_keeper/features/dashboard/ui/dashboard_controller.dart';
+import 'package:storage_keeper/features/media_review/data/local_folder_target_service.dart';
 import 'package:storage_keeper/features/media_review/data/local_media_index_service.dart';
 import 'package:storage_keeper/features/media_review/data/local_swipe_review_service.dart';
+import 'package:storage_keeper/features/media_review/ui/folder_targets_controller.dart';
 import 'package:storage_keeper/features/media_review/ui/media_library_controller.dart';
 
 void main() {
@@ -72,6 +74,15 @@ void main() {
     mediaIndexRepository: mediaIndexRepository,
     safeTrashService: safeTrashService,
   );
+  final folderTargetService = LocalFolderTargetService(
+    settingsService: settingsService,
+    actionLogRepository: actionLogRepository,
+    mediaIndexRepository: mediaIndexRepository,
+    mediaIndexService: mediaIndexService,
+  );
+  final folderTargetsController = FolderTargetsController(
+    service: folderTargetService,
+  );
 
   runApp(
     StorageKeeperApp(
@@ -81,6 +92,7 @@ void main() {
       duplicateController: duplicateController,
       mediaLibraryController: mediaLibraryController,
       swipeReviewService: swipeReviewService,
+      folderTargetsController: folderTargetsController,
     ),
   );
 }

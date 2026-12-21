@@ -2,9 +2,15 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../domain/folder_target_models.dart';
 import '../domain/media_models.dart';
 import '../domain/swipe_review_models.dart';
 import '../domain/swipe_review_service.dart';
+
+/// Callback invoked when undoing a filed-to-folder decision.
+typedef UndoFiledMoveCallback = Future<FolderUndoResult> Function(
+  List<MovedItemRecord> records,
+);
 
 /// View-model controller for the full-screen Swipe Review card stack.
 class SwipeReviewController extends ChangeNotifier {
@@ -14,6 +20,7 @@ class SwipeReviewController extends ChangeNotifier {
     required this.service,
     this.preloadAheadCount = 3,
     this.onItemsTrashed,
+    this.onUndoFiledMove,
   }) : _queue = List<MediaItem>.from(items) {
     _preloadWindow();
   }
@@ -27,12 +34,16 @@ class SwipeReviewController extends ChangeNotifier {
   /// Optional callback invoked when items are moved to Safe Trash.
   final ValueChanged<List<String>>? onItemsTrashed;
 
+  /// Optional callback invoked when undoing a folder move decision.
+  final UndoFiledMoveCallback? onUndoFiledMove;
+
   List<MediaItem> _queue;
   int _currentIndex = 0;
 
   final List<MediaItem> _reviewTray = <MediaItem>[];
   final List<MediaItem> _laterItems = <MediaItem>[];
   int _keptCount = 0;
+  int _filedCount = 0;
   int _confirmedSavedBytes = 0;
 
   SwipeUndoRecord? _lastDecision;
@@ -85,6 +96,9 @@ class SwipeReviewController extends ChangeNotifier {
 
   /// Count of items kept in the current pass.
   int get keptCount => _keptCount;
+
+  /// Count of items filed into folder targets in the current pass.
+  int get filedCount => _filedCount;
 
   /// Total bytes currently staged in the Review Tray.
   int get trayBytes =>
@@ -148,6 +162,8 @@ class SwipeReviewController extends ChangeNotifier {
         _keptCount++;
       case SwipeDecision.later:
         _laterItems.add(item);
+      case SwipeDecision.filed:
+        _filedCount++;
     }
 
     _currentIndex++;
@@ -155,11 +171,52 @@ class SwipeReviewController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Reverses the single most recent swipe decision (one-step undo).
-  void undo() {
+  /// Records that [currentItem] was filed into [targetName] via [movedRecord],
+  /// advances to the next card, and stores a one-step undo handle.
+  void recordFiledDecision(
+    MovedItemRecord movedRecord, {
+    required String targetName,
+  }) {
+    final item = currentItem;
+    if (item == null || _isTrashing) {
+      return;
+    }
+
+    _lastTrashResult = null;
+    _errorMessage = null;
+    _lastDecision = SwipeUndoRecord(
+      item: item,
+      index: _currentIndex,
+      decision: SwipeDecision.filed,
+      movedRecord: movedRecord,
+      targetName: targetName,
+    );
+    _filedCount++;
+    _currentIndex++;
+    _preloadWindow();
+    notifyListeners();
+  }
+
+  /// Reverses the single most recent swipe or file decision (one-step undo).
+  Future<void> undo() async {
     final record = _lastDecision;
     if (record == null || _isTrashing) {
       return;
+    }
+
+    if (record.decision == SwipeDecision.filed &&
+        onUndoFiledMove != null &&
+        record.movedRecord != null) {
+      final undoResult = await onUndoFiledMove!(<MovedItemRecord>[
+        record.movedRecord!,
+      ]);
+      if (!undoResult.isCompleteSuccess) {
+        _errorMessage = undoResult.failedMessages.isNotEmpty
+            ? undoResult.failedMessages.first
+            : 'Could not restore ${record.item.name}.';
+        notifyListeners();
+        return;
+      }
     }
 
     _lastDecision = null;
@@ -175,6 +232,10 @@ class SwipeReviewController extends ChangeNotifier {
         }
       case SwipeDecision.later:
         _laterItems.removeWhere((item) => item.path == record.item.path);
+      case SwipeDecision.filed:
+        if (_filedCount > 0) {
+          _filedCount--;
+        }
     }
 
     _currentIndex = record.index.clamp(0, _queue.length);
