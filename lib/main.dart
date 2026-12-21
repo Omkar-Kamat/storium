@@ -26,6 +26,8 @@ import 'package:storage_keeper/features/cleanup/ui/duplicate_controller.dart';
 import 'package:storage_keeper/features/cleanup/ui/file_finder_controller.dart';
 import 'package:storage_keeper/features/dashboard/data/isolate_storage_scanner.dart';
 import 'package:storage_keeper/features/dashboard/ui/dashboard_controller.dart';
+import 'package:storage_keeper/features/developer/data/local_developer_repo_service.dart';
+import 'package:storage_keeper/features/developer/ui/developer_controller.dart';
 import 'package:storage_keeper/features/media_review/data/local_audio_organizer_service.dart';
 import 'package:storage_keeper/features/media_review/data/local_document_organizer_service.dart';
 import 'package:storage_keeper/features/media_review/data/local_downloads_inbox_service.dart';
@@ -205,6 +207,10 @@ Future<void> main(List<String> args) async {
     mediaIndexRepository: mediaIndexRepository,
   );
   final activityController = ActivityController(service: activityService);
+  final developerService = LocalDeveloperRepoService(
+    settingsService: settingsService,
+  );
+  final developerController = DeveloperController(service: developerService);
   final settingsController = SettingsController(
     notificationService: notificationService,
     trayService: trayService,
@@ -234,6 +240,7 @@ Future<void> main(List<String> args) async {
       automationController: automationController,
       updatesController: updatesController,
       activityController: activityController,
+      developerController: developerController,
       settingsController: settingsController,
       trayService: trayService,
     ),

@@ -1,0 +1,440 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:storage_keeper/core/theme/app_spacing.dart';
+import 'package:storage_keeper/core/utils/byte_formatter.dart';
+import 'package:storage_keeper/core/widgets/widgets.dart';
+import 'package:storage_keeper/features/developer/domain/developer_models.dart';
+import 'package:storage_keeper/features/developer/ui/developer_controller.dart';
+import 'package:storage_keeper/features/developer/ui/repo_card.dart';
+
+/// Read-only Developer screen that discovers and inspects local Git repositories.
+class DeveloperPage extends StatefulWidget {
+  /// Creates a [DeveloperPage].
+  const DeveloperPage({
+    this.controller,
+    super.key,
+  });
+
+  /// Controller managing scan folders, filters, and repository state.
+  final DeveloperController? controller;
+
+  @override
+  State<DeveloperPage> createState() => _DeveloperPageState();
+}
+
+class _DeveloperPageState extends State<DeveloperPage> {
+  final TextEditingController _searchController = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller?.initialize();
+  }
+
+  @override
+  void didUpdateWidget(covariant DeveloperPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      widget.controller?.initialize();
+    }
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _showEnterPathDialog(DeveloperController controller) async {
+    final pathController = TextEditingController();
+    final submitted = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Add folder path'),
+        content: TextField(
+          controller: pathController,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: 'Folder path',
+            hintText: '/home/user/StorageKeeperSandbox/Developer',
+          ),
+          onSubmitted: (value) => Navigator.of(context).pop(value),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(pathController.text),
+            child: const Text('Add'),
+          ),
+        ],
+      ),
+    );
+    pathController.dispose();
+    if (submitted != null && submitted.trim().isNotEmpty) {
+      await controller.addFolderPath(submitted);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = widget.controller;
+    if (controller == null) {
+      return const Center(
+        child: EmptyState(
+          icon: Icons.code_outlined,
+          title: 'Developer service unavailable',
+          description:
+              'Repository scanning is not configured in this environment.',
+        ),
+      );
+    }
+
+    return ListenableBuilder(
+      listenable: controller,
+      builder: (context, _) {
+        final theme = Theme.of(context);
+        final colorScheme = theme.colorScheme;
+        final repos = controller.filteredRepositories;
+        final allRepos = controller.allRepositories;
+
+        return Padding(
+          padding: const EdgeInsets.all(AppSpacing.lg),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Developer', style: theme.textTheme.headlineMedium),
+                        const SizedBox(height: AppSpacing.xs),
+                        Text(
+                          'Read-only local inspection of your Git repositories. No network calls or repository changes.',
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.md),
+                  OutlinedButton.icon(
+                    onPressed: controller.isScanning
+                        ? null
+                        : controller.addFolderFromPicker,
+                    icon: const Icon(Icons.create_new_folder_outlined, size: 18),
+                    label: const Text('Add Folder'),
+                  ),
+                  const SizedBox(width: AppSpacing.sm),
+                  IconButton(
+                    tooltip: 'Enter folder path manually',
+                    onPressed: controller.isScanning
+                        ? null
+                        : () => _showEnterPathDialog(controller),
+                    icon: const Icon(Icons.edit_location_alt_outlined),
+                  ),
+                  const SizedBox(width: AppSpacing.sm),
+                  PrimaryButton(
+                    label: controller.isScanning ? 'Scanning...' : 'Scan Now',
+                    icon: Icons.refresh,
+                    isLoading: controller.isScanning,
+                    onPressed: controller.scanFolders.isEmpty
+                        ? null
+                        : controller.scan,
+                  ),
+                ],
+              ),
+              const SizedBox(height: AppSpacing.md),
+              _ScanFoldersBar(controller: controller),
+              if (controller.errorMessage != null) ...[
+                const SizedBox(height: AppSpacing.sm),
+                Text(
+                  controller.errorMessage!,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: colorScheme.error,
+                  ),
+                ),
+              ],
+              if (controller.isScanning && controller.progress != null) ...[
+                const SizedBox(height: AppSpacing.md),
+                _ScanProgressBanner(progress: controller.progress!),
+              ],
+              const SizedBox(height: AppSpacing.md),
+              _SummaryStrip(controller: controller),
+              const SizedBox(height: AppSpacing.md),
+              _FilterToolbar(
+                controller: controller,
+                searchController: _searchController,
+              ),
+              const SizedBox(height: AppSpacing.md),
+              Expanded(
+                child: _buildBody(
+                  controller: controller,
+                  allRepos: allRepos,
+                  filteredRepos: repos,
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildBody({
+    required DeveloperController controller,
+    required List<GitRepoInfo> allRepos,
+    required List<GitRepoInfo> filteredRepos,
+  }) {
+    if (controller.isLoading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (controller.scanFolders.isEmpty) {
+      return Center(
+        child: EmptyState(
+          icon: Icons.folder_open_outlined,
+          title: 'Choose folders to scan',
+          description:
+              'Add one or more code folders to discover Git repositories, branches, uncommitted work, and regenerable build sizes.',
+          actionLabel: 'Add Folder',
+          onAction: controller.addFolderFromPicker,
+        ),
+      );
+    }
+    if (allRepos.isEmpty && !controller.isScanning) {
+      return Center(
+        child: EmptyState(
+          icon: Icons.source_outlined,
+          title: 'No Git repositories found',
+          description:
+              'No .git repositories were discovered inside the selected folders.',
+          actionLabel: 'Scan Again',
+          onAction: controller.scan,
+        ),
+      );
+    }
+    if (filteredRepos.isEmpty && !controller.isScanning) {
+      return Center(
+        child: EmptyState(
+          icon: Icons.filter_alt_off_outlined,
+          title: 'No matching repositories',
+          description:
+              'Try clearing your search query or active filters.',
+          actionLabel: 'Clear Filters',
+          onAction: () {
+            _searchController.clear();
+            controller.clearFilters();
+          },
+        ),
+      );
+    }
+
+    return ListView.separated(
+      itemCount: filteredRepos.length,
+      separatorBuilder: (_, _) => const SizedBox(height: AppSpacing.sm),
+      itemBuilder: (context, index) => RepoCard(repo: filteredRepos[index]),
+    );
+  }
+}
+
+class _ScanFoldersBar extends StatelessWidget {
+  const _ScanFoldersBar({required this.controller});
+
+  final DeveloperController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    if (controller.scanFolders.isEmpty) {
+      return Text(
+        'No scan folders configured yet.',
+        style: theme.textTheme.bodySmall?.copyWith(
+          color: theme.colorScheme.onSurfaceVariant,
+        ),
+      );
+    }
+
+    return Wrap(
+      spacing: AppSpacing.sm,
+      runSpacing: AppSpacing.xs,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Text('Folders:', style: theme.textTheme.labelMedium),
+        for (final folder in controller.scanFolders)
+          InputChip(
+            label: Text(folder),
+            onDeleted: controller.isScanning
+                ? null
+                : () => controller.removeFolder(folder),
+          ),
+      ],
+    );
+  }
+}
+
+class _ScanProgressBanner extends StatelessWidget {
+  const _ScanProgressBanner({required this.progress});
+
+  final DeveloperScanProgress progress;
+
+  @override
+  Widget build(BuildContext context) {
+    final ratio = progress.totalFolders > 0
+        ? progress.scannedFolders / progress.totalFolders
+        : 0.0;
+    return AppProgressBar(
+      value: ratio.clamp(0.0, 1.0),
+      label:
+          'Scanning (${progress.reposFound} repos found)${progress.currentPath != null ? ' · ${progress.currentPath}' : ''}',
+      valueText: '${progress.scannedFolders}/${progress.totalFolders}',
+    );
+  }
+}
+
+class _SummaryStrip extends StatelessWidget {
+  const _SummaryStrip({required this.controller});
+
+  final DeveloperController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final filtered = controller.filteredRepositories;
+    final total = controller.allRepositories;
+
+    return Row(
+      children: [
+        Expanded(
+          child: StatTile(
+            label: 'Repositories',
+            value: filtered.length == total.length
+                ? '${total.length}'
+                : '${filtered.length} / ${total.length}',
+            subtitle: '${controller.dirtyRepoCount} with uncommitted work',
+            icon: Icons.folder_copy_outlined,
+          ),
+        ),
+        const SizedBox(width: AppSpacing.md),
+        Expanded(
+          child: StatTile(
+            label: 'Total Size',
+            value: ByteFormatter.format(controller.filteredTotalBytes),
+            subtitle: 'Across listed repositories',
+            icon: Icons.storage_outlined,
+          ),
+        ),
+        const SizedBox(width: AppSpacing.md),
+        Expanded(
+          child: StatTile(
+            label: 'Regenerable Build Output',
+            value: ByteFormatter.format(controller.filteredRegenerableBytes),
+            subtitle: '${controller.staleRepoCount} untouched 90+ days',
+            icon: Icons.layers_clear_outlined,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _FilterToolbar extends StatelessWidget {
+  const _FilterToolbar({
+    required this.controller,
+    required this.searchController,
+  });
+
+  final DeveloperController controller;
+  final TextEditingController searchController;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: searchController,
+                onChanged: controller.setSearchQuery,
+                decoration: InputDecoration(
+                  prefixIcon: const Icon(Icons.search, size: 18),
+                  hintText: 'Search by name, path, branch, remote, or type...',
+                  isDense: true,
+                  suffixIcon: controller.searchQuery.isNotEmpty
+                      ? IconButton(
+                          icon: const Icon(Icons.clear, size: 18),
+                          onPressed: () {
+                            searchController.clear();
+                            controller.setSearchQuery('');
+                          },
+                        )
+                      : null,
+                ),
+              ),
+            ),
+            const SizedBox(width: AppSpacing.md),
+            DropdownButton<ProjectType?>(
+              value: controller.selectedProjectType,
+              hint: const Text('All types'),
+              onChanged: controller.setProjectTypeFilter,
+              items: <DropdownMenuItem<ProjectType?>>[
+                const DropdownMenuItem<ProjectType?>(
+                  child: Text('All types'),
+                ),
+                for (final type in ProjectType.values)
+                  DropdownMenuItem<ProjectType?>(
+                    value: type,
+                    child: Text(type.label),
+                  ),
+              ],
+            ),
+            const SizedBox(width: AppSpacing.md),
+            DropdownButton<RepoSortField>(
+              value: controller.sortField,
+              onChanged: (value) {
+                if (value != null) {
+                  controller.setSortField(value);
+                }
+              },
+              items: <DropdownMenuItem<RepoSortField>>[
+                for (final field in RepoSortField.values)
+                  DropdownMenuItem<RepoSortField>(
+                    value: field,
+                    child: Text('Sort: ${field.label}'),
+                  ),
+              ],
+            ),
+            const SizedBox(width: AppSpacing.xs),
+            IconButton(
+              tooltip: controller.sortAscending ? 'Ascending' : 'Descending',
+              onPressed: controller.toggleSortDirection,
+              icon: Icon(
+                controller.sortAscending
+                    ? Icons.arrow_upward
+                    : Icons.arrow_downward,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        Wrap(
+          spacing: AppSpacing.sm,
+          runSpacing: AppSpacing.xs,
+          children: [
+            for (final filter in RepoQuickFilter.values)
+              FilterChip(
+                label: Text(filter.label),
+                selected: controller.activeFilters.contains(filter),
+                onSelected: (_) => controller.toggleQuickFilter(filter),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+}

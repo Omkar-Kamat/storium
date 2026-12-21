@@ -14,6 +14,8 @@ import 'package:storage_keeper/features/cleanup/ui/duplicate_controller.dart';
 import 'package:storage_keeper/features/cleanup/ui/file_finder_controller.dart';
 import 'package:storage_keeper/features/dashboard/ui/dashboard_controller.dart';
 import 'package:storage_keeper/features/dashboard/ui/dashboard_page.dart';
+import 'package:storage_keeper/features/developer/ui/developer_controller.dart';
+import 'package:storage_keeper/features/developer/ui/developer_page.dart';
 import 'package:storage_keeper/features/media_review/domain/swipe_review_service.dart';
 import 'package:storage_keeper/features/media_review/ui/audio_organizer_controller.dart';
 import 'package:storage_keeper/features/media_review/ui/documents_organizer_controller.dart';
@@ -46,6 +48,7 @@ class AppShell extends StatefulWidget {
     this.automationController,
     this.updatesController,
     this.activityController,
+    this.developerController,
     this.settingsController,
     this.trayService,
     super.key,
@@ -92,6 +95,9 @@ class AppShell extends StatefulWidget {
 
   /// Optional controller managing read-only update checks in [UpdatesPage].
   final UpdatesController? updatesController;
+
+  /// Optional controller managing read-only Git repository discovery.
+  final DeveloperController? developerController;
 
   /// Optional controller managing the Activity log & Weekly Report Card.
   final ActivityController? activityController;
@@ -180,6 +186,10 @@ class _AppShellState extends State<AppShell> {
       AppDestination.activity => ActivityPage(
         key: const ValueKey(AppDestination.activity),
         controller: widget.activityController,
+      ),
+      AppDestination.developer => DeveloperPage(
+        key: const ValueKey(AppDestination.developer),
+        controller: widget.developerController,
       ),
       AppDestination.settings => SettingsPage(
         key: const ValueKey(AppDestination.settings),

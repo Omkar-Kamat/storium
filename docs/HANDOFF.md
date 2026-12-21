@@ -237,3 +237,13 @@ lib/
   - **Verification:** `flutter analyze` (0 issues), `flutter test` (all 125 tests passing, including `notification_service_test.dart`, `local_activity_service_test.dart`, `activity_page_test.dart`, `settings_page_test.dart`, and `widget_test.dart`), and `flutter build linux --debug` verified.
 - **Phase Status:** Phase 5 is complete.
 - **Next:** Prompt 26 (repository dashboard).
+
+## Entry 25 — 2026-12-21
+
+- **Status:** Added the read-only **Developer** section (`DeveloperPage`, `DeveloperController`, `RepoCard`, `LocalDeveloperRepoService`, `DeveloperRepoService`, `GitStatusParser`, `ProjectTypeDetector`, and `developer_models.dart`) on branch `feature/developer-repos`, wired into `AppDestination.developer`, `AppShell`, `StorageKeeperApp`, and `lib/main.dart`:
+  - **Repository Discovery & Project Detection:** Background-isolate recursive scanner (`Isolate.spawn`) finds all Git repositories (including nested ones) inside user-selected folders, avoids double-counting nested repo sizes, and classifies projects (`Flutter / Dart`, `Node`, `Rust`, `Go`, `Java`, `Python`, `Other`).
+  - **Read-Only Local Git Status:** Inspects repositories strictly via local `git` CLI (`status --porcelain=v2 --branch`, `log -1 --format=%ct`, `remote -v`) with `GIT_TERMINAL_PROMPT=0` and zero network calls, showing name, path, branch, remote, last commit date, uncommitted changes, unpushed commits, commits behind remote, total size on disk, and regenerable build/dependency size.
+  - **Search, Sort & Filters:** Supports text search, sorting (`Name`, `Total size`, `Regenerable size`, `Last commit`, `Uncommitted changes`), project type dropdown, and quick filter chips (`Has uncommitted work`, `Not touched in 90 days`, `Unpushed commits`, `Behind remote`).
+  - **Sandbox Generator Extension:** Extended [`tool/sandbox.py`](../tool/sandbox.py) (`generate_developer_repos`) to create 15 fake Git repositories under `~/StorageKeeperSandbox/Developer` with realistic build/dependency directories, nested repos, local-only bare remotes (ahead/behind/synced), dirty working trees, and stale commits.
+  - **Verification:** `flutter analyze` (0 issues), `flutter test` (all 132 tests passing, including `git_status_parser_test.dart`, `local_developer_repo_service_test.dart`, `developer_page_test.dart`, and `widget_test.dart`), `flutter build linux --debug`, and `./tool/reset_sandbox.sh` verified.
+- **Next:** Prompt 27 (developer cache cleaner).

@@ -538,6 +538,263 @@ def generate_messy_downloads(root: Path, rng: random.Random) -> int:
 # ---------------------------------------------------------------------------
 
 
+def _write_blob(path: Path, size_bytes: int, rng: random.Random) -> None:
+    """Write deterministic pseudo-random bytes to simulate build/dependency artifacts."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    chunk = bytes(rng.getrandbits(8) for _ in range(min(size_bytes, 4096)))
+    with path.open('wb') as f:
+        remaining = size_bytes
+        while remaining > 0:
+            to_write = chunk if remaining >= len(chunk) else chunk[:remaining]
+            f.write(to_write)
+            remaining -= len(to_write)
+
+
+def _run_git_cmd(cwd: Path, args: list[str], commit_iso: str | None = None) -> None:
+    env = os.environ.copy()
+    env['GIT_TERMINAL_PROMPT'] = '0'
+    if commit_iso is not None:
+        env['GIT_AUTHOR_DATE'] = commit_iso
+        env['GIT_COMMITTER_DATE'] = commit_iso
+    subprocess.run(
+        ['git', *args],
+        cwd=str(cwd),
+        env=env,
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+
+def generate_developer_repos(root: Path, rng: random.Random) -> int:
+    """Create ~15 fake Git repositories under ~/StorageKeeperSandbox/Developer."""
+    dev_root = root / 'Developer'
+    remotes_root = root / '.sandbox_remotes'
+    dev_root.mkdir(parents=True, exist_ok=True)
+    remotes_root.mkdir(parents=True, exist_ok=True)
+
+    specs: list[dict[str, object]] = [
+        {
+            'rel': 'storium-flutter-app',
+            'marker': ('pubspec.yaml', 'name: storium_flutter_app\n'),
+            'regen': [('.dart_tool/package_config.json', 256_000), ('build/linux/app.bin', 1_200_000)],
+            'age_days': 4,
+            'dirty': True,
+            'remote': True,
+            'ahead': 2,
+            'behind': 0,
+        },
+        {
+            'rel': 'dart-cli-utils',
+            'marker': ('pubspec.yaml', 'name: dart_cli_utils\n'),
+            'regen': [('.dart_tool/cache.bin', 180_000)],
+            'age_days': 185,
+            'dirty': False,
+            'remote': True,
+            'ahead': 0,
+            'behind': 0,
+        },
+        {
+            'rel': 'web-dashboard',
+            'marker': ('package.json', '{"name": "web-dashboard"}\n'),
+            'regen': [('node_modules/pkg/index.js', 1_500_000), ('.next/cache.bin', 600_000), ('dist/bundle.js', 400_000)],
+            'age_days': 12,
+            'dirty': True,
+            'remote': True,
+            'ahead': 0,
+            'behind': 2,
+        },
+        {
+            'rel': 'api-gateway',
+            'marker': ('package.json', '{"name": "api-gateway"}\n'),
+            'regen': [('node_modules/express/index.js', 950_000)],
+            'age_days': 25,
+            'dirty': False,
+            'remote': True,
+            'ahead': 0,
+            'behind': 0,
+        },
+        {
+            'rel': 'monorepo-workspace',
+            'marker': ('package.json', '{"name": "monorepo-workspace", "private": true}\n'),
+            'regen': [('node_modules/turbo/bin.js', 850_000)],
+            'age_days': 9,
+            'dirty': False,
+            'remote': True,
+            'ahead': 1,
+            'behind': 0,
+        },
+        {
+            'rel': 'monorepo-workspace/packages/nested-rust-core',
+            'marker': ('Cargo.toml', '[package]\nname = "nested-rust-core"\nversion = "0.1.0"\n'),
+            'regen': [('target/debug/libcore.rlib', 1_400_000)],
+            'age_days': 6,
+            'dirty': True,
+            'remote': True,
+            'ahead': 0,
+            'behind': 0,
+        },
+        {
+            'rel': 'fast-indexer',
+            'marker': ('Cargo.toml', '[package]\nname = "fast-indexer"\nversion = "0.2.0"\n'),
+            'regen': [('target/release/indexer', 2_100_000)],
+            'age_days': 240,
+            'dirty': False,
+            'remote': True,
+            'ahead': 1,
+            'behind': 0,
+        },
+        {
+            'rel': 'metrics-collector',
+            'marker': ('go.mod', 'module example.com/metrics-collector\ngo 1.22\n'),
+            'regen': [('build/metrics-collector', 500_000)],
+            'age_days': 18,
+            'dirty': False,
+            'remote': True,
+            'ahead': 0,
+            'behind': 1,
+        },
+        {
+            'rel': 'auth-proxy',
+            'marker': ('go.mod', 'module example.com/auth-proxy\ngo 1.21\n'),
+            'regen': [],
+            'age_days': 125,
+            'dirty': False,
+            'remote': True,
+            'ahead': 0,
+            'behind': 0,
+        },
+        {
+            'rel': 'billing-service',
+            'marker': ('build.gradle.kts', 'plugins { java }\n'),
+            'regen': [('.gradle/caches/modules.bin', 900_000), ('build/libs/billing.jar', 700_000)],
+            'age_days': 3,
+            'dirty': True,
+            'remote': True,
+            'ahead': 0,
+            'behind': 0,
+        },
+        {
+            'rel': 'legacy-spring-app',
+            'marker': ('pom.xml', '<project><modelVersion>4.0.0</modelVersion></project>\n'),
+            'regen': [('target/spring-app.jar', 1_100_000)],
+            'age_days': 410,
+            'dirty': False,
+            'remote': False,
+            'ahead': 0,
+            'behind': 0,
+        },
+        {
+            'rel': 'ml-pipeline',
+            'marker': ('pyproject.toml', '[project]\nname = "ml-pipeline"\n'),
+            'regen': [('.venv/lib/site.bin', 1_300_000), ('__pycache__/train.pyc', 45_000), ('.pytest_cache/v/cache', 30_000)],
+            'age_days': 7,
+            'dirty': True,
+            'remote': True,
+            'ahead': 3,
+            'behind': 0,
+        },
+        {
+            'rel': 'data-scraper',
+            'marker': ('requirements.txt', 'requests==2.32.0\n'),
+            'regen': [('venv/lib/pkg.bin', 650_000), ('__pycache__/scraper.pyc', 25_000)],
+            'age_days': 155,
+            'dirty': False,
+            'remote': True,
+            'ahead': 0,
+            'behind': 0,
+        },
+        {
+            'rel': 'dotfiles',
+            'marker': ('README.md', '# Dotfiles\n'),
+            'regen': [],
+            'age_days': 40,
+            'dirty': False,
+            'remote': True,
+            'ahead': 0,
+            'behind': 0,
+        },
+        {
+            'rel': 'dotfiles/notes-archive',
+            'marker': ('notes.md', '# Archived Notes\n'),
+            'regen': [],
+            'age_days': 310,
+            'dirty': False,
+            'remote': False,
+            'ahead': 0,
+            'behind': 0,
+        },
+    ]
+
+    anchor_ts = END_TS
+    for idx, spec in enumerate(specs):
+        rel = str(spec['rel'])
+        repo_dir = dev_root / rel
+        repo_dir.mkdir(parents=True, exist_ok=True)
+        _run_git_cmd(repo_dir, ['init', '-b', 'main'])
+        _run_git_cmd(repo_dir, ['config', 'user.name', 'Sandbox Dev'])
+        _run_git_cmd(repo_dir, ['config', 'user.email', 'dev@sandbox.local'])
+
+        marker_name, marker_content = spec['marker']  # type: ignore[misc]
+        (repo_dir / str(marker_name)).write_text(str(marker_content), encoding='utf-8')
+        (repo_dir / 'src.txt').write_text(f'Initial source for {rel}\n', encoding='utf-8')
+        (repo_dir / '.gitignore').write_text(
+            'node_modules/\nbuild/\n.dart_tool/\ntarget/\n.venv/\nvenv/\n__pycache__/\n.gradle/\ndist/\n.next/\n.pytest_cache/\n',
+            encoding='utf-8',
+        )
+
+        age_days = int(spec['age_days'])  # type: ignore[arg-type]
+        commit_dt = datetime.fromtimestamp(anchor_ts - age_days * 86400, tz=timezone.utc)
+        commit_iso = commit_dt.strftime('%Y-%m-%dT%H:%M:%SZ')
+
+        _run_git_cmd(repo_dir, ['add', '.'])
+        _run_git_cmd(repo_dir, ['commit', '-m', 'Initial commit'], commit_iso=commit_iso)
+
+        if bool(spec['remote']):
+            bare_dir = remotes_root / f'{idx:02d}-{repo_dir.name}.git'
+            subprocess.run(
+                ['git', 'init', '--bare', '-b', 'main', str(bare_dir)],
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            _run_git_cmd(repo_dir, ['remote', 'add', 'origin', str(bare_dir)])
+            _run_git_cmd(repo_dir, ['push', '-u', 'origin', 'main'])
+
+            ahead = int(spec['ahead'])  # type: ignore[arg-type]
+            behind = int(spec['behind'])  # type: ignore[arg-type]
+            if behind > 0:
+                clone_tmp = remotes_root / f'_tmp_clone_{idx}'
+                subprocess.run(
+                    ['git', 'clone', str(bare_dir), str(clone_tmp)],
+                    check=True,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                _run_git_cmd(clone_tmp, ['config', 'user.name', 'Remote Peer'])
+                _run_git_cmd(clone_tmp, ['config', 'user.email', 'peer@sandbox.local'])
+                for b in range(behind):
+                    (clone_tmp / f'remote_{b}.txt').write_text(f'remote {b}\n', encoding='utf-8')
+                    _run_git_cmd(clone_tmp, ['add', '.'])
+                    _run_git_cmd(clone_tmp, ['commit', '-m', f'Remote commit {b}'], commit_iso=commit_iso)
+                _run_git_cmd(clone_tmp, ['push', 'origin', 'main'])
+                shutil.rmtree(clone_tmp)
+                _run_git_cmd(repo_dir, ['fetch', 'origin'])
+
+            for a in range(ahead):
+                (repo_dir / f'local_{a}.txt').write_text(f'local {a}\n', encoding='utf-8')
+                _run_git_cmd(repo_dir, ['add', '.'])
+                _run_git_cmd(repo_dir, ['commit', '-m', f'Local commit {a}'], commit_iso=commit_iso)
+
+        if bool(spec['dirty']):
+            (repo_dir / 'UNCOMMITTED_WORK.txt').write_text('wip changes\n', encoding='utf-8')
+
+        for regen_rel, regen_bytes in spec['regen']:  # type: ignore[attr-defined]
+            _write_blob(repo_dir / str(regen_rel), int(regen_bytes), rng)
+
+    return len(specs)
+
+
 def cmd_generate(seed: int, force: bool) -> int:
     root = get_sandbox_root()
     assert_safe_sandbox_path(root)
@@ -561,6 +818,7 @@ def cmd_generate(seed: int, force: bool) -> int:
     doc_count = generate_documents(root, rng)
     inst_count = generate_installers(root, rng)
     dl_count = generate_messy_downloads(root, rng)
+    repo_count = generate_developer_repos(root, rng)
 
     total = img_count + vid_count + aud_count + doc_count + inst_count + dl_count
     print(f'Generated sandbox at {root} (seed={seed}):')
@@ -570,7 +828,8 @@ def cmd_generate(seed: int, force: bool) -> int:
     print(f'  Documents:  {doc_count} files')
     print(f'  Installers: {inst_count} files')
     print(f'  Downloads:  {dl_count} files')
-    print(f'  Total:      {total} files')
+    print(f'  Developer:  {repo_count} git repositories')
+    print(f'  Total:      {total} media/doc files + {repo_count} repos')
     return 0
 
 

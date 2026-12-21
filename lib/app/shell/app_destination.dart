@@ -44,6 +44,13 @@ enum AppDestination {
     selectedIcon: Icons.history,
   ),
 
+  /// Read-only discovery and status of local Git repositories.
+  developer(
+    label: 'Developer',
+    icon: Icons.code_outlined,
+    selectedIcon: Icons.code,
+  ),
+
   /// Application preferences and safety defaults.
   settings(
     label: 'Settings',

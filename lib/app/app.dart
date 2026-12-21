@@ -8,6 +8,7 @@ import 'package:storage_keeper/features/cleanup/ui/cleanup_controller.dart';
 import 'package:storage_keeper/features/cleanup/ui/duplicate_controller.dart';
 import 'package:storage_keeper/features/cleanup/ui/file_finder_controller.dart';
 import 'package:storage_keeper/features/dashboard/ui/dashboard_controller.dart';
+import 'package:storage_keeper/features/developer/ui/developer_controller.dart';
 import 'package:storage_keeper/features/media_review/domain/swipe_review_service.dart';
 import 'package:storage_keeper/features/media_review/ui/audio_organizer_controller.dart';
 import 'package:storage_keeper/features/media_review/ui/documents_organizer_controller.dart';
@@ -37,6 +38,7 @@ class StorageKeeperApp extends StatelessWidget {
     this.automationController,
     this.updatesController,
     this.activityController,
+    this.developerController,
     this.settingsController,
     this.trayService,
     super.key,
@@ -87,6 +89,9 @@ class StorageKeeperApp extends StatelessWidget {
   /// Optional controller wired to the Activity screen.
   final ActivityController? activityController;
 
+  /// Optional controller wired to the Developer screen.
+  final DeveloperController? developerController;
+
   /// Optional controller wired to the Settings screen.
   final SettingsController? settingsController;
 
@@ -116,6 +121,7 @@ class StorageKeeperApp extends StatelessWidget {
         automationController: automationController,
         updatesController: updatesController,
         activityController: activityController,
+        developerController: developerController,
         settingsController: settingsController,
         trayService: trayService,
       ),
