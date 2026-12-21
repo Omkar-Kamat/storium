@@ -330,3 +330,8 @@ lib/
 
 - **Status:** Added `libmpv-dev` to `build-packages` in `snap/snapcraft.yaml` to fix the `PkgConfig::mpv` CMake failure in `media_kit_video` during the `build-snap` GitHub Actions job.
 - **Next:** Merge/push to `main` and re-tag/push `v1.0.0` (or `v1.0.1`) to re-run `.github/workflows/release.yml`.
+
+## Entry 33 — 2026-12-22 (Fix Snap `command: bin/storage_keeper` Path)
+
+- **Status:** Updated `apps.storium.command` in `snap/snapcraft.yaml` from `storage_keeper` to `bin/storage_keeper` to match the `${CRAFT_PART_INSTALL}/bin/` install path during `snap pack`.
+- **Next:** Push `main` and `v1.0.0` to re-run `.github/workflows/release.yml`.

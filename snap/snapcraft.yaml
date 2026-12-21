@@ -18,7 +18,7 @@ platforms:
 
 apps:
   storium:
-    command: storage_keeper
+    command: bin/storage_keeper
     extensions: [gnome]
     desktop: usr/share/applications/storage_keeper.desktop
     plugs:
