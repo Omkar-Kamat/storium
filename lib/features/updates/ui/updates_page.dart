@@ -4,12 +4,17 @@ import 'package:material_ui/material_ui.dart';
 import 'package:storage_keeper/core/theme/app_spacing.dart';
 import 'package:storage_keeper/core/widgets/widgets.dart';
 import 'package:storage_keeper/features/updates/domain/update_models.dart';
+import 'package:storage_keeper/features/updates/ui/post_update_cleanup_card.dart';
+import 'package:storage_keeper/features/updates/ui/restart_needed_banner.dart';
 import 'package:storage_keeper/features/updates/ui/source_status_banner.dart';
+import 'package:storage_keeper/features/updates/ui/update_history_dialog.dart';
+import 'package:storage_keeper/features/updates/ui/update_install_progress_card.dart';
 import 'package:storage_keeper/features/updates/ui/update_list_tile.dart';
 import 'package:storage_keeper/features/updates/ui/update_summary_strip.dart';
 import 'package:storage_keeper/features/updates/ui/updates_controller.dart';
 
-/// Read-only Updates screen listing pending System (APT), Snap, and Flatpak updates.
+/// Updates screen for checking, installing, and cleaning up System (APT),
+/// Snap, and Flatpak updates.
 class UpdatesPage extends StatefulWidget {
   /// Creates the [UpdatesPage].
   const UpdatesPage({
@@ -65,130 +70,240 @@ class _UpdatesPageState extends State<UpdatesPage> {
         final colorScheme = theme.colorScheme;
         final snapshot = controller.snapshot;
         final filtered = controller.filteredUpdates;
+        final busy = controller.isInstalling || controller.isRunningCleanup;
+        final showProgressCard = busy ||
+            controller.lastInstallResult != null ||
+            controller.lastCleanupResult != null;
 
-        return Padding(
-          padding: const EdgeInsets.all(AppSpacing.xl),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _HeaderRow(
-                lastCheckedAt: controller.lastCheckedAt,
-                isChecking: controller.isChecking,
-                isBackgroundChecking: controller.isBackgroundChecking,
-                onCheckNow: () => unawaited(controller.checkNow()),
+        return CustomScrollView(
+          slivers: [
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.xl,
+                AppSpacing.xl,
+                AppSpacing.xl,
+                AppSpacing.md,
               ),
-              if (controller.isChecking) ...[
-                const SizedBox(height: AppSpacing.md),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(999),
-                  child: const LinearProgressIndicator(minHeight: 6),
-                ),
-              ],
-              if (controller.errorMessage != null) ...[
-                const SizedBox(height: AppSpacing.md),
-                AppCard(
-                  padding: const EdgeInsets.all(AppSpacing.md),
-                  child: Row(
-                    children: [
-                      Icon(Icons.error_outline, color: colorScheme.error),
-                      const SizedBox(width: AppSpacing.sm),
-                      Expanded(
-                        child: Text(
-                          controller.errorMessage!,
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            color: colorScheme.error,
-                          ),
+              sliver: SliverToBoxAdapter(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _HeaderRow(
+                      lastCheckedAt: controller.lastCheckedAt,
+                      isChecking: controller.isChecking,
+                      isBackgroundChecking: controller.isBackgroundChecking,
+                      isBusy: busy,
+                      pendingCount: snapshot?.totalCount ?? 0,
+                      selectedCount: controller.selectedUpdates.length,
+                      historyCount: controller.history.length,
+                      onCheckNow: () => unawaited(controller.checkNow()),
+                      onInstallSelected: () =>
+                          unawaited(controller.installSelected()),
+                      onInstallAll: () => unawaited(controller.installAll()),
+                      onOpenCleanup: () =>
+                          unawaited(controller.scanPostUpdateCleanup()),
+                      onOpenHistory: () => _showHistoryDialog(
+                        context,
+                        controller.history,
+                      ),
+                    ),
+                    if (controller.isChecking) ...[
+                      const SizedBox(height: AppSpacing.md),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(999),
+                        child: const LinearProgressIndicator(minHeight: 6),
+                      ),
+                    ],
+                    if (controller.showRestartBanner) ...[
+                      const SizedBox(height: AppSpacing.md),
+                      RestartNeededBanner(
+                        onRestartLater: controller.dismissRestartBanner,
+                        onRestartNow: () =>
+                            unawaited(controller.requestRestart()),
+                      ),
+                    ],
+                    if (controller.errorMessage != null) ...[
+                      const SizedBox(height: AppSpacing.md),
+                      AppCard(
+                        padding: const EdgeInsets.all(AppSpacing.md),
+                        child: Row(
+                          children: [
+                            Icon(Icons.error_outline, color: colorScheme.error),
+                            const SizedBox(width: AppSpacing.sm),
+                            Expanded(
+                              child: Text(
+                                controller.errorMessage!,
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  color: colorScheme.error,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ],
-                  ),
+                    if (showProgressCard) ...[
+                      const SizedBox(height: AppSpacing.md),
+                      UpdateInstallProgressCard(
+                        isRunning: busy,
+                        progress: controller.installProgress,
+                        logs: controller.liveLogs,
+                        installResult: controller.lastInstallResult,
+                        cleanupResult: controller.lastCleanupResult,
+                        canRetry: controller.canRetryInstall,
+                        onRetry: () =>
+                            unawaited(controller.retryLastInstall()),
+                      ),
+                    ],
+                    if (controller.showCleanupPanel) ...[
+                      const SizedBox(height: AppSpacing.md),
+                      PostUpdateCleanupCard(
+                        options: controller.cleanupOptions,
+                        selectedIds: controller.selectedCleanupIds,
+                        isScanning: controller.isScanningCleanup,
+                        isRunning: controller.isRunningCleanup,
+                        onToggleOption: controller.toggleCleanupOption,
+                        onRunCleanup: () =>
+                            unawaited(controller.runSelectedCleanup()),
+                        onDismiss: controller.dismissCleanupPanel,
+                      ),
+                    ],
+                    const SizedBox(height: AppSpacing.lg),
+                    UpdateSummaryStrip(snapshot: snapshot),
+                    if (snapshot != null) ...[
+                      const SizedBox(height: AppSpacing.md),
+                      SourceStatusBanner(snapshot: snapshot),
+                    ],
+                    const SizedBox(height: AppSpacing.md),
+                    _FilterBar(
+                      controller: controller,
+                      searchController: _searchController,
+                    ),
+                    if (filtered.isNotEmpty) ...[
+                      const SizedBox(height: AppSpacing.sm),
+                      _SelectionBar(
+                        selectedCount: controller.selectedUpdates.length,
+                        filteredCount: filtered.length,
+                        enabled: !busy,
+                        onSelectAll: controller.selectAllFiltered,
+                        onClearSelection: controller.clearSelection,
+                      ),
+                    ],
+                  ],
                 ),
-              ],
-              const SizedBox(height: AppSpacing.lg),
-              UpdateSummaryStrip(snapshot: snapshot),
-              if (snapshot != null) ...[
-                const SizedBox(height: AppSpacing.md),
-                SourceStatusBanner(snapshot: snapshot),
-              ],
-              const SizedBox(height: AppSpacing.md),
-              _FilterBar(
-                controller: controller,
-                searchController: _searchController,
               ),
-              const SizedBox(height: AppSpacing.md),
-              Expanded(
-                child: _buildBody(context, controller, snapshot, filtered),
+            ),
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.xl,
+                0,
+                AppSpacing.xl,
+                AppSpacing.xl,
               ),
-            ],
-          ),
+              sliver: _buildBodySliver(
+                context,
+                controller,
+                snapshot,
+                filtered,
+                busy,
+              ),
+            ),
+          ],
         );
       },
     );
   }
 
-  Widget _buildBody(
+  Future<void> _showHistoryDialog(
+    BuildContext context,
+    List<UpdateHistoryEntry> entries,
+  ) {
+    return showDialog<void>(
+      context: context,
+      builder: (_) => UpdateHistoryDialog(entries: entries),
+    );
+  }
+
+  Widget _buildBodySliver(
     BuildContext context,
     UpdatesController controller,
     UpdateCheckSnapshot? snapshot,
     List<PendingUpdate> filtered,
+    bool busy,
   ) {
     if (snapshot == null && controller.isChecking) {
-      return const AppCard(
-        child: EmptyState(
-          icon: Icons.sync,
-          title: 'Checking for updates…',
-          description:
-              'Inspecting System (APT), Snap, and Flatpak package managers in read-only mode.',
+      return const SliverToBoxAdapter(
+        child: AppCard(
+          child: EmptyState(
+            icon: Icons.sync,
+            title: 'Checking for updates…',
+            description:
+                'Inspecting System (APT), Snap, and Flatpak package managers.',
+          ),
         ),
       );
     }
 
     if (snapshot == null) {
-      return AppCard(
-        child: EmptyState(
-          icon: Icons.system_update_alt_outlined,
-          title: 'No update check run yet',
-          description:
-              'Check for pending System, Snap, and Flatpak updates without installing anything.',
-          actionLabel: 'Check for Updates',
-          onAction: () => unawaited(controller.checkNow()),
+      return SliverToBoxAdapter(
+        child: AppCard(
+          child: EmptyState(
+            icon: Icons.system_update_alt_outlined,
+            title: 'No update check run yet',
+            description:
+                'Check for pending System, Snap, and Flatpak updates.',
+            actionLabel: 'Check for Updates',
+            onAction: () => unawaited(controller.checkNow()),
+          ),
         ),
       );
     }
 
     if (snapshot.updates.isEmpty) {
-      return AppCard(
-        child: EmptyState(
-          icon: Icons.verified_outlined,
-          title: 'Everything is up to date',
-          description:
-              'No pending updates were found across your available package managers.',
-          actionLabel: 'Check Again',
-          onAction: () => unawaited(controller.checkNow()),
+      return SliverToBoxAdapter(
+        child: AppCard(
+          child: EmptyState(
+            icon: Icons.verified_outlined,
+            title: 'Everything is up to date',
+            description:
+                'No pending updates were found across your available package managers.',
+            actionLabel: 'Check Again',
+            onAction: () => unawaited(controller.checkNow()),
+          ),
         ),
       );
     }
 
     if (filtered.isEmpty) {
-      return AppCard(
-        child: EmptyState(
-          icon: Icons.filter_list_off_outlined,
-          title: 'No updates match your filters',
-          description:
-              'Try clearing the search query or source/security filters to see all ${snapshot.totalCount} pending updates.',
-          actionLabel: 'Clear Filters',
-          onAction: () {
-            _searchController.clear();
-            controller.clearFilters();
-          },
+      return SliverToBoxAdapter(
+        child: AppCard(
+          child: EmptyState(
+            icon: Icons.filter_list_off_outlined,
+            title: 'No updates match your filters',
+            description:
+                'Try clearing the search query or source/security filters to see all ${snapshot.totalCount} pending updates.',
+            actionLabel: 'Clear Filters',
+            onAction: () {
+              _searchController.clear();
+              controller.clearFilters();
+            },
+          ),
         ),
       );
     }
 
-    return ListView.separated(
+    return SliverList.separated(
       itemCount: filtered.length,
       separatorBuilder: (_, _) => const SizedBox(height: AppSpacing.sm),
-      itemBuilder: (context, index) => UpdateListTile(update: filtered[index]),
+      itemBuilder: (context, index) {
+        final update = filtered[index];
+        return UpdateListTile(
+          update: update,
+          isSelected: controller.selectedIds.contains(update.id),
+          enabled: !busy,
+          onToggleSelected: () => controller.toggleSelection(update.id),
+        );
+      },
     );
   }
 
@@ -225,13 +340,29 @@ class _HeaderRow extends StatelessWidget {
     required this.lastCheckedAt,
     required this.isChecking,
     required this.isBackgroundChecking,
+    required this.isBusy,
+    required this.pendingCount,
+    required this.selectedCount,
+    required this.historyCount,
     required this.onCheckNow,
+    required this.onInstallSelected,
+    required this.onInstallAll,
+    required this.onOpenCleanup,
+    required this.onOpenHistory,
   });
 
   final DateTime? lastCheckedAt;
   final bool isChecking;
   final bool isBackgroundChecking;
+  final bool isBusy;
+  final int pendingCount;
+  final int selectedCount;
+  final int historyCount;
   final VoidCallback onCheckNow;
+  final VoidCallback onInstallSelected;
+  final VoidCallback onInstallAll;
+  final VoidCallback onOpenCleanup;
+  final VoidCallback onOpenHistory;
 
   @override
   Widget build(BuildContext context) {
@@ -239,17 +370,21 @@ class _HeaderRow extends StatelessWidget {
     final colorScheme = theme.colorScheme;
     final checkedLabel = _formatLastChecked(lastCheckedAt);
 
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    return Wrap(
+      spacing: AppSpacing.md,
+      runSpacing: AppSpacing.sm,
+      alignment: WrapAlignment.spaceBetween,
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        Expanded(
+        ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 280, maxWidth: 520),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text('Updates', style: theme.textTheme.headlineMedium),
               const SizedBox(height: AppSpacing.xs),
               Text(
-                'Read-only overview of pending System, Snap, and Flatpak updates · Last checked: $checkedLabel',
+                'System, Snap, and Flatpak updates · Last checked: $checkedLabel',
                 style: theme.textTheme.bodyMedium?.copyWith(
                   color: colorScheme.onSurfaceVariant,
                 ),
@@ -257,14 +392,45 @@ class _HeaderRow extends StatelessWidget {
             ],
           ),
         ),
-        const SizedBox(width: AppSpacing.md),
-        PrimaryButton(
-          label: isChecking
-              ? (isBackgroundChecking ? 'Refreshing…' : 'Checking…')
-              : 'Check for Updates',
-          icon: Icons.refresh,
-          isLoading: isChecking,
-          onPressed: onCheckNow,
+        Wrap(
+          spacing: AppSpacing.sm,
+          runSpacing: AppSpacing.sm,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            OutlinedButton.icon(
+              onPressed: isBusy ? null : onOpenCleanup,
+              icon: const Icon(Icons.cleaning_services_outlined, size: 18),
+              label: const Text('System Cleanup'),
+            ),
+            OutlinedButton.icon(
+              onPressed: onOpenHistory,
+              icon: const Icon(Icons.history, size: 18),
+              label: Text(
+                historyCount > 0 ? 'History ($historyCount)' : 'History',
+              ),
+            ),
+            OutlinedButton.icon(
+              onPressed: isChecking || isBusy ? null : onCheckNow,
+              icon: const Icon(Icons.refresh, size: 18),
+              label: Text(
+                isChecking
+                    ? (isBackgroundChecking ? 'Refreshing…' : 'Checking…')
+                    : 'Check for Updates',
+              ),
+            ),
+            if (selectedCount > 0)
+              FilledButton.tonalIcon(
+                onPressed: isBusy ? null : onInstallSelected,
+                icon: const Icon(Icons.download_done_outlined, size: 18),
+                label: Text('Install Selected ($selectedCount)'),
+              ),
+            PrimaryButton(
+              label: 'Install All',
+              icon: Icons.system_update_alt_outlined,
+              isLoading: isBusy,
+              onPressed: pendingCount == 0 || isBusy ? null : onInstallAll,
+            ),
+          ],
         ),
       ],
     );
@@ -361,6 +527,51 @@ class _FilterBar extends StatelessWidget {
             ),
           ),
         ),
+      ],
+    );
+  }
+}
+
+class _SelectionBar extends StatelessWidget {
+  const _SelectionBar({
+    required this.selectedCount,
+    required this.filteredCount,
+    required this.enabled,
+    required this.onSelectAll,
+    required this.onClearSelection,
+  });
+
+  final int selectedCount;
+  final int filteredCount;
+  final bool enabled;
+  final VoidCallback onSelectAll;
+  final VoidCallback onClearSelection;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
+    return Row(
+      children: [
+        Text(
+          selectedCount > 0
+              ? '$selectedCount of $filteredCount selected'
+              : '$filteredCount update(s) shown',
+          style: theme.textTheme.labelMedium?.copyWith(
+            color: colorScheme.onSurfaceVariant,
+          ),
+        ),
+        const SizedBox(width: AppSpacing.sm),
+        TextButton(
+          onPressed: enabled ? onSelectAll : null,
+          child: const Text('Select All'),
+        ),
+        if (selectedCount > 0)
+          TextButton(
+            onPressed: enabled ? onClearSelection : null,
+            child: const Text('Clear'),
+          ),
       ],
     );
   }

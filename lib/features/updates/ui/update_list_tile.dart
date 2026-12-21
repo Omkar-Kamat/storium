@@ -4,16 +4,28 @@ import 'package:storage_keeper/core/utils/byte_formatter.dart';
 import 'package:storage_keeper/core/widgets/widgets.dart';
 import 'package:storage_keeper/features/updates/domain/update_models.dart';
 
-/// Read-only list card for a single [PendingUpdate].
+/// List card for a single [PendingUpdate] with optional selection checkbox.
 class UpdateListTile extends StatelessWidget {
   /// Creates an [UpdateListTile].
   const UpdateListTile({
     required this.update,
+    this.isSelected = false,
+    this.enabled = true,
+    this.onToggleSelected,
     super.key,
   });
 
   /// Pending update to display.
   final PendingUpdate update;
+
+  /// Whether this update is currently selected for installation.
+  final bool isSelected;
+
+  /// Whether selection interaction is enabled.
+  final bool enabled;
+
+  /// Called when the user toggles selection for this update.
+  final VoidCallback? onToggleSelected;
 
   @override
   Widget build(BuildContext context) {
@@ -36,6 +48,13 @@ class UpdateListTile extends StatelessWidget {
       ),
       child: Row(
         children: [
+          if (onToggleSelected != null) ...[
+            Checkbox(
+              value: isSelected,
+              onChanged: enabled ? (_) => onToggleSelected!() : null,
+            ),
+            const SizedBox(width: AppSpacing.xs),
+          ],
           DecoratedBox(
             decoration: BoxDecoration(
               color: update.isSecurity

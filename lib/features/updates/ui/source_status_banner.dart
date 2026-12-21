@@ -1,9 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:storage_keeper/core/theme/app_spacing.dart';
-import 'package:storage_keeper/core/widgets/widgets.dart';
 import 'package:storage_keeper/features/updates/domain/update_models.dart';
 
-/// Displays package manager availability (APT, Snap, Flatpak) and reboot notices.
+/// Displays package manager availability (APT, Snap, Flatpak) status chips.
 class SourceStatusBanner extends StatelessWidget {
   /// Creates a [SourceStatusBanner].
   const SourceStatusBanner({
@@ -11,53 +10,17 @@ class SourceStatusBanner extends StatelessWidget {
     super.key,
   });
 
-  /// Snapshot containing per-source statuses and reboot flag.
+  /// Snapshot containing per-source statuses.
   final UpdateCheckSnapshot snapshot;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        if (snapshot.systemRebootRequired) ...[
-          AppCard(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppSpacing.md,
-              vertical: AppSpacing.sm + 2,
-            ),
-            child: Row(
-              children: [
-                Icon(
-                  Icons.restart_alt_rounded,
-                  color: colorScheme.error,
-                  size: 20,
-                ),
-                const SizedBox(width: AppSpacing.sm),
-                Expanded(
-                  child: Text(
-                    'A system restart is already pending from a previous update.',
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
-                      color: colorScheme.error,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: AppSpacing.sm),
-        ],
-        Wrap(
-          spacing: AppSpacing.sm,
-          runSpacing: AppSpacing.sm,
-          children: snapshot.sourceStatuses
-              .map((status) => _SourceChip(status: status))
-              .toList(growable: false),
-        ),
-      ],
+    return Wrap(
+      spacing: AppSpacing.sm,
+      runSpacing: AppSpacing.sm,
+      children: snapshot.sourceStatuses
+          .map((status) => _SourceChip(status: status))
+          .toList(growable: false),
     );
   }
 }

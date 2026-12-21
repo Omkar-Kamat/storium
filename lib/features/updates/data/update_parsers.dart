@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:storage_keeper/features/updates/data/update_command_validator.dart';
 import 'package:storage_keeper/features/updates/domain/update_models.dart';
 
 /// Pure-Dart parsers for `apt`, `snap`, and `flatpak` command outputs.
@@ -280,5 +283,31 @@ abstract final class UpdateParsers {
           lower.endsWith('-kernel');
     }
     return false;
+  }
+
+  /// Parses `snap list --all` stdout for disabled older Snap revisions.
+  static List<SnapRevisionTarget> parseDisabledSnapRevisions(String stdout) {
+    final targets = <SnapRevisionTarget>[];
+    for (final rawLine in const LineSplitter().convert(stdout)) {
+      final line = rawLine.trim();
+      if (line.isEmpty || line.startsWith('Name ')) {
+        continue;
+      }
+      final columns = line.split(RegExp(r'\s+'));
+      if (columns.length < 6) {
+        continue;
+      }
+      final name = columns[0];
+      final revision = columns[2];
+      final notes = columns[5].toLowerCase();
+      if (!notes.contains('disabled')) {
+        continue;
+      }
+      if (UpdateCommandValidator.isValidSnapName(name) &&
+          UpdateCommandValidator.isValidSnapRevision(revision)) {
+        targets.add(SnapRevisionTarget(name: name, revision: revision));
+      }
+    }
+    return targets;
   }
 }

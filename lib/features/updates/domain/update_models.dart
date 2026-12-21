@@ -231,3 +231,349 @@ class UpdateCheckSnapshot {
             sourceStatuses.map((s) => s.toJson()).toList(growable: false),
       };
 }
+
+/// Lifecycle phase of an update or admin cleanup operation.
+enum UpdateInstallPhase {
+  /// No operation is currently running.
+  idle,
+
+  /// Waiting for the standard Ubuntu administrator authentication prompt.
+  authenticating,
+
+  /// Installing updates or running cleanup commands.
+  installing,
+
+  /// Operation completed successfully.
+  completed,
+
+  /// Operation failed or was interrupted.
+  failed,
+
+  /// Administrator authentication was cancelled by the user.
+  cancelled,
+}
+
+/// Classified failure category for actionable user feedback and retry.
+enum UpdateFailureKind {
+  /// Another package manager or dpkg/snap lock is currently held.
+  lockedPackageSystem,
+
+  /// A package download was interrupted, timed out, or failed checksum/network checks.
+  interruptedDownload,
+
+  /// The user dismissed or failed the Ubuntu administrator authentication prompt.
+  authenticationCancelled,
+
+  /// A command failed with another non-zero exit code.
+  commandFailed,
+}
+
+/// Outcome of a recorded update or cleanup history entry.
+enum UpdateHistoryOutcome {
+  /// All targeted items succeeded.
+  success,
+
+  /// Some sources or items succeeded while others failed.
+  partial,
+
+  /// The operation failed before completing.
+  failed,
+
+  /// The user cancelled administrator authentication.
+  cancelled,
+}
+
+/// Kind of action recorded in update history.
+enum UpdateHistoryKind {
+  /// Installing system or app updates.
+  install,
+
+  /// Cleaning up old package versions or admin-only leftovers.
+  cleanup,
+}
+
+/// Live progress snapshot emitted while installing updates or running cleanup.
+class UpdateInstallProgress {
+  /// Creates an [UpdateInstallProgress].
+  const UpdateInstallProgress({
+    required this.phase,
+    required this.stepLabel,
+    required this.completedSteps,
+    required this.totalSteps,
+    this.currentSource,
+    this.logLines = const <String>[],
+  });
+
+  /// Current lifecycle phase.
+  final UpdateInstallPhase phase;
+
+  /// Human-readable description of the active step.
+  final String stepLabel;
+
+  /// Number of completed steps.
+  final int completedSteps;
+
+  /// Total number of planned steps.
+  final int totalSteps;
+
+  /// Active package manager source, if applicable.
+  final UpdateSource? currentSource;
+
+  /// Accumulated readable log lines emitted so far.
+  final List<String> logLines;
+
+  /// Normalized progress fraction in `[0.0, 1.0]`, or `null` if indeterminate.
+  double? get fraction =>
+      totalSteps > 0 ? (completedSteps / totalSteps).clamp(0.0, 1.0) : null;
+}
+
+/// Result of installing selected or all pending updates.
+class UpdateInstallResult {
+  /// Creates an [UpdateInstallResult].
+  const UpdateInstallResult({
+    required this.outcome,
+    required this.targetedUpdates,
+    required this.succeededIds,
+    required this.failedIds,
+    required this.logs,
+    required this.completedAt,
+    this.rebootRequired = false,
+    this.failureKind,
+    this.errorMessage,
+  });
+
+  /// Overall outcome.
+  final UpdateHistoryOutcome outcome;
+
+  /// Updates that were requested for installation.
+  final List<PendingUpdate> targetedUpdates;
+
+  /// IDs of updates whose source installation succeeded.
+  final List<String> succeededIds;
+
+  /// IDs of updates whose source installation failed or was cancelled.
+  final List<String> failedIds;
+
+  /// Full readable log output from the installation run.
+  final List<String> logs;
+
+  /// UTC timestamp when the operation finished.
+  final DateTime completedAt;
+
+  /// Whether a system restart is required after this run.
+  final bool rebootRequired;
+
+  /// Classified failure reason, if any.
+  final UpdateFailureKind? failureKind;
+
+  /// Clear, user-facing error message suitable for display and retry.
+  final String? errorMessage;
+
+  /// Whether the operation succeeded completely.
+  bool get isSuccess => outcome == UpdateHistoryOutcome.success;
+}
+
+/// Identifier for post-update and deferred admin cleanup actions.
+enum PostUpdateCleanupKind {
+  /// Unused APT dependencies (`apt-get autoremove --purge -y`).
+  autoremoveOldPackages,
+
+  /// Cached `.deb` packages in `/var/cache/apt/archives` (`apt-get clean`),
+  /// including the Prompt 14 `Leftover package downloads` category.
+  aptPackageCache,
+
+  /// Unused Flatpak runtimes (`flatpak uninstall --unused -y`).
+  unusedFlatpakRuntimes,
+
+  /// Disabled older Snap revisions (`snap remove <name> --revision=<rev>`).
+  oldSnapRevisions,
+
+  /// Rotated system log archives in `/var/log` (deferred from Prompt 14).
+  oldSystemLogs,
+
+  /// System crash dumps in `/var/crash` (deferred from Prompt 14).
+  systemCrashReports,
+}
+
+/// A selectable post-update or administrator cleanup item.
+class PostUpdateCleanupOption {
+  /// Creates a [PostUpdateCleanupOption].
+  const PostUpdateCleanupOption({
+    required this.kind,
+    required this.title,
+    required this.description,
+    required this.estimatedBytes,
+    required this.requiresAdmin,
+    this.fromPrompt14 = false,
+    this.itemCount = 0,
+    this.snapRevisions = const <SnapRevisionTarget>[],
+  });
+
+  /// Cleanup action kind.
+  final PostUpdateCleanupKind kind;
+
+  /// Short user-facing title.
+  final String title;
+
+  /// Plain-language explanation of what will be removed.
+  final String description;
+
+  /// Estimated bytes that can be reclaimed (`0` if unknown).
+  final int estimatedBytes;
+
+  /// Whether this action requires Ubuntu administrator authentication.
+  final bool requiresAdmin;
+
+  /// Whether this category was deferred from the Prompt 14 Cleanup screen.
+  final bool fromPrompt14;
+
+  /// Number of detected leftover files or revisions, when known.
+  final int itemCount;
+
+  /// Specific disabled Snap revisions to remove when [kind] is
+  /// [PostUpdateCleanupKind.oldSnapRevisions].
+  final List<SnapRevisionTarget> snapRevisions;
+
+  /// Unique string key for selection state.
+  String get id => kind.name;
+}
+
+/// Identifies a disabled Snap revision safe to remove.
+class SnapRevisionTarget {
+  /// Creates a [SnapRevisionTarget].
+  const SnapRevisionTarget({
+    required this.name,
+    required this.revision,
+  });
+
+  /// Snap package name.
+  final String name;
+
+  /// Numeric Snap revision string.
+  final String revision;
+}
+
+/// Result of running one or more post-update / admin cleanup actions.
+class PostUpdateCleanupResult {
+  /// Creates a [PostUpdateCleanupResult].
+  const PostUpdateCleanupResult({
+    required this.outcome,
+    required this.completedKinds,
+    required this.failedKinds,
+    required this.reclaimedBytesEstimate,
+    required this.logs,
+    required this.completedAt,
+    this.failureKind,
+    this.errorMessage,
+  });
+
+  /// Overall cleanup outcome.
+  final UpdateHistoryOutcome outcome;
+
+  /// Cleanup kinds that completed successfully.
+  final List<PostUpdateCleanupKind> completedKinds;
+
+  /// Cleanup kinds that failed or were cancelled.
+  final List<PostUpdateCleanupKind> failedKinds;
+
+  /// Estimated bytes freed by completed tasks.
+  final int reclaimedBytesEstimate;
+
+  /// Full readable log lines.
+  final List<String> logs;
+
+  /// UTC timestamp when cleanup finished.
+  final DateTime completedAt;
+
+  /// Classified failure kind, if any.
+  final UpdateFailureKind? failureKind;
+
+  /// Human-readable error message, if any.
+  final String? errorMessage;
+
+  /// Whether all selected cleanup tasks succeeded.
+  bool get isSuccess => outcome == UpdateHistoryOutcome.success;
+}
+
+/// Persistent history record for an update installation or admin cleanup run.
+class UpdateHistoryEntry {
+  /// Creates an [UpdateHistoryEntry].
+  const UpdateHistoryEntry({
+    required this.id,
+    required this.timestamp,
+    required this.kind,
+    required this.summary,
+    required this.outcome,
+    required this.succeededCount,
+    required this.failedCount,
+    this.packageNames = const <String>[],
+    this.failureMessage,
+    this.logExcerpt = const <String>[],
+  });
+
+  /// Deserializes an [UpdateHistoryEntry] from JSON.
+  factory UpdateHistoryEntry.fromJson(Map<String, Object?> json) {
+    return UpdateHistoryEntry(
+      id: json['id']! as String,
+      timestamp: DateTime.parse(json['timestamp']! as String).toUtc(),
+      kind: UpdateHistoryKind.values.byName(
+        json['kind'] as String? ?? UpdateHistoryKind.install.name,
+      ),
+      summary: json['summary']! as String,
+      outcome: UpdateHistoryOutcome.values.byName(json['outcome']! as String),
+      succeededCount: (json['succeededCount'] as num?)?.toInt() ?? 0,
+      failedCount: (json['failedCount'] as num?)?.toInt() ?? 0,
+      packageNames: (json['packageNames'] as List<Object?>? ?? const [])
+          .whereType<String>()
+          .toList(growable: false),
+      failureMessage: json['failureMessage'] as String?,
+      logExcerpt: (json['logExcerpt'] as List<Object?>? ?? const [])
+          .whereType<String>()
+          .toList(growable: false),
+    );
+  }
+
+  /// Unique entry ID.
+  final String id;
+
+  /// UTC timestamp of the operation.
+  final DateTime timestamp;
+
+  /// Whether this was an update install or a post-update/admin cleanup.
+  final UpdateHistoryKind kind;
+
+  /// Short human-readable summary of what ran.
+  final String summary;
+
+  /// Final outcome.
+  final UpdateHistoryOutcome outcome;
+
+  /// Count of succeeded packages or cleanup tasks.
+  final int succeededCount;
+
+  /// Count of failed packages or cleanup tasks.
+  final int failedCount;
+
+  /// Targeted package or task names.
+  final List<String> packageNames;
+
+  /// Error message if the run failed or was partial/cancelled.
+  final String? failureMessage;
+
+  /// Tail of the readable log output for troubleshooting.
+  final List<String> logExcerpt;
+
+  /// Serializes this entry to JSON.
+  Map<String, Object?> toJson() => <String, Object?>{
+        'id': id,
+        'timestamp': timestamp.toUtc().toIso8601String(),
+        'kind': kind.name,
+        'summary': summary,
+        'outcome': outcome.name,
+        'succeededCount': succeededCount,
+        'failedCount': failedCount,
+        'packageNames': packageNames,
+        'failureMessage': failureMessage,
+        'logExcerpt': logExcerpt,
+      };
+}

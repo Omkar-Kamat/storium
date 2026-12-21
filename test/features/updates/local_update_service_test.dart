@@ -123,6 +123,267 @@ void main() {
       expect(flatpakStatus.status, PackageManagerStatus.error);
       expect(flatpakStatus.message, contains('Flatpak check failed'));
     });
+
+    test('installs selected APT, Snap, and Flatpak updates with live logs and history',
+        () async {
+      final settings = _InMemorySettingsService();
+      final runner = _FakeCommandRunner({
+        'pkexec env DEBIAN_FRONTEND=noninteractive apt-get update':
+            const CommandOutput(
+          exitCode: 0,
+          stdout: 'Hit:1 http://archive.ubuntu.com noble InRelease\n',
+          stderr: '',
+        ),
+        'pkexec env DEBIAN_FRONTEND=noninteractive apt-get install -y --only-upgrade -- curl':
+            const CommandOutput(
+          exitCode: 0,
+          stdout: 'Unpacking curl (8.18.0-2)...\nSetting up curl...\n',
+          stderr: '',
+        ),
+        'pkexec snap refresh -- core24': const CommandOutput(
+          exitCode: 0,
+          stdout: 'core24 20261106 from Canonical refreshed\n',
+          stderr: '',
+        ),
+        'flatpak update -y --noninteractive -- md.obsidian.Obsidian':
+            const CommandOutput(
+          exitCode: 0,
+          stdout: 'Updating md.obsidian.Obsidian...\n',
+          stderr: '',
+        ),
+      });
+
+      final service = LocalUpdateService(
+        settingsService: settings,
+        commandRunner: runner,
+        rebootStatusReader: const _FakeRebootStatusReader(
+          RebootStatus(rebootRequired: true, packages: {'core24'}),
+        ),
+        clock: () => DateTime.utc(2026, 12, 21, 19),
+      );
+
+      final progressEvents = <UpdateInstallProgress>[];
+      final result = await service.installUpdates(
+        const <PendingUpdate>[
+          PendingUpdate(
+            id: 'system:curl',
+            name: 'curl',
+            packageName: 'curl',
+            source: UpdateSource.system,
+            currentVersion: '8.18.0-1',
+            newVersion: '8.18.0-2',
+          ),
+          PendingUpdate(
+            id: 'snap:core24',
+            name: 'core24',
+            packageName: 'core24',
+            source: UpdateSource.snap,
+            currentVersion: '20261001',
+            newVersion: '20261106',
+            requiresRestart: true,
+          ),
+          PendingUpdate(
+            id: 'flatpak:md.obsidian.Obsidian:stable',
+            name: 'Obsidian',
+            packageName: 'md.obsidian.Obsidian',
+            source: UpdateSource.flatpak,
+            currentVersion: '1.7.7',
+            newVersion: '1.8.0',
+          ),
+        ],
+        onProgress: progressEvents.add,
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.succeededIds, hasLength(3));
+      expect(result.failedIds, isEmpty);
+      expect(result.rebootRequired, isTrue);
+      expect(progressEvents, isNotEmpty);
+      expect(
+        result.logs.any((l) => l.contains('Setting up curl')),
+        isTrue,
+      );
+
+      final history = await service.loadHistory();
+      expect(history, hasLength(1));
+      expect(history.first.outcome, UpdateHistoryOutcome.success);
+      expect(history.first.succeededCount, 3);
+      expect(history.first.kind, UpdateHistoryKind.install);
+    });
+
+    test('handles pkexec authentication cancellation cleanly', () async {
+      final settings = _InMemorySettingsService();
+      final runner = _FakeCommandRunner({
+        'pkexec env DEBIAN_FRONTEND=noninteractive apt-get update':
+            const CommandOutput(
+          exitCode: 126,
+          stdout: '',
+          stderr: 'Error executing command as another user: Request dismissed',
+        ),
+      });
+
+      final service = LocalUpdateService(
+        settingsService: settings,
+        commandRunner: runner,
+        rebootStatusReader: const _FakeRebootStatusReader(
+          RebootStatus(rebootRequired: false),
+        ),
+      );
+
+      final result = await service.installUpdates(const <PendingUpdate>[
+        PendingUpdate(
+          id: 'system:curl',
+          name: 'curl',
+          packageName: 'curl',
+          source: UpdateSource.system,
+          currentVersion: '8.18.0-1',
+          newVersion: '8.18.0-2',
+        ),
+      ]);
+
+      expect(result.outcome, UpdateHistoryOutcome.cancelled);
+      expect(result.failureKind, UpdateFailureKind.authenticationCancelled);
+      expect(result.errorMessage, contains('authentication was cancelled'));
+    });
+
+    test('classifies locked package system and interrupted downloads', () async {
+      final settings = _InMemorySettingsService();
+      final lockedRunner = _FakeCommandRunner({
+        'pkexec env DEBIAN_FRONTEND=noninteractive apt-get update':
+            const CommandOutput(
+          exitCode: 100,
+          stdout: '',
+          stderr:
+              'E: Could not get lock /var/lib/apt/lists/lock. It is held by process 4321 (unattended-upgr)',
+        ),
+      });
+
+      final lockedService = LocalUpdateService(
+        settingsService: settings,
+        commandRunner: lockedRunner,
+        rebootStatusReader: const _FakeRebootStatusReader(
+          RebootStatus(rebootRequired: false),
+        ),
+      );
+
+      final lockedResult = await lockedService.installUpdates(
+        const <PendingUpdate>[
+          PendingUpdate(
+            id: 'system:curl',
+            name: 'curl',
+            packageName: 'curl',
+            source: UpdateSource.system,
+            currentVersion: '1.0',
+            newVersion: '2.0',
+          ),
+        ],
+      );
+      expect(lockedResult.outcome, UpdateHistoryOutcome.failed);
+      expect(lockedResult.failureKind, UpdateFailureKind.lockedPackageSystem);
+      expect(lockedResult.errorMessage, contains('locked'));
+
+      final netRunner = _FakeCommandRunner({
+        'pkexec env DEBIAN_FRONTEND=noninteractive apt-get update':
+            const CommandOutput(exitCode: 0, stdout: '', stderr: ''),
+        'pkexec env DEBIAN_FRONTEND=noninteractive apt-get install -y --only-upgrade -- curl':
+            const CommandOutput(
+          exitCode: 100,
+          stdout: '',
+          stderr: 'E: Unable to fetch some archives, maybe run apt-get update?',
+        ),
+      });
+      final netService = LocalUpdateService(
+        settingsService: settings,
+        commandRunner: netRunner,
+        rebootStatusReader: const _FakeRebootStatusReader(
+          RebootStatus(rebootRequired: false),
+        ),
+      );
+      final netResult = await netService.installUpdates(const <PendingUpdate>[
+        PendingUpdate(
+          id: 'system:curl',
+          name: 'curl',
+          packageName: 'curl',
+          source: UpdateSource.system,
+          currentVersion: '1.0',
+          newVersion: '2.0',
+        ),
+      ]);
+      expect(netResult.failureKind, UpdateFailureKind.interruptedDownload);
+      expect(netResult.errorMessage, contains('interrupted'));
+    });
+
+    test('scans and executes post-update and Prompt 14 admin cleanup', () async {
+      final settings = _InMemorySettingsService();
+      final runner = _FakeCommandRunner({
+        'apt-get -s autoremove': const CommandOutput(
+          exitCode: 0,
+          stdout: 'Remv linux-headers-6.8.0-1 [6.8.0-1]\n',
+          stderr: '',
+        ),
+        'snap list --all': const CommandOutput(
+          exitCode: 0,
+          stdout: 'Name   Version  Rev  Tracking      Publisher   Notes\n'
+              'core24 20261001 2300 latest/stable canonical*  disabled\n'
+              'core24 20261106 2322 latest/stable canonical*  base\n',
+          stderr: '',
+        ),
+        'flatpak --version': const CommandOutput(
+          exitCode: 0,
+          stdout: 'Flatpak 1.14.6\n',
+          stderr: '',
+        ),
+        'pkexec env DEBIAN_FRONTEND=noninteractive apt-get autoremove --purge -y':
+            const CommandOutput(
+          exitCode: 0,
+          stdout: 'Removing linux-headers-6.8.0-1...\n',
+          stderr: '',
+        ),
+        'pkexec env DEBIAN_FRONTEND=noninteractive apt-get clean':
+            const CommandOutput(exitCode: 0, stdout: '', stderr: ''),
+        'pkexec snap remove core24 --revision=2300': const CommandOutput(
+          exitCode: 0,
+          stdout: 'core24 (revision 2300) removed\n',
+          stderr: '',
+        ),
+      });
+
+      final service = LocalUpdateService(
+        settingsService: settings,
+        commandRunner: runner,
+        rebootStatusReader: const _FakeRebootStatusReader(
+          RebootStatus(rebootRequired: false),
+        ),
+      );
+
+      final options = await service.scanPostUpdateCleanup();
+      expect(
+        options.map((o) => o.kind),
+        containsAll(<PostUpdateCleanupKind>[
+          PostUpdateCleanupKind.autoremoveOldPackages,
+          PostUpdateCleanupKind.oldSnapRevisions,
+          PostUpdateCleanupKind.unusedFlatpakRuntimes,
+          PostUpdateCleanupKind.aptPackageCache,
+          PostUpdateCleanupKind.oldSystemLogs,
+          PostUpdateCleanupKind.systemCrashReports,
+        ]),
+      );
+
+      final cleanupResult = await service.runPostUpdateCleanup(
+        options
+            .where((o) =>
+                o.kind == PostUpdateCleanupKind.autoremoveOldPackages ||
+                o.kind == PostUpdateCleanupKind.aptPackageCache ||
+                o.kind == PostUpdateCleanupKind.oldSnapRevisions)
+            .toList(),
+      );
+      expect(cleanupResult.isSuccess, isTrue);
+      expect(cleanupResult.completedKinds, hasLength(3));
+
+      final history = await service.loadHistory();
+      expect(history, hasLength(1));
+      expect(history.first.kind, UpdateHistoryKind.cleanup);
+    });
   });
 }
 
@@ -141,6 +402,27 @@ class _FakeCommandRunner implements UpdateCommandRunner {
           stderr: 'Unexpected command',
           executableMissing: true,
         );
+  }
+
+  @override
+  Future<CommandOutput> runStreaming(
+    String executable,
+    List<String> arguments, {
+    void Function(String line)? onLine,
+    Duration timeout = const Duration(minutes: 20),
+  }) async {
+    final output = await run(executable, arguments);
+    for (final line in output.stdout.split('\n')) {
+      if (line.isNotEmpty) {
+        onLine?.call(line);
+      }
+    }
+    for (final line in output.stderr.split('\n')) {
+      if (line.isNotEmpty) {
+        onLine?.call(line);
+      }
+    }
+    return output;
   }
 }
 

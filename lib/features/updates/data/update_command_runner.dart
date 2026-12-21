@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 /// Output of an executed OS command.
@@ -23,20 +25,29 @@ class CommandOutput {
   final bool executableMissing;
 }
 
-/// Abstract runner for package-manager inspection commands.
+/// Abstract runner for package-manager inspection and installation commands.
 abstract interface class UpdateCommandRunner {
   /// Runs [executable] with [arguments] and returns its output.
   Future<CommandOutput> run(String executable, List<String> arguments);
+
+  /// Runs [executable] with [arguments], streaming stdout/stderr lines via
+  /// [onLine] as they arrive.
+  Future<CommandOutput> runStreaming(
+    String executable,
+    List<String> arguments, {
+    void Function(String line)? onLine,
+    Duration timeout = const Duration(minutes: 20),
+  });
 }
 
-/// Default [UpdateCommandRunner] backed by `dart:io` [Process.run].
+/// Default [UpdateCommandRunner] backed by `dart:io` [Process].
 class ProcessUpdateCommandRunner implements UpdateCommandRunner {
   /// Creates a [ProcessUpdateCommandRunner].
   const ProcessUpdateCommandRunner({
     this.timeout = const Duration(seconds: 30),
   });
 
-  /// Maximum time to wait for a single package manager command.
+  /// Maximum time to wait for a single inspection command.
   final Duration timeout;
 
   @override
@@ -53,17 +64,76 @@ class ProcessUpdateCommandRunner implements UpdateCommandRunner {
         stderr: result.stderr is String ? result.stderr as String : '',
       );
     } on ProcessException catch (error) {
-      final lower = error.message.toLowerCase();
-      final missing = error.errorCode == 2 ||
-          lower.contains('no such file') ||
-          lower.contains('not found');
+      return _missingOrError(error);
+    }
+  }
+
+  @override
+  Future<CommandOutput> runStreaming(
+    String executable,
+    List<String> arguments, {
+    void Function(String line)? onLine,
+    Duration timeout = const Duration(minutes: 20),
+  }) async {
+    Process process;
+    try {
+      process = await Process.start(
+        executable,
+        arguments,
+        environment: const <String, String>{'LC_ALL': 'C'},
+      );
+    } on ProcessException catch (error) {
+      return _missingOrError(error);
+    }
+
+    final stdoutBuffer = StringBuffer();
+    final stderrBuffer = StringBuffer();
+
+    final stdoutDone = process.stdout
+        .transform(utf8.decoder)
+        .transform(const LineSplitter())
+        .listen((line) {
+      stdoutBuffer.writeln(line);
+      onLine?.call(line);
+    }).asFuture<void>();
+
+    final stderrDone = process.stderr
+        .transform(utf8.decoder)
+        .transform(const LineSplitter())
+        .listen((line) {
+      stderrBuffer.writeln(line);
+      onLine?.call(line);
+    }).asFuture<void>();
+
+    try {
+      final exitCode = await process.exitCode.timeout(timeout);
+      await Future.wait<void>([stdoutDone, stderrDone]);
+      return CommandOutput(
+        exitCode: exitCode,
+        stdout: stdoutBuffer.toString(),
+        stderr: stderrBuffer.toString(),
+      );
+    } on TimeoutException {
+      process.kill();
       return CommandOutput(
         exitCode: -1,
-        stdout: '',
-        stderr: error.message,
-        executableMissing: missing,
+        stdout: stdoutBuffer.toString(),
+        stderr: '${stderrBuffer.toString()}\nCommand timed out.',
       );
     }
+  }
+
+  static CommandOutput _missingOrError(ProcessException error) {
+    final lower = error.message.toLowerCase();
+    final missing = error.errorCode == 2 ||
+        lower.contains('no such file') ||
+        lower.contains('not found');
+    return CommandOutput(
+      exitCode: -1,
+      stdout: '',
+      stderr: error.message,
+      executableMissing: missing,
+    );
   }
 }
 

@@ -202,3 +202,16 @@ lib/
   - **Graceful Missing-Manager Handling & Separated Parsing:** `UpdateCommandRunner` isolates OS process execution from pure-Dart `UpdateParsers`, gracefully reporting `PackageManagerStatus.missing` (`Not installed`) or `PackageManagerStatus.error` per source without failing other sources.
   - **Verification:** `flutter analyze` (0 issues), `flutter test` (all 95 tests passing, including `update_parsers_test.dart`, `local_update_service_test.dart`, and `updates_controller_test.dart`), and `flutter build linux --debug` verified.
 - **Next:** Prompt 23 (installing updates).
+
+## Entry 22 — 2026-12-21
+
+- **Status:** Implemented update installation, administrator-authenticated system cleanup, restart handling, and update history on branch `feature/install-updates`, wired into `UpdatesPage`, `UpdatesController`, `LocalUpdateService`, and `lib/main.dart`:
+  - **Install Selected or All Updates with Live Progress & Logs:** Added multi-select checkboxes (`UpdateListTile`, `_SelectionBar`), `Install Selected (N)` / `Install All` actions, and `UpdateCommandRunner.runStreaming` (`Process.start`) feeding `UpdateInstallProgressCard` with live progress and scrollable monospace logs.
+  - **Standard Ubuntu Authentication (`pkexec`):** Privileged APT and Snap operations invoke `pkexec` so the main Flutter app never runs as root, while Flatpak runs unprivileged with `--noninteractive` and polkit integration.
+  - **Error Classification & Retry:** Added `UpdateErrorClassifier` and `UpdateCommandValidator` to classify locked package systems, interrupted downloads, and cancelled `pkexec` prompts (`exitCode == 126`) with clear messages and one-click `Retry`.
+  - **Restart-Needed Banner:** Added `RestartNeededBanner` with a `Restart Later` dismissal choice and confirmation-gated `Restart Now` (`systemctl reboot`).
+  - **Post-Update & Prompt 14 Admin Cleanup:** Added `PostUpdateCleanupCard` offering `apt-get autoremove --purge -y`, disabled Snap revision removal, `flatpak uninstall --unused`, and the three administrator-only categories deferred in Prompt 14 (`Leftover package downloads`, `Old system logs`, `Old crash reports`) through the same `pkexec` + live log flow.
+  - **Update History & Safety Audit:** Persisted `UpdateHistoryEntry` records (viewed via `UpdateHistoryDialog`) and `ActionLogRepository` entries; ran the **Safety Auditor** pass on every executable command (**PASS**).
+  - **Verification:** `flutter analyze` (0 issues), `flutter test` (all 106 tests passing, including `update_safety_test.dart` and `updates_page_test.dart`), and `flutter build linux --debug` verified.
+- **Phase Status:** Phase 4 is complete.
+- **Next:** Prompt 24 (automation).

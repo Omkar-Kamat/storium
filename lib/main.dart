@@ -146,7 +146,11 @@ void main() {
     service: downloadsInboxService,
   );
 
-  final updateService = LocalUpdateService(settingsService: settingsService);
+  final updateService = LocalUpdateService(
+    settingsService: settingsService,
+    actionLogRepository: actionLogRepository,
+    cleanupService: cleanupService,
+  );
   final updatesController = UpdatesController(service: updateService);
 
   runApp(

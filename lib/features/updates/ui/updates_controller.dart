@@ -37,6 +37,24 @@ class UpdatesController extends ChangeNotifier {
   bool _restartOnly = false;
   String _searchQuery = '';
 
+  final Set<String> _selectedIds = <String>{};
+  bool _isInstalling = false;
+  UpdateInstallProgress? _installProgress;
+  List<String> _liveLogs = const <String>[];
+  UpdateInstallResult? _lastInstallResult;
+  List<PendingUpdate> _lastAttemptedUpdates = const <PendingUpdate>[];
+  bool _restartBannerDismissed = false;
+
+  List<PostUpdateCleanupOption> _cleanupOptions =
+      const <PostUpdateCleanupOption>[];
+  final Set<String> _selectedCleanupIds = <String>{};
+  bool _isScanningCleanup = false;
+  bool _isRunningCleanup = false;
+  bool _showCleanupPanel = false;
+  PostUpdateCleanupResult? _lastCleanupResult;
+
+  List<UpdateHistoryEntry> _history = const <UpdateHistoryEntry>[];
+
   Timer? _backgroundTimer;
   Future<void>? _activeCheck;
 
@@ -66,6 +84,64 @@ class UpdatesController extends ChangeNotifier {
 
   /// Current search query filtering by name, package ID, or notes.
   String get searchQuery => _searchQuery;
+
+  /// IDs of currently selected pending updates.
+  Set<String> get selectedIds => Set<String>.unmodifiable(_selectedIds);
+
+  /// Pending updates currently selected by the user.
+  List<PendingUpdate> get selectedUpdates {
+    final all = _snapshot?.updates ?? const <PendingUpdate>[];
+    return all
+        .where((update) => _selectedIds.contains(update.id))
+        .toList(growable: false);
+  }
+
+  /// Whether an update installation or admin cleanup is currently running.
+  bool get isInstalling => _isInstalling;
+
+  /// Latest live progress emitted during update install or cleanup.
+  UpdateInstallProgress? get installProgress => _installProgress;
+
+  /// Live readable log lines from the active or most recent operation.
+  List<String> get liveLogs => _liveLogs;
+
+  /// Result of the most recent update installation run.
+  UpdateInstallResult? get lastInstallResult => _lastInstallResult;
+
+  /// Whether a failed/cancelled install can be retried.
+  bool get canRetryInstall =>
+      !_isInstalling &&
+      _lastAttemptedUpdates.isNotEmpty &&
+      _lastInstallResult != null &&
+      !_lastInstallResult!.isSuccess;
+
+  /// Whether the restart-needed banner should be visible.
+  bool get showRestartBanner =>
+      !_restartBannerDismissed &&
+      ((_snapshot?.systemRebootRequired ?? false) ||
+          (_lastInstallResult?.rebootRequired ?? false));
+
+  /// Available post-update and deferred Prompt 14 admin cleanup options.
+  List<PostUpdateCleanupOption> get cleanupOptions => _cleanupOptions;
+
+  /// Selected cleanup option IDs.
+  Set<String> get selectedCleanupIds =>
+      Set<String>.unmodifiable(_selectedCleanupIds);
+
+  /// Whether post-update cleanup options are being scanned.
+  bool get isScanningCleanup => _isScanningCleanup;
+
+  /// Whether post-update cleanup is currently executing.
+  bool get isRunningCleanup => _isRunningCleanup;
+
+  /// Whether the post-update / admin cleanup card is shown.
+  bool get showCleanupPanel => _showCleanupPanel;
+
+  /// Result of the most recent cleanup run.
+  PostUpdateCleanupResult? get lastCleanupResult => _lastCleanupResult;
+
+  /// Persisted update & cleanup history ordered newest-first.
+  List<UpdateHistoryEntry> get history => _history;
 
   /// Updates matching all active filters and search query.
   List<PendingUpdate> get filteredUpdates {
@@ -103,6 +179,7 @@ class UpdatesController extends ChangeNotifier {
     try {
       final cached = await _service.loadCachedSnapshot();
       final lastChecked = await _service.getLastCheckedAt();
+      final history = await _service.loadHistory();
       if (_disposed) {
         return;
       }
@@ -110,6 +187,7 @@ class UpdatesController extends ChangeNotifier {
         _snapshot = cached;
       }
       _lastCheckedAt = lastChecked ?? cached?.checkedAt;
+      _history = history;
       _notify();
     } catch (_) {
       // Cache read failures are non-fatal; a background check will refresh.
@@ -175,6 +253,8 @@ class UpdatesController extends ChangeNotifier {
       _snapshot = result;
       _lastCheckedAt = result.checkedAt;
       _errorMessage = null;
+      final validIds = result.updates.map((u) => u.id).toSet();
+      _selectedIds.removeWhere((id) => !validIds.contains(id));
     } catch (error) {
       if (_disposed) {
         return;
@@ -232,6 +312,272 @@ class UpdatesController extends ChangeNotifier {
     _restartOnly = false;
     _searchQuery = '';
     _notify();
+  }
+
+  /// Toggles selection of a pending update by [updateId].
+  void toggleSelection(String updateId) {
+    if (_isInstalling || _isRunningCleanup) {
+      return;
+    }
+    if (!_selectedIds.remove(updateId)) {
+      _selectedIds.add(updateId);
+    }
+    _notify();
+  }
+
+  /// Selects all currently filtered updates.
+  void selectAllFiltered() {
+    if (_isInstalling || _isRunningCleanup) {
+      return;
+    }
+    for (final update in filteredUpdates) {
+      _selectedIds.add(update.id);
+    }
+    _notify();
+  }
+
+  /// Clears all selected updates.
+  void clearSelection() {
+    if (_selectedIds.isEmpty) {
+      return;
+    }
+    _selectedIds.clear();
+    _notify();
+  }
+
+  /// Installs currently selected updates.
+  Future<void> installSelected() {
+    return _install(selectedUpdates);
+  }
+
+  /// Installs all pending updates in the current snapshot.
+  Future<void> installAll() {
+    return _install(_snapshot?.updates ?? const <PendingUpdate>[]);
+  }
+
+  /// Retries the most recent failed or cancelled update installation.
+  Future<void> retryLastInstall() {
+    return _install(_lastAttemptedUpdates);
+  }
+
+  Future<void> _install(List<PendingUpdate> targets) async {
+    if (_disposed || _isInstalling || _isRunningCleanup || targets.isEmpty) {
+      return;
+    }
+
+    _isInstalling = true;
+    _lastAttemptedUpdates = List<PendingUpdate>.unmodifiable(targets);
+    _lastInstallResult = null;
+    _errorMessage = null;
+    _liveLogs = const <String>[];
+    _installProgress = UpdateInstallProgress(
+      phase: UpdateInstallPhase.authenticating,
+      stepLabel: 'Preparing ${targets.length} update(s)…',
+      completedSteps: 0,
+      totalSteps: targets.length,
+    );
+    _notify();
+
+    try {
+      final result = await _service.installUpdates(
+        targets,
+        onProgress: (progress) {
+          if (_disposed) {
+            return;
+          }
+          _installProgress = progress;
+          _liveLogs = progress.logLines;
+          _notify();
+        },
+      );
+      if (_disposed) {
+        return;
+      }
+      _lastInstallResult = result;
+      _liveLogs = result.logs;
+      for (final id in result.succeededIds) {
+        _selectedIds.remove(id);
+      }
+      if (result.rebootRequired) {
+        _restartBannerDismissed = false;
+      }
+
+      // Refresh cached snapshot & history after install.
+      final updatedSnapshot = await _service.loadCachedSnapshot();
+      if (updatedSnapshot != null) {
+        _snapshot = updatedSnapshot;
+      }
+      _history = await _service.loadHistory();
+      _notify();
+
+      // After updates succeed (or partially succeed), scan for old versions
+      // and leftover packages so we can offer post-update cleanup.
+      if (result.succeededIds.isNotEmpty) {
+        unawaited(scanPostUpdateCleanup());
+      }
+    } catch (error) {
+      if (_disposed) {
+        return;
+      }
+      _errorMessage = 'Update installation failed: $error';
+      _notify();
+    } finally {
+      if (!_disposed) {
+        _isInstalling = false;
+        _notify();
+      }
+    }
+  }
+
+  /// Dismisses the restart-needed banner for the current session ("Restart later").
+  void dismissRestartBanner() {
+    if (_restartBannerDismissed) {
+      return;
+    }
+    _restartBannerDismissed = true;
+    _notify();
+  }
+
+  /// Triggers a system restart after explicit user confirmation.
+  Future<void> requestRestart() async {
+    try {
+      await _service.requestSystemRestart();
+    } catch (error) {
+      _errorMessage = 'Unable to restart automatically: $error';
+      _notify();
+    }
+  }
+
+  /// Scans for post-update leftovers and Prompt 14 deferred admin cleanup items.
+  Future<void> scanPostUpdateCleanup({bool openPanel = true}) async {
+    if (_disposed || _isScanningCleanup) {
+      return;
+    }
+    _isScanningCleanup = true;
+    if (openPanel) {
+      _showCleanupPanel = true;
+    }
+    _lastCleanupResult = null;
+    _notify();
+
+    try {
+      final options = await _service.scanPostUpdateCleanup();
+      if (_disposed) {
+        return;
+      }
+      _cleanupOptions = options;
+      _selectedCleanupIds
+        ..clear()
+        ..addAll(
+          options
+              .where((o) => !o.fromPrompt14 || o.itemCount > 0 || o.estimatedBytes > 0)
+              .map((o) => o.id),
+        );
+    } catch (error) {
+      if (_disposed) {
+        return;
+      }
+      _errorMessage = 'Failed to scan post-update cleanup: $error';
+    } finally {
+      if (!_disposed) {
+        _isScanningCleanup = false;
+        _notify();
+      }
+    }
+  }
+
+  /// Toggles selection of a post-update or admin cleanup option.
+  void toggleCleanupOption(String optionId) {
+    if (_isRunningCleanup || _isInstalling) {
+      return;
+    }
+    if (!_selectedCleanupIds.remove(optionId)) {
+      _selectedCleanupIds.add(optionId);
+    }
+    _notify();
+  }
+
+  /// Executes the selected post-update / admin cleanup tasks.
+  Future<void> runSelectedCleanup() async {
+    if (_disposed || _isRunningCleanup || _isInstalling) {
+      return;
+    }
+    final selected = _cleanupOptions
+        .where((o) => _selectedCleanupIds.contains(o.id))
+        .toList(growable: false);
+    if (selected.isEmpty) {
+      return;
+    }
+
+    _isRunningCleanup = true;
+    _lastCleanupResult = null;
+    _errorMessage = null;
+    _liveLogs = const <String>[];
+    _installProgress = UpdateInstallProgress(
+      phase: UpdateInstallPhase.authenticating,
+      stepLabel: 'Preparing ${selected.length} cleanup task(s)…',
+      completedSteps: 0,
+      totalSteps: selected.length,
+    );
+    _notify();
+
+    try {
+      final result = await _service.runPostUpdateCleanup(
+        selected,
+        onProgress: (progress) {
+          if (_disposed) {
+            return;
+          }
+          _installProgress = progress;
+          _liveLogs = progress.logLines;
+          _notify();
+        },
+      );
+      if (_disposed) {
+        return;
+      }
+      _lastCleanupResult = result;
+      _liveLogs = result.logs;
+      _history = await _service.loadHistory();
+      // Refresh cleanup estimates after running.
+      final refreshed = await _service.scanPostUpdateCleanup();
+      if (!_disposed) {
+        _cleanupOptions = refreshed;
+      }
+    } catch (error) {
+      if (_disposed) {
+        return;
+      }
+      _errorMessage = 'System cleanup failed: $error';
+    } finally {
+      if (!_disposed) {
+        _isRunningCleanup = false;
+        _notify();
+      }
+    }
+  }
+
+  /// Closes the post-update / admin cleanup card.
+  void dismissCleanupPanel() {
+    if (!_showCleanupPanel) {
+      return;
+    }
+    _showCleanupPanel = false;
+    _notify();
+  }
+
+  /// Reloads persisted update history.
+  Future<void> refreshHistory() async {
+    try {
+      final items = await _service.loadHistory();
+      if (_disposed) {
+        return;
+      }
+      _history = items;
+      _notify();
+    } catch (_) {
+      // Non-fatal.
+    }
   }
 
   void _notify() {
