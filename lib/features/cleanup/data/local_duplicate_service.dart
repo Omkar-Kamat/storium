@@ -176,41 +176,55 @@ class LocalDuplicateService implements DuplicateService {
 
     final candidates = <_RawFileEntry>[];
     final imageCandidates = <_RawFileEntry>[];
+    final dirQueue = <Directory>[rootDir];
 
-    await for (final entity in rootDir.list(
-      recursive: true,
-      followLinks: false,
-    )) {
-      if (entity is! File) {
+    while (dirQueue.isNotEmpty) {
+      final currentDir = dirQueue.removeLast();
+      if (_shouldSkipPath(currentDir.path)) {
         continue;
       }
-      if (_shouldSkipPath(entity.path)) {
-        continue;
-      }
+      List<FileSystemEntity> entities;
       try {
-        final stat = await entity.stat();
-        if (stat.type != FileSystemEntityType.file || stat.size <= 0) {
+        entities = currentDir.listSync(followLinks: false);
+      } on FileSystemException {
+        continue;
+      }
+      for (final entity in entities) {
+        if (_shouldSkipPath(entity.path)) {
           continue;
         }
-        final entry = _RawFileEntry(
-          path: entity.path,
-          name: _baseName(entity.path),
-          folderPath: entity.parent.path,
-          sizeBytes: stat.size,
-          modifiedAt: stat.modified,
-          isImage: _isImageFile(entity.path),
-        );
-        candidates.add(entry);
-        if (entry.isImage) {
-          imageCandidates.add(entry);
+        if (entity is Directory) {
+          dirQueue.add(entity);
+          continue;
         }
-      } catch (_) {
-        // Skip unreadable files.
+        if (entity is! File) {
+          continue;
+        }
+        try {
+          final stat = entity.statSync();
+          if (stat.type != FileSystemEntityType.file || stat.size <= 0) {
+            continue;
+          }
+          final entry = _RawFileEntry(
+            path: entity.path,
+            name: _baseName(entity.path),
+            folderPath: currentDir.path,
+            sizeBytes: stat.size,
+            modifiedAt: stat.modified,
+            isImage: _isImageFile(entity.path),
+          );
+          candidates.add(entry);
+          if (entry.isImage) {
+            imageCandidates.add(entry);
+          }
+        } catch (_) {
+          // Skip unreadable or vanished files.
+        }
       }
     }
 
     // Stage 1: Exact duplicates (size -> fast content fingerprint -> byte confirm).
-    final exactGroups = await _findExactDuplicates(candidates);
+    final exactGroups = _findExactDuplicatesSync(candidates);
     final excludedExactPaths = <String>{};
     for (final group in exactGroups) {
       for (final item in group.items) {
@@ -268,21 +282,27 @@ class LocalDuplicateService implements DuplicateService {
   }
 
   /// Stage 1: 1) Group by size, 2) Fast partial fingerprint, 3) Full byte confirm.
-  static Future<List<DuplicateGroup>> _findExactDuplicates(
+  static List<DuplicateGroup> _findExactDuplicatesSync(
     List<_RawFileEntry> files,
-  ) async {
+  ) {
     final bySize = <int, List<_RawFileEntry>>{};
     for (final file in files) {
       (bySize[file.sizeBytes] ??= <_RawFileEntry>[]).add(file);
     }
 
+    const sliceSize = 8192;
+    final sliceBuffer = Uint8List(sliceSize);
     final byFingerprint = <String, List<_RawFileEntry>>{};
     for (final entry in bySize.entries) {
       if (entry.value.length < 2) {
         continue;
       }
       for (final file in entry.value) {
-        final fp = await _fastContentFingerprint(file.path, file.sizeBytes);
+        final fp = _fastContentFingerprintSync(
+          file.path,
+          file.sizeBytes,
+          sliceBuffer,
+        );
         if (fp == null) {
           continue;
         }
@@ -293,6 +313,8 @@ class LocalDuplicateService implements DuplicateService {
 
     final groups = <DuplicateGroup>[];
     var groupIndex = 0;
+    final bufA = Uint8List(65536);
+    final bufB = Uint8List(65536);
 
     for (final bucket in byFingerprint.values) {
       if (bucket.length < 2) {
@@ -304,7 +326,12 @@ class LocalDuplicateService implements DuplicateService {
       for (final candidate in bucket) {
         var matchedCluster = false;
         for (final cluster in confirmedClusters) {
-          if (await _filesAreByteIdentical(cluster.first.path, candidate.path)) {
+          if (_filesAreByteIdenticalSync(
+            cluster.first.path,
+            candidate.path,
+            bufA,
+            bufB,
+          )) {
             cluster.add(candidate);
             matchedCluster = true;
             break;
@@ -353,60 +380,74 @@ class LocalDuplicateService implements DuplicateService {
   }
 
   /// Fast 64-bit FNV-1a fingerprint over head (8KB), middle (8KB), and tail (8KB).
-  static Future<int?> _fastContentFingerprint(
+  static int? _fastContentFingerprintSync(
     String path,
     int sizeBytes,
-  ) async {
-    const sliceSize = 8192;
+    Uint8List buffer,
+  ) {
+    final sliceSize = buffer.length;
     RandomAccessFile? raf;
     try {
-      final opened = await File(path).open();
+      final opened = File(path).openSync();
       raf = opened;
       var hash = 0xcbf29ce484222325;
 
-      Future<void> mixSlice(int offset, int length) async {
-        await opened.setPosition(offset);
-        final bytes = await opened.read(length);
-        for (final b in bytes) {
-          hash ^= b;
+      void mixSlice(int offset, int length) {
+        opened.setPositionSync(offset);
+        final read = opened.readIntoSync(buffer, 0, length);
+        for (var i = 0; i < read; i++) {
+          hash ^= buffer[i];
           hash = (hash * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF;
         }
       }
 
       if (sizeBytes <= sliceSize * 3) {
-        await mixSlice(0, sizeBytes);
+        if (sizeBytes <= sliceSize) {
+          mixSlice(0, sizeBytes);
+        } else {
+          var offset = 0;
+          while (offset < sizeBytes) {
+            final toRead = (sizeBytes - offset) > sliceSize
+                ? sliceSize
+                : (sizeBytes - offset);
+            mixSlice(offset, toRead);
+            offset += toRead;
+          }
+        }
       } else {
-        await mixSlice(0, sliceSize);
-        await mixSlice((sizeBytes - sliceSize) ~/ 2, sliceSize);
-        await mixSlice(sizeBytes - sliceSize, sliceSize);
+        mixSlice(0, sliceSize);
+        mixSlice((sizeBytes - sliceSize) ~/ 2, sliceSize);
+        mixSlice(sizeBytes - sliceSize, sliceSize);
       }
       return hash;
     } catch (_) {
       return null;
     } finally {
-      await raf?.close();
+      raf?.closeSync();
     }
   }
 
   /// Full chunked byte-for-byte confirmation to guarantee zero false positives.
-  static Future<bool> _filesAreByteIdentical(String pathA, String pathB) async {
-    const chunkSize = 65536;
+  static bool _filesAreByteIdenticalSync(
+    String pathA,
+    String pathB,
+    Uint8List bufA,
+    Uint8List bufB,
+  ) {
     RandomAccessFile? rafA;
     RandomAccessFile? rafB;
     try {
-      rafA = await File(pathA).open();
-      rafB = await File(pathB).open();
-      final lenA = await rafA.length();
-      final lenB = await rafB.length();
+      rafA = File(pathA).openSync();
+      rafB = File(pathB).openSync();
+      final lenA = rafA.lengthSync();
+      final lenB = rafB.lengthSync();
       if (lenA != lenB) {
         return false;
       }
 
-      final bufA = Uint8List(chunkSize);
-      final bufB = Uint8List(chunkSize);
       while (true) {
-        final readA = await rafA.readInto(bufA);
-        final readB = await rafB.readInto(bufB);
+        final readA = rafA.readIntoSync(bufA);
+        final readB = rafB.readIntoSync(bufB);
         if (readA != readB) {
           return false;
         }
@@ -422,8 +463,8 @@ class LocalDuplicateService implements DuplicateService {
     } catch (_) {
       return false;
     } finally {
-      await rafA?.close();
-      await rafB?.close();
+      rafA?.closeSync();
+      rafB?.closeSync();
     }
   }
 
