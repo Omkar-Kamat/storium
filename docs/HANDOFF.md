@@ -306,3 +306,22 @@ lib/
   - `LocalDeveloperRepoService._defaultCommandRunner` (`git status`/`log`/`remote`) and `LocalDeveloperCacheService._hasUntrackedFiles` still use `Process.runSync` without a wall-clock timeout; in normal local repos this is instantaneous, but a corrupted/network-mounted `.git` folder could block the isolate.
   - Full-page `2.0x` text-scale overflow testing was verified on the `AppShell` / `DashboardPage` entrypoint; individual secondary tabs (e.g., dense developer tables) should be visually spot-checked on target DPI during packaging QA.
 - **Next:** Prompt 32 (packaging).
+
+## Entry 31 — 2026-12-22 (Release v1.0.0)
+
+- **Status:** Prepared **Storium** `v1.0.0` (`storage_keeper` `1.0.0+1`) for release:
+  - **App Identity, Icon, Desktop Entry & Metadata:** Updated `linux/CMakeLists.txt` (`APPLICATION_ID` `io.github.omkarkamat.storium`), `linux/runner/my_application.cc` (window title `Storium`, icon name `storage_keeper`), and `pubspec.yaml` (`1.0.0+1` + description). Added `linux/packaging/storium.svg`, generated `48x48`–`512x512` PNG icons via `packaging/generate_icons.py`, and created & validated `linux/packaging/storage_keeper.desktop` (`desktop-file-validate`) and `linux/packaging/io.github.omkarkamat.storium.metainfo.xml` (`appstreamcli validate --no-net`).
+  - **`.deb` & Snap Packaging:** Added `packaging/deb/build_deb.sh` (producing `dist/storium_1.0.0_amd64.deb` with `libgtk-3-0t64 | libgtk-3-0`, `libglib2.0-0t64 | libglib2.0-0`, `libmpv2 | libmpv1`, `libgl1`, `libstdc++6`, desktop/icon/AppStream integration, and `postinst`/`postrm` cache hooks) and `snap/snapcraft.yaml` (`core24`, `gnome` extension, strict confinement). Verified `.deb` installation in a clean `ubuntu:24.04` Docker container (`apt-get install /dist/storium_1.0.0_amd64.deb` and `xvfb-run -a storage_keeper --list-tasks`).
+  - **Release Docs, Screenshots & GitHub Actions:** Added `CHANGELOG.md` (`1.0.0`), `docs/USER_GUIDE.md`, `README.md` (with install steps and rendered screenshots in `docs/screenshots/{dashboard,cleanup,updates,developer}.png`), and `.github/workflows/release.yml` (triggered on `v*` tags to run `flutter analyze`, `flutter test`, build `.deb`, tarball, and `.snap` via `snapcore/action-build@v1`, generate `SHA256SUMS.txt`, and publish to GitHub Releases).
+- **What Was Built (v1.0.0 Summary):**
+  - Phases 1–6 + Pre-Release Hardening: Safe Trash + SQLite action log, Storage Dashboard, Safe Junk Cleaner, Biggest & Forgotten Files, Duplicate & Similar Photos, Media Library, Swipe Review + Folder Targets + Smart Sessions, Audio/Documents/Downloads Inbox + Sorting Rules, Unified Updates (APT/Snap/Flatpak/Dev Toolchains) with `pkexec`, Developer Repo Dashboard + Cache Cleaner + Git Housekeeping + Dependency Manager, User `systemd` Automation + Headless CLI + Notifications + D-Bus System Tray + Activity Weekly Reports, and 1.0.0 Linux Packaging.
+- **What Was Deferred:**
+  - **Local Snap build & VM install test:** `snapcraft`, `lxd`, and `multipass` are not installed on this host, so `snap/snapcraft.yaml` was authored and wired into `.github/workflows/release.yml` (`snapcore/action-build@v1`) rather than built/installed locally.
+  - **APT PPA / Snap Store publishing & GPG signing:** Automated GitHub Release attachments (`SHA256SUMS.txt`) are ready; GPG-signed `.deb` apt repository / Snap Store credentials are left for post-1.0 distribution setup.
+  - **Open Hardening Risks:** `Process.runSync` wall-clock timeouts in `LocalDeveloperRepoService` and `LocalDeveloperCacheService` (tracked from Entry 30).
+- **Suggested Roadmap for v1.1:**
+  - Publish signed `.deb` APT repository and Snap Store channel (`latest/stable`) with automated CI credentials.
+  - Add wall-clock timeouts to remaining `LocalDeveloperRepoService` / `LocalDeveloperCacheService` `git` invocations.
+  - Add Wayland native system tray fallback / `libappindicator` compatibility polish and `2.0x` DPI visual spot-checks on secondary Developer tables.
+  - Add exportable CSV/JSON storage & activity reports and custom user-defined Smart Session filters.
+- **Next:** Tag `v1.0.0` and push tag to trigger `.github/workflows/release.yml`.

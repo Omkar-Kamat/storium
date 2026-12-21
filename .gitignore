@@ -35,6 +35,7 @@ linux/flutter/ephemeral/
 # Coverage & test artifacts
 coverage/
 *.lcov
+/dist/
 
 # Local secrets & environment files (never commit tokens)
 .env
