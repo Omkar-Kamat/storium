@@ -185,7 +185,7 @@ class LocalMediaIndexService implements MediaIndexService {
   Future<void> openInSystemViewer(String path) async {
     await Process.start(
       'xdg-open',
-      <String>[path],
+      <String>['--', path],
       mode: ProcessStartMode.detached,
     );
   }

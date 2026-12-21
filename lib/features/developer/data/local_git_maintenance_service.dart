@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -411,7 +412,7 @@ class LocalGitMaintenanceService implements GitMaintenanceService {
     );
 
     final deleteCmd = await _commandRunner(
-      <String>['branch', force ? '-D' : '-d', branchName],
+      <String>['branch', force ? '-D' : '-d', '--', branchName],
       workingDirectory: repoPath,
     );
 
@@ -453,7 +454,7 @@ class LocalGitMaintenanceService implements GitMaintenanceService {
     required String commitId,
   }) async {
     final recreateCmd = await _commandRunner(
-      <String>['branch', branchName, commitId],
+      <String>['branch', '--', branchName, commitId],
       workingDirectory: repoPath,
     );
 
@@ -490,17 +491,28 @@ class LocalGitMaintenanceService implements GitMaintenanceService {
     List<String> args, {
     required String workingDirectory,
   }) async {
-    final result = await Process.run(
-      'git',
-      args,
-      workingDirectory: workingDirectory,
-      environment: const <String, String>{'GIT_TERMINAL_PROMPT': '0'},
-    );
-    return GitCommandResult(
-      exitCode: result.exitCode,
-      stdout: result.stdout is String ? result.stdout as String : '',
-      stderr: result.stderr is String ? result.stderr as String : '',
-    );
+    try {
+      final result = await Process.run(
+        'git',
+        args,
+        workingDirectory: workingDirectory,
+        environment: const <String, String>{
+          'GIT_TERMINAL_PROMPT': '0',
+          'GIT_SSH_COMMAND': 'ssh -o BatchMode=yes',
+        },
+      ).timeout(const Duration(seconds: 60));
+      return GitCommandResult(
+        exitCode: result.exitCode,
+        stdout: result.stdout is String ? result.stdout as String : '',
+        stderr: result.stderr is String ? result.stderr as String : '',
+      );
+    } on TimeoutException {
+      return const GitCommandResult(
+        exitCode: -1,
+        stdout: '',
+        stderr: 'git command timed out after 60 seconds.',
+      );
+    }
   }
 
   static Future<int> _defaultGitDirSizeCalculator(String repoPath) async {

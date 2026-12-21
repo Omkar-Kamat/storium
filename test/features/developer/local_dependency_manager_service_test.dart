@@ -160,6 +160,7 @@ void main() {
     final repo = makeRepo('clean-repo', ProjectType.flutterDart);
     await File('${repo.path}/pubspec.yaml').writeAsString('name: clean_repo\n');
     final commandsRun = <String>[];
+    var currentBranch = 'main';
 
     final service = LocalDependencyManagerService(
       actionLogRepository: actionLogRepo,
@@ -168,10 +169,18 @@ void main() {
         if (exe == 'git' && args[0] == 'status') {
           return const DependencyCommandResult(exitCode: 0, stdout: '', stderr: '');
         }
+        if (exe == 'git' && args[0] == 'checkout') {
+          if (args.length >= 3 && args[1] == '-b') {
+            currentBranch = args[2];
+          } else if (args.length >= 2) {
+            currentBranch = args[1];
+          }
+          return const DependencyCommandResult(exitCode: 0, stdout: '', stderr: '');
+        }
         if (exe == 'git' && args[0] == 'rev-parse' && args[1] == '--abbrev-ref') {
-          return const DependencyCommandResult(
+          return DependencyCommandResult(
             exitCode: 0,
-            stdout: 'main\n',
+            stdout: '$currentBranch\n',
             stderr: '',
           );
         }
@@ -224,7 +233,7 @@ void main() {
     expect(reverted.reverted, isTrue);
     expect(commandsRun, contains('git reset --hard HEAD'));
     expect(commandsRun, contains('git checkout main'));
-    expect(commandsRun, contains('git branch -D chore/update-http-1.2.2'));
+    expect(commandsRun, contains('git branch -D -- chore/update-http-1.2.2'));
 
     final logs = await actionLogRepo.getRecent(limit: 10);
     expect(logs.map((l) => l.actionType), containsAll(['dependency_update', 'dependency_revert']));

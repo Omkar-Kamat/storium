@@ -217,7 +217,8 @@ class MediaThumbnailGenerator {
 
   Future<bool> _runFfmpeg(List<String> args) async {
     try {
-      final result = await Process.run(ffmpegExecutable, args);
+      final result = await Process.run(ffmpegExecutable, args)
+          .timeout(const Duration(seconds: 30));
       return result.exitCode == 0;
     } catch (_) {
       return false;

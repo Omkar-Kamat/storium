@@ -236,7 +236,8 @@ class LocalSafeTrashFileSystem implements SafeTrashFileSystem {
   @override
   Future<int?> availableSpaceBytes(String directoryPath) async {
     try {
-      final result = await Process.run('df', <String>['-Pk', directoryPath]);
+      final result =
+          await Process.run('df', <String>['-Pk', '--', directoryPath]);
       if (result.exitCode != 0) {
         return null;
       }

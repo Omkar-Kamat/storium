@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 /// Result of executing an external ecosystem or Git CLI command.
@@ -37,6 +38,7 @@ Future<DependencyCommandResult> defaultDependencyProcessRunner(
   List<String> args, {
   required String workingDirectory,
   Map<String, String>? environment,
+  Duration timeout = const Duration(minutes: 5),
 }) async {
   try {
     final result = await Process.run(
@@ -47,11 +49,17 @@ Future<DependencyCommandResult> defaultDependencyProcessRunner(
         'GIT_TERMINAL_PROMPT': '0',
         ...?environment,
       },
-    );
+    ).timeout(timeout);
     return DependencyCommandResult(
       exitCode: result.exitCode,
       stdout: result.stdout is String ? result.stdout as String : '',
       stderr: result.stderr is String ? result.stderr as String : '',
+    );
+  } on TimeoutException {
+    return const DependencyCommandResult(
+      exitCode: -1,
+      stdout: '',
+      stderr: 'Command timed out.',
     );
   } on ProcessException catch (error) {
     return DependencyCommandResult(

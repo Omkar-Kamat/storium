@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:storage_keeper/features/developer/domain/developer_cache_models.dart';
@@ -34,12 +35,21 @@ class LocalDockerCommandRunner implements DockerCommandRunner {
 
   @override
   Future<DockerCommandResult> run(List<String> args) async {
-    final result = await Process.run('docker', args);
-    return DockerCommandResult(
-      exitCode: result.exitCode,
-      stdout: result.stdout as String? ?? '',
-      stderr: result.stderr as String? ?? '',
-    );
+    try {
+      final result =
+          await Process.run('docker', args).timeout(const Duration(seconds: 30));
+      return DockerCommandResult(
+        exitCode: result.exitCode,
+        stdout: result.stdout as String? ?? '',
+        stderr: result.stderr as String? ?? '',
+      );
+    } on TimeoutException {
+      return const DockerCommandResult(
+        exitCode: -1,
+        stdout: '',
+        stderr: 'Docker command timed out.',
+      );
+    }
   }
 }
 
@@ -132,6 +142,10 @@ class DockerInspector {
   Future<DockerCommandResult> removeItem(GlobalCacheItem item) async {
     if (!item.isDocker || item.dockerCommand != 'docker') {
       throw ArgumentError('Item ${item.id} is not a Docker resource.');
+    }
+    if (item.dockerArgs.isEmpty ||
+        item.dockerArgs.any((arg) => arg.startsWith('-'))) {
+      throw ArgumentError('Invalid Docker arguments for ${item.id}.');
     }
     return _runner.run(item.dockerArgs);
   }

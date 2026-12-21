@@ -83,7 +83,7 @@ class LocalDuplicateService implements DuplicateService {
   Future<bool> showInFolder(String filePath) async {
     try {
       final parent = File(filePath).parent.path;
-      final result = await Process.run('xdg-open', <String>[parent]);
+      final result = await Process.run('xdg-open', <String>['--', parent]);
       return result.exitCode == 0;
     } catch (_) {
       return false;
