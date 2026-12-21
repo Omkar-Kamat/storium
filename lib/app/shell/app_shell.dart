@@ -18,6 +18,7 @@ import 'package:storage_keeper/features/media_review/ui/media_library_controller
 import 'package:storage_keeper/features/media_review/ui/media_review_page.dart';
 import 'package:storage_keeper/features/media_review/ui/smart_sessions_controller.dart';
 import 'package:storage_keeper/features/settings/ui/settings_page.dart';
+import 'package:storage_keeper/features/updates/ui/updates_controller.dart';
 import 'package:storage_keeper/features/updates/ui/updates_page.dart';
 
 /// Main desktop application shell with side navigation and smooth page transitions.
@@ -37,6 +38,7 @@ class AppShell extends StatefulWidget {
     this.documentsOrganizerController,
     this.downloadsInboxController,
     this.automationController,
+    this.updatesController,
     super.key,
   });
 
@@ -78,6 +80,9 @@ class AppShell extends StatefulWidget {
 
   /// Optional controller managing sorting rules in [AutomationPage].
   final AutomationController? automationController;
+
+  /// Optional controller managing read-only update checks in [UpdatesPage].
+  final UpdatesController? updatesController;
 
   @override
   State<AppShell> createState() => _AppShellState();
@@ -126,8 +131,9 @@ class _AppShellState extends State<AppShell> {
         documentsOrganizerController: widget.documentsOrganizerController,
         downloadsInboxController: widget.downloadsInboxController,
       ),
-      AppDestination.updates => const UpdatesPage(
-        key: ValueKey(AppDestination.updates),
+      AppDestination.updates => UpdatesPage(
+        key: const ValueKey(AppDestination.updates),
+        controller: widget.updatesController,
       ),
       AppDestination.automation => AutomationPage(
         key: const ValueKey(AppDestination.automation),

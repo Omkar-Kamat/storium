@@ -28,6 +28,8 @@ import 'package:storage_keeper/features/media_review/ui/downloads_inbox_controll
 import 'package:storage_keeper/features/media_review/ui/folder_targets_controller.dart';
 import 'package:storage_keeper/features/media_review/ui/media_library_controller.dart';
 import 'package:storage_keeper/features/media_review/ui/smart_sessions_controller.dart';
+import 'package:storage_keeper/features/updates/data/local_update_service.dart';
+import 'package:storage_keeper/features/updates/ui/updates_controller.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -144,6 +146,9 @@ void main() {
     service: downloadsInboxService,
   );
 
+  final updateService = LocalUpdateService(settingsService: settingsService);
+  final updatesController = UpdatesController(service: updateService);
+
   runApp(
     StorageKeeperApp(
       dashboardController: dashboardController,
@@ -158,6 +163,7 @@ void main() {
       documentsOrganizerController: documentsOrganizerController,
       downloadsInboxController: downloadsInboxController,
       automationController: automationController,
+      updatesController: updatesController,
     ),
   );
 }

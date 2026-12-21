@@ -167,7 +167,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Update now'));
       await tester.pumpAndSettle();
-      expect(find.text('Update checks not configured yet'), findsOneWidget);
+      expect(find.text('Update service not wired'), findsOneWidget);
 
       await tester.tap(find.text('Dashboard').first);
       await tester.pumpAndSettle();

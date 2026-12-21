@@ -192,3 +192,13 @@ lib/
   - **Verification:** `flutter analyze` (0 issues), `flutter test` (all 84 tests passing), and `flutter build linux --debug` verified.
 - **Phase Status:** Phase 3 is complete.
 - **Next:** Prompt 22 (update manager, read only).
+
+## Entry 21 — 2026-12-21
+
+- **Status:** Built the read-only Updates screen (`UpdatesPage`, `UpdatesController`, `UpdateSummaryStrip`, `SourceStatusBanner`, `UpdateListTile`, `LocalUpdateService`, `UpdateService`, `UpdateParsers`, `UpdateCommandRunner`, `RebootStatusReader`, and `update_models.dart`) on branch `feature/update-manager-readonly`, wired into `AppShell`, `StorageKeeperApp`, and `lib/main.dart`:
+  - **Multi-Source Read-Only Inspection:** Lists pending **System (APT)**, **Snap**, and **Flatpak** updates with display name, current version, new version, download size (`apt-cache show`, `snap refresh --list`, `flatpak remote-ls --updates`), and security flags (`-security` APT suites).
+  - **Restart Detection:** Reads `/var/run/reboot-required` and `/var/run/reboot-required.pkgs`, marks kernel/systemd/glibc/dbus/core-snap/snapd updates with a `Restart required` badge, and shows a pending-reboot notice when applicable.
+  - **On-Demand & Background Checks:** Hydrates cached snapshots immediately via `SettingsService`, triggers background refreshes when stale or on a periodic timer, supports on-demand `Check for Updates`, and displays the `Last checked` timestamp.
+  - **Graceful Missing-Manager Handling & Separated Parsing:** `UpdateCommandRunner` isolates OS process execution from pure-Dart `UpdateParsers`, gracefully reporting `PackageManagerStatus.missing` (`Not installed`) or `PackageManagerStatus.error` per source without failing other sources.
+  - **Verification:** `flutter analyze` (0 issues), `flutter test` (all 95 tests passing, including `update_parsers_test.dart`, `local_update_service_test.dart`, and `updates_controller_test.dart`), and `flutter build linux --debug` verified.
+- **Next:** Prompt 23 (installing updates).

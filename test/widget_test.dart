@@ -18,7 +18,7 @@ void main() {
       ('Dashboard', 'Storage Overview'),
       ('Cleanup', 'Ready to scan for safe cleanup items'),
       ('Media Review', 'Media index not configured'),
-      ('Updates', 'Update checks not configured yet'),
+      ('Updates', 'Update service not wired'),
       ('Automation', 'No automation rules active'),
       ('Settings', 'Preferences coming soon'),
     ];

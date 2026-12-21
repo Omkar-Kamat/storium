@@ -13,6 +13,7 @@ import 'package:storage_keeper/features/media_review/ui/downloads_inbox_controll
 import 'package:storage_keeper/features/media_review/ui/folder_targets_controller.dart';
 import 'package:storage_keeper/features/media_review/ui/media_library_controller.dart';
 import 'package:storage_keeper/features/media_review/ui/smart_sessions_controller.dart';
+import 'package:storage_keeper/features/updates/ui/updates_controller.dart';
 
 /// Root widget for the Storage Keeper desktop application.
 class StorageKeeperApp extends StatelessWidget {
@@ -31,6 +32,7 @@ class StorageKeeperApp extends StatelessWidget {
     this.documentsOrganizerController,
     this.downloadsInboxController,
     this.automationController,
+    this.updatesController,
     super.key,
   });
 
@@ -73,6 +75,9 @@ class StorageKeeperApp extends StatelessWidget {
   /// Optional controller wired to Automation rules.
   final AutomationController? automationController;
 
+  /// Optional controller wired to the Updates screen.
+  final UpdatesController? updatesController;
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
@@ -94,6 +99,7 @@ class StorageKeeperApp extends StatelessWidget {
         documentsOrganizerController: documentsOrganizerController,
         downloadsInboxController: downloadsInboxController,
         automationController: automationController,
+        updatesController: updatesController,
       ),
     );
   }
