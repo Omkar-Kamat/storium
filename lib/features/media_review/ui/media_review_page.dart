@@ -3,21 +3,33 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/widgets/widgets.dart';
 import '../domain/media_models.dart';
+import '../domain/swipe_review_service.dart';
 import 'media_detail_dialog.dart';
 import 'media_folders_dialog.dart';
 import 'media_grid_tile.dart';
 import 'media_library_controller.dart';
+import 'swipe_media_player.dart';
+import 'swipe_review_controller.dart';
+import 'swipe_review_page.dart';
 
-/// Media Library index & virtualized grid screen (powers upcoming swipe review).
+/// Media Library index & virtualized grid screen (powers swipe review).
 class MediaReviewPage extends StatefulWidget {
   /// Creates the [MediaReviewPage].
   const MediaReviewPage({
     this.controller,
+    this.swipeReviewService,
+    this.playerFactory = defaultSwipeMediaPlayerFactory,
     super.key,
   });
 
   /// Optional controller managing media indexing and grid state.
   final MediaLibraryController? controller;
+
+  /// Optional service powering full-screen swipe review.
+  final SwipeReviewService? swipeReviewService;
+
+  /// Factory creating [SwipeMediaPlayer] instances for video/audio cards.
+  final SwipeMediaPlayerFactory playerFactory;
 
   @override
   State<MediaReviewPage> createState() => _MediaReviewPageState();
@@ -122,6 +134,15 @@ class _MediaReviewPageState extends State<MediaReviewPage> {
           icon: const Icon(Icons.folder_outlined),
           label: const Text('Folders'),
         ),
+        if (widget.swipeReviewService != null &&
+            ctrl.filteredItems.isNotEmpty) ...[
+          const SizedBox(width: AppSpacing.sm),
+          FilledButton.icon(
+            onPressed: () => _openSwipeReview(context, ctrl),
+            icon: const Icon(Icons.swipe_rounded),
+            label: Text('Swipe Review (${ctrl.filteredItems.length})'),
+          ),
+        ],
         const SizedBox(width: AppSpacing.sm),
         if (ctrl.isIndexing)
           OutlinedButton.icon(
@@ -285,6 +306,29 @@ class _MediaReviewPageState extends State<MediaReviewPage> {
           onTap: () => _openDetailDialog(context, ctrl, item),
         );
       },
+    );
+  }
+
+  void _openSwipeReview(
+    BuildContext context,
+    MediaLibraryController ctrl,
+  ) {
+    final swipeService = widget.swipeReviewService;
+    if (swipeService == null || ctrl.filteredItems.isEmpty) {
+      return;
+    }
+    final swipeController = SwipeReviewController(
+      items: ctrl.filteredItems,
+      service: swipeService,
+      onItemsTrashed: ctrl.removeTrashedPaths,
+    );
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => SwipeReviewPage(
+          controller: swipeController,
+          playerFactory: widget.playerFactory,
+        ),
+      ),
     );
   }
 

@@ -5,6 +5,7 @@ import 'package:storage_keeper/features/cleanup/ui/cleanup_controller.dart';
 import 'package:storage_keeper/features/cleanup/ui/duplicate_controller.dart';
 import 'package:storage_keeper/features/cleanup/ui/file_finder_controller.dart';
 import 'package:storage_keeper/features/dashboard/ui/dashboard_controller.dart';
+import 'package:storage_keeper/features/media_review/domain/swipe_review_service.dart';
 import 'package:storage_keeper/features/media_review/ui/media_library_controller.dart';
 
 /// Root widget for the Storage Keeper desktop application.
@@ -17,6 +18,7 @@ class StorageKeeperApp extends StatelessWidget {
     this.fileFinderController,
     this.duplicateController,
     this.mediaLibraryController,
+    this.swipeReviewService,
     super.key,
   });
 
@@ -38,6 +40,9 @@ class StorageKeeperApp extends StatelessWidget {
   /// Optional controller wired to the Media Library screen.
   final MediaLibraryController? mediaLibraryController;
 
+  /// Optional service wired to full-screen Swipe Review.
+  final SwipeReviewService? swipeReviewService;
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
@@ -52,6 +57,7 @@ class StorageKeeperApp extends StatelessWidget {
         fileFinderController: fileFinderController,
         duplicateController: duplicateController,
         mediaLibraryController: mediaLibraryController,
+        swipeReviewService: swipeReviewService,
       ),
     );
   }

@@ -321,6 +321,23 @@ class MediaLibraryController extends ChangeNotifier {
     return service.openInSystemViewer(path);
   }
 
+  /// Removes items moved to Safe Trash from the in-memory library state.
+  void removeTrashedPaths(List<String> paths) {
+    if (paths.isEmpty) {
+      return;
+    }
+    final removed = paths.toSet();
+    _allItems = _allItems
+        .where((item) => !removed.contains(item.path))
+        .toList(growable: false);
+    for (final path in removed) {
+      _thumbnailCache.remove(path);
+      _previewClips.remove(path);
+    }
+    _rebuildFilteredItems();
+    notifyListeners();
+  }
+
   Future<void> _saveConfig(MediaLibraryConfig updated) async {
     _config = updated;
     await service.saveConfig(updated);

@@ -27,6 +27,9 @@ abstract interface class MediaIndexRepository {
   /// Removes entries whose paths are not in [retainedPaths].
   Future<void> deleteWherePathNotIn(Set<String> retainedPaths);
 
+  /// Removes entries matching [paths].
+  Future<void> deleteByPaths(List<String> paths);
+
   /// Clears all entries from the media index.
   Future<void> clearAll();
 }
@@ -148,7 +151,12 @@ class SqliteMediaIndexRepository implements MediaIndexRepository {
         toDelete.add(path);
       }
     }
-    if (toDelete.isEmpty) {
+    await deleteByPaths(toDelete);
+  }
+
+  @override
+  Future<void> deleteByPaths(List<String> paths) async {
+    if (paths.isEmpty) {
       return;
     }
 
@@ -157,7 +165,7 @@ class SqliteMediaIndexRepository implements MediaIndexRepository {
       'DELETE FROM ${AppDatabaseSchema.mediaIndexTable} WHERE path = ?',
     );
     try {
-      for (final path in toDelete) {
+      for (final path in paths) {
         statement.execute(<Object?>[path]);
       }
       _database.raw.execute('COMMIT');

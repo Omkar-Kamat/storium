@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:media_kit/media_kit.dart';
 import 'package:storage_keeper/app/app.dart';
 import 'package:storage_keeper/core/database/database.dart';
 import 'package:storage_keeper/core/services/safe_trash_service.dart';
@@ -12,10 +13,12 @@ import 'package:storage_keeper/features/cleanup/ui/file_finder_controller.dart';
 import 'package:storage_keeper/features/dashboard/data/isolate_storage_scanner.dart';
 import 'package:storage_keeper/features/dashboard/ui/dashboard_controller.dart';
 import 'package:storage_keeper/features/media_review/data/local_media_index_service.dart';
+import 'package:storage_keeper/features/media_review/data/local_swipe_review_service.dart';
 import 'package:storage_keeper/features/media_review/ui/media_library_controller.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  MediaKit.ensureInitialized();
 
   final database = AppDatabase.open();
   final scanCacheRepository = SqliteScanCacheRepository(database);
@@ -64,6 +67,11 @@ void main() {
   final mediaLibraryController = MediaLibraryController(
     service: mediaIndexService,
   );
+  final swipeReviewService = LocalSwipeReviewService(
+    mediaIndexService: mediaIndexService,
+    mediaIndexRepository: mediaIndexRepository,
+    safeTrashService: safeTrashService,
+  );
 
   runApp(
     StorageKeeperApp(
@@ -72,6 +80,7 @@ void main() {
       fileFinderController: fileFinderController,
       duplicateController: duplicateController,
       mediaLibraryController: mediaLibraryController,
+      swipeReviewService: swipeReviewService,
     ),
   );
 }

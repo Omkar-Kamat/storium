@@ -153,3 +153,13 @@ lib/
   - **10,000-Item Grid Verification:** Virtualized `GridView.builder` with bounded LRU in-memory thumbnail cache (`maxCachedThumbnails = 240`), type filters, search, and sorting verified with 10,000 items.
   - **Verification:** `flutter analyze` (0 issues), `flutter test` (all 59 tests passing), and `flutter build linux --debug` succeeded.
 - **Next:** Prompt 18 (swipe review).
+
+## Entry 17 — 2026-12-21
+
+- **Status:** Built the full-screen Tinder-style Swipe Review screen (`SwipeReviewPage`, `SwipeCardView`, `ReviewTrayPanel`, `SwipeReviewController`, `SwipeMediaPlayer` / `MediaKitSwipeMediaPlayer`, `LocalSwipeReviewService`, `SwipeReviewService`, `swipe_review_models.dart`) on branch `feature/swipe-review`, wired into `MediaReviewPage`, `AppShell`, `StorageKeeperApp`, and `lib/main.dart` (with `MediaKit.ensureInitialized()`).
+  - **Card Stack & Gestures:** Full-screen card stack with mouse, trackpad, and touch drag (`left` = Delete, `right` = Keep, `down` = Decide later), proportional card tilt, smooth fly-off/spring-back animations, and coloured `DELETE` / `KEEP` / `DECIDE LATER` stamps while dragging.
+  - **Media Playback & Preloading:** Added `media_kit`, `media_kit_video`, and `media_kit_libs_linux` so videos autoplay muted with tap-to-unmute and an interactive scrubber, and audio files display a compact player with cover art/waveform fallback, play/pause, mute toggle, and scrubber. Preloads the next 3 cards (plus `precacheImage` for photos) for instant transitions.
+  - **Keyboard Shortcuts & Controls:** `ArrowLeft`, `ArrowRight`, `ArrowDown`, and `Z` (one-step undo), plus progress bar, reviewed counter, and running `Space saved` total.
+  - **Review Tray & Safe Trash:** Swiping left stages items in the Review Tray (showing thumbnails and staged size) without deleting; clicking `Confirm delete all` moves all staged items to `SafeTrashService` and removes them from `media_index` (`SqliteMediaIndexRepository.deleteByPaths`).
+  - **Verification:** `flutter analyze` (0 issues), `flutter test` (all 64 tests passing), and `flutter build linux --debug` verified.
+- **Next:** Prompt 19 (drag and drop folders).
