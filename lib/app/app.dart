@@ -1,11 +1,15 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:storage_keeper/app/shell/app_shell.dart';
 import 'package:storage_keeper/core/theme/app_theme.dart';
+import 'package:storage_keeper/features/automation/ui/automation_controller.dart';
 import 'package:storage_keeper/features/cleanup/ui/cleanup_controller.dart';
 import 'package:storage_keeper/features/cleanup/ui/duplicate_controller.dart';
 import 'package:storage_keeper/features/cleanup/ui/file_finder_controller.dart';
 import 'package:storage_keeper/features/dashboard/ui/dashboard_controller.dart';
 import 'package:storage_keeper/features/media_review/domain/swipe_review_service.dart';
+import 'package:storage_keeper/features/media_review/ui/audio_organizer_controller.dart';
+import 'package:storage_keeper/features/media_review/ui/documents_organizer_controller.dart';
+import 'package:storage_keeper/features/media_review/ui/downloads_inbox_controller.dart';
 import 'package:storage_keeper/features/media_review/ui/folder_targets_controller.dart';
 import 'package:storage_keeper/features/media_review/ui/media_library_controller.dart';
 import 'package:storage_keeper/features/media_review/ui/smart_sessions_controller.dart';
@@ -23,6 +27,10 @@ class StorageKeeperApp extends StatelessWidget {
     this.swipeReviewService,
     this.folderTargetsController,
     this.smartSessionsController,
+    this.audioOrganizerController,
+    this.documentsOrganizerController,
+    this.downloadsInboxController,
+    this.automationController,
     super.key,
   });
 
@@ -53,6 +61,18 @@ class StorageKeeperApp extends StatelessWidget {
   /// Optional controller wired to Media Review smart sessions.
   final SmartSessionsController? smartSessionsController;
 
+  /// Optional controller wired to Audio Organizer.
+  final AudioOrganizerController? audioOrganizerController;
+
+  /// Optional controller wired to Documents Organizer.
+  final DocumentsOrganizerController? documentsOrganizerController;
+
+  /// Optional controller wired to Downloads Inbox.
+  final DownloadsInboxController? downloadsInboxController;
+
+  /// Optional controller wired to Automation rules.
+  final AutomationController? automationController;
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
@@ -70,6 +90,10 @@ class StorageKeeperApp extends StatelessWidget {
         swipeReviewService: swipeReviewService,
         folderTargetsController: folderTargetsController,
         smartSessionsController: smartSessionsController,
+        audioOrganizerController: audioOrganizerController,
+        documentsOrganizerController: documentsOrganizerController,
+        downloadsInboxController: downloadsInboxController,
+        automationController: automationController,
       ),
     );
   }

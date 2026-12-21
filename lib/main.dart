@@ -2,8 +2,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:storage_keeper/app/app.dart';
 import 'package:storage_keeper/core/database/database.dart';
+import 'package:storage_keeper/core/services/safe_file_mover.dart';
 import 'package:storage_keeper/core/services/safe_trash_service.dart';
 import 'package:storage_keeper/core/services/settings_service.dart';
+import 'package:storage_keeper/features/automation/data/local_sorting_rule_service.dart';
+import 'package:storage_keeper/features/automation/ui/automation_controller.dart';
 import 'package:storage_keeper/features/cleanup/data/local_cleanup_service.dart';
 import 'package:storage_keeper/features/cleanup/data/local_duplicate_service.dart';
 import 'package:storage_keeper/features/cleanup/data/local_file_finder_service.dart';
@@ -12,10 +15,16 @@ import 'package:storage_keeper/features/cleanup/ui/duplicate_controller.dart';
 import 'package:storage_keeper/features/cleanup/ui/file_finder_controller.dart';
 import 'package:storage_keeper/features/dashboard/data/isolate_storage_scanner.dart';
 import 'package:storage_keeper/features/dashboard/ui/dashboard_controller.dart';
+import 'package:storage_keeper/features/media_review/data/local_audio_organizer_service.dart';
+import 'package:storage_keeper/features/media_review/data/local_document_organizer_service.dart';
+import 'package:storage_keeper/features/media_review/data/local_downloads_inbox_service.dart';
 import 'package:storage_keeper/features/media_review/data/local_folder_target_service.dart';
 import 'package:storage_keeper/features/media_review/data/local_media_index_service.dart';
 import 'package:storage_keeper/features/media_review/data/local_smart_session_service.dart';
 import 'package:storage_keeper/features/media_review/data/local_swipe_review_service.dart';
+import 'package:storage_keeper/features/media_review/ui/audio_organizer_controller.dart';
+import 'package:storage_keeper/features/media_review/ui/documents_organizer_controller.dart';
+import 'package:storage_keeper/features/media_review/ui/downloads_inbox_controller.dart';
 import 'package:storage_keeper/features/media_review/ui/folder_targets_controller.dart';
 import 'package:storage_keeper/features/media_review/ui/media_library_controller.dart';
 import 'package:storage_keeper/features/media_review/ui/smart_sessions_controller.dart';
@@ -90,6 +99,51 @@ void main() {
     service: smartSessionService,
   );
 
+  final rulesRepository = SqliteRulesRepository(database);
+  final fileMover = SafeFileMover(actionLogRepository: actionLogRepository);
+
+  final sortingRuleService = LocalSortingRuleService(
+    rulesRepository: rulesRepository,
+    actionLogRepository: actionLogRepository,
+    safeTrashService: safeTrashService,
+    fileMover: fileMover,
+  );
+  final automationController = AutomationController(
+    service: sortingRuleService,
+  );
+
+  final audioOrganizerService = LocalAudioOrganizerService(
+    safeTrashService: safeTrashService,
+    actionLogRepository: actionLogRepository,
+    mediaIndexService: mediaIndexService,
+    mediaIndexRepository: mediaIndexRepository,
+    fileMover: fileMover,
+  );
+  final audioOrganizerController = AudioOrganizerController(
+    service: audioOrganizerService,
+  );
+
+  final documentOrganizerService = LocalDocumentOrganizerService(
+    safeTrashService: safeTrashService,
+    actionLogRepository: actionLogRepository,
+    mediaIndexService: mediaIndexService,
+    fileMover: fileMover,
+  );
+  final documentsOrganizerController = DocumentsOrganizerController(
+    service: documentOrganizerService,
+  );
+
+  final downloadsInboxService = LocalDownloadsInboxService(
+    safeTrashService: safeTrashService,
+    settingsService: settingsService,
+    actionLogRepository: actionLogRepository,
+    sortingRuleService: sortingRuleService,
+    fileMover: fileMover,
+  );
+  final downloadsInboxController = DownloadsInboxController(
+    service: downloadsInboxService,
+  );
+
   runApp(
     StorageKeeperApp(
       dashboardController: dashboardController,
@@ -100,6 +154,10 @@ void main() {
       swipeReviewService: swipeReviewService,
       folderTargetsController: folderTargetsController,
       smartSessionsController: smartSessionsController,
+      audioOrganizerController: audioOrganizerController,
+      documentsOrganizerController: documentsOrganizerController,
+      downloadsInboxController: downloadsInboxController,
+      automationController: automationController,
     ),
   );
 }

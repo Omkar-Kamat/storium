@@ -5,6 +5,12 @@ import '../../../core/widgets/widgets.dart';
 import '../domain/folder_target_models.dart';
 import '../domain/media_models.dart';
 import '../domain/swipe_review_service.dart';
+import 'audio_organizer_controller.dart';
+import 'audio_organizer_view.dart';
+import 'documents_organizer_controller.dart';
+import 'documents_organizer_view.dart';
+import 'downloads_inbox_controller.dart';
+import 'downloads_inbox_view.dart';
 import 'folder_targets_controller.dart';
 import 'folder_targets_panel.dart';
 import 'media_detail_dialog.dart';
@@ -18,7 +24,28 @@ import 'swipe_media_player.dart';
 import 'swipe_review_controller.dart';
 import 'swipe_review_page.dart';
 
-/// Media Library index & virtualized grid screen (powers swipe review).
+/// Top-level sorting modes inside [MediaReviewPage].
+enum MediaReviewSection {
+  /// Photo, video, and media library grid + swipe review.
+  library('Media Library'),
+
+  /// Audio grouping, quality/duplicate flagging, and playback.
+  audio('Audio'),
+
+  /// Documents and PDFs sorted by type and age with inline preview.
+  documents('Documents'),
+
+  /// One-by-one Downloads inbox triage.
+  downloadsInbox('Downloads Inbox');
+
+  const MediaReviewSection(this.label);
+
+  /// Display label.
+  final String label;
+}
+
+/// Media Library index & virtualized grid screen (powers swipe review),
+/// plus Audio, Documents, and Downloads Inbox sorting workflows.
 class MediaReviewPage extends StatefulWidget {
   /// Creates the [MediaReviewPage].
   const MediaReviewPage({
@@ -26,6 +53,10 @@ class MediaReviewPage extends StatefulWidget {
     this.swipeReviewService,
     this.folderTargetsController,
     this.smartSessionsController,
+    this.audioOrganizerController,
+    this.documentsOrganizerController,
+    this.downloadsInboxController,
+    this.initialSection = MediaReviewSection.library,
     this.playerFactory = defaultSwipeMediaPlayerFactory,
     super.key,
   });
@@ -42,6 +73,18 @@ class MediaReviewPage extends StatefulWidget {
   /// Optional controller managing ready-made smart review sessions.
   final SmartSessionsController? smartSessionsController;
 
+  /// Optional controller managing the Audio Organizer view.
+  final AudioOrganizerController? audioOrganizerController;
+
+  /// Optional controller managing the Documents Organizer view.
+  final DocumentsOrganizerController? documentsOrganizerController;
+
+  /// Optional controller managing the Downloads Inbox view.
+  final DownloadsInboxController? downloadsInboxController;
+
+  /// Initial section displayed when mounted.
+  final MediaReviewSection initialSection;
+
   /// Factory creating [SwipeMediaPlayer] instances for video/audio cards.
   final SwipeMediaPlayerFactory playerFactory;
 
@@ -52,10 +95,12 @@ class MediaReviewPage extends StatefulWidget {
 class _MediaReviewPageState extends State<MediaReviewPage> {
   final TextEditingController _searchController = TextEditingController();
   bool _showFolderTargets = false;
+  late MediaReviewSection _section;
 
   @override
   void initState() {
     super.initState();
+    _section = widget.initialSection;
     final ctrl = widget.controller;
     if (ctrl != null && !ctrl.isInitialized) {
       ctrl.initialize();
@@ -72,9 +117,92 @@ class _MediaReviewPageState extends State<MediaReviewPage> {
     super.dispose();
   }
 
+  bool get _hasExtendedSections =>
+      widget.audioOrganizerController != null ||
+      widget.documentsOrganizerController != null ||
+      widget.downloadsInboxController != null;
+
+  Widget _buildSectionSwitcher() {
+    final segments = <ButtonSegment<MediaReviewSection>>[
+      const ButtonSegment<MediaReviewSection>(
+        value: MediaReviewSection.library,
+        icon: Icon(Icons.photo_library_outlined, size: 18),
+        label: Text('Media Library'),
+      ),
+      if (widget.audioOrganizerController != null)
+        const ButtonSegment<MediaReviewSection>(
+          value: MediaReviewSection.audio,
+          icon: Icon(Icons.audiotrack_outlined, size: 18),
+          label: Text('Audio'),
+        ),
+      if (widget.documentsOrganizerController != null)
+        const ButtonSegment<MediaReviewSection>(
+          value: MediaReviewSection.documents,
+          icon: Icon(Icons.description_outlined, size: 18),
+          label: Text('Documents'),
+        ),
+      if (widget.downloadsInboxController != null)
+        const ButtonSegment<MediaReviewSection>(
+          value: MediaReviewSection.downloadsInbox,
+          icon: Icon(Icons.inbox_outlined, size: 18),
+          label: Text('Downloads Inbox'),
+        ),
+    ];
+
+    return SegmentedButton<MediaReviewSection>(
+      segments: segments,
+      selected: <MediaReviewSection>{_section},
+      onSelectionChanged: (selected) {
+        if (selected.isNotEmpty) {
+          setState(() => _section = selected.first);
+        }
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final ctrl = widget.controller;
+    if (ctrl == null && !_hasExtendedSections) {
+      return _buildUnconfiguredScaffold(context);
+    }
+
+    if (_section != MediaReviewSection.library) {
+      return Padding(
+        padding: const EdgeInsets.all(AppSpacing.xl),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (_hasExtendedSections) ...[
+              _buildSectionSwitcher(),
+              const SizedBox(height: AppSpacing.md),
+            ],
+            Expanded(
+              child: switch (_section) {
+                MediaReviewSection.audio => AudioOrganizerView(
+                    controller: widget.audioOrganizerController!,
+                    playerFactory: widget.playerFactory,
+                    onPickDestinationFolder:
+                        widget.folderTargetsController?.service.pickFolder ??
+                            widget.downloadsInboxController?.pickFolder,
+                  ),
+                MediaReviewSection.documents => DocumentsOrganizerView(
+                    controller: widget.documentsOrganizerController!,
+                    onPickDestinationFolder:
+                        widget.folderTargetsController?.service.pickFolder ??
+                            widget.downloadsInboxController?.pickFolder,
+                  ),
+                MediaReviewSection.downloadsInbox => DownloadsInboxView(
+                    controller: widget.downloadsInboxController!,
+                  ),
+                MediaReviewSection.library => const SizedBox.shrink(),
+              },
+            ),
+          ],
+        ),
+      );
+    }
+
     if (ctrl == null) {
       return _buildUnconfiguredScaffold(context);
     }
@@ -114,6 +242,10 @@ class _MediaReviewPageState extends State<MediaReviewPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    if (_hasExtendedSections) ...[
+                      _buildSectionSwitcher(),
+                      const SizedBox(height: AppSpacing.md),
+                    ],
                     _buildHeader(context, ctrl, theme),
                     if (ctrl.isIndexing && ctrl.progress != null) ...[
                       const SizedBox(height: AppSpacing.md),

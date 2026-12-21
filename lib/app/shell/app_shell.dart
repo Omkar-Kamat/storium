@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:storage_keeper/app/shell/app_destination.dart';
 import 'package:storage_keeper/app/shell/app_sidebar.dart';
+import 'package:storage_keeper/features/automation/ui/automation_controller.dart';
 import 'package:storage_keeper/features/automation/ui/automation_page.dart';
 import 'package:storage_keeper/features/cleanup/ui/cleanup_controller.dart';
 import 'package:storage_keeper/features/cleanup/ui/cleanup_page.dart';
@@ -9,6 +10,9 @@ import 'package:storage_keeper/features/cleanup/ui/file_finder_controller.dart';
 import 'package:storage_keeper/features/dashboard/ui/dashboard_controller.dart';
 import 'package:storage_keeper/features/dashboard/ui/dashboard_page.dart';
 import 'package:storage_keeper/features/media_review/domain/swipe_review_service.dart';
+import 'package:storage_keeper/features/media_review/ui/audio_organizer_controller.dart';
+import 'package:storage_keeper/features/media_review/ui/documents_organizer_controller.dart';
+import 'package:storage_keeper/features/media_review/ui/downloads_inbox_controller.dart';
 import 'package:storage_keeper/features/media_review/ui/folder_targets_controller.dart';
 import 'package:storage_keeper/features/media_review/ui/media_library_controller.dart';
 import 'package:storage_keeper/features/media_review/ui/media_review_page.dart';
@@ -29,6 +33,10 @@ class AppShell extends StatefulWidget {
     this.swipeReviewService,
     this.folderTargetsController,
     this.smartSessionsController,
+    this.audioOrganizerController,
+    this.documentsOrganizerController,
+    this.downloadsInboxController,
+    this.automationController,
     super.key,
   });
 
@@ -58,6 +66,18 @@ class AppShell extends StatefulWidget {
 
   /// Optional controller managing ready-made smart review sessions.
   final SmartSessionsController? smartSessionsController;
+
+  /// Optional controller managing the Audio Organizer view.
+  final AudioOrganizerController? audioOrganizerController;
+
+  /// Optional controller managing the Documents Organizer view.
+  final DocumentsOrganizerController? documentsOrganizerController;
+
+  /// Optional controller managing the Downloads Inbox view.
+  final DownloadsInboxController? downloadsInboxController;
+
+  /// Optional controller managing sorting rules in [AutomationPage].
+  final AutomationController? automationController;
 
   @override
   State<AppShell> createState() => _AppShellState();
@@ -102,12 +122,16 @@ class _AppShellState extends State<AppShell> {
         swipeReviewService: widget.swipeReviewService,
         folderTargetsController: widget.folderTargetsController,
         smartSessionsController: widget.smartSessionsController,
+        audioOrganizerController: widget.audioOrganizerController,
+        documentsOrganizerController: widget.documentsOrganizerController,
+        downloadsInboxController: widget.downloadsInboxController,
       ),
       AppDestination.updates => const UpdatesPage(
         key: ValueKey(AppDestination.updates),
       ),
-      AppDestination.automation => const AutomationPage(
-        key: ValueKey(AppDestination.automation),
+      AppDestination.automation => AutomationPage(
+        key: const ValueKey(AppDestination.automation),
+        controller: widget.automationController,
       ),
       AppDestination.settings => const SettingsPage(
         key: ValueKey(AppDestination.settings),

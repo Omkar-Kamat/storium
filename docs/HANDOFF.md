@@ -181,3 +181,14 @@ lib/
   - **Confirmation-Gated Folder Suggestions:** `LocalSmartSessionService.suggestFolderForItem` proposes destination targets using file type and capture date (`YYYY/YYYY-MM` or configured date mode) and always requires an explicit `Confirm Move` click before moving any file.
   - **Verification:** `flutter analyze` (0 issues), `flutter test` (all 76 tests passing), and `flutter build linux --debug` verified.
 - **Next:** Prompt 21 (audio, documents and Downloads inbox).
+
+## Entry 20 — 2026-12-21
+
+- **Status:** Extended sorting to Audio, Documents, Downloads Inbox, and Simple Rules on branch `feature/audio-docs-downloads`, wired into `MediaReviewPage`, `AutomationPage`, `AppShell`, `StorageKeeperApp`, and `lib/main.dart`:
+  - **Audio Organizer (`AudioOrganizerView`, `AudioOrganizerController`, `LocalAudioOrganizerService`):** Background-isolate scan extracting tags and stream metadata (`ffprobe` + pure-Dart fallback), grouping by **Artist**, **Album**, **Podcasts**, **Voice Notes**, and **Flagged** (exact duplicates + low-quality `< 128 kbps` / `< 22050 Hz` copies), inline playback via `SwipeMediaPlayer` before deciding, and safe filing/trashing via `SafeFileMover` & `SafeTrashService` with Undo.
+  - **Documents Organizer (`DocumentsOrganizerView`, `DocumentsOrganizerController`, `LocalDocumentOrganizerService`):** Background-isolate scan classifying PDFs, Text & Notes, Spreadsheets, Word & Slides, and Data & Config; sorting/filtering by type and age bucket (`Last 30 days` through `2+ years`); split-pane inline preview for PDFs (`pdftotext` + pure-Dart `BT...ET` fallback) and UTF-8 text files; and safe filing/trashing with confirmation & Undo.
+  - **Downloads Inbox (`DownloadsInboxView`, `DownloadsInboxController`, `LocalDownloadsInboxService`):** One-by-one triage of new arrivals in Downloads (newest first) with quick **File**, **Keep**, **Delete** (`SafeTrashService`), and **Undo** actions, plus rule-suggested destinations.
+  - **Simple Rules (`AutomationPage`, `AutomationController`, `RuleFormDialog`, `LocalSortingRuleService`):** Friendly rule builder (including quick presets like `"Receipts go to Finance"`), persisted in SQLite `rules` via `RulesRepository`, with dry-run folder preview, confirmation-gated batch apply, and Undo.
+  - **Verification:** `flutter analyze` (0 issues), `flutter test` (all 84 tests passing), and `flutter build linux --debug` verified.
+- **Phase Status:** Phase 3 is complete.
+- **Next:** Prompt 22 (update manager, read only).
