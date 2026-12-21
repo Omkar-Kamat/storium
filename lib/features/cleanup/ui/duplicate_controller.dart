@@ -25,6 +25,7 @@ class DuplicateController extends ChangeNotifier {
   int _similarityPercent = 92;
   CleanupExecutionResult? _lastResult;
   CleanupUndoResult? _lastUndoResult;
+  String? _lastRootPath;
 
   final Map<String, String> _keepPathByGroupId = <String, String>{};
   final Set<String> _selectedForRemovalPaths = <String>{};
@@ -111,6 +112,7 @@ class DuplicateController extends ChangeNotifier {
       return;
     }
 
+    _lastRootPath = rootPath;
     _isScanning = true;
     _errorMessage = null;
     notifyListeners();
@@ -275,7 +277,7 @@ class DuplicateController extends ChangeNotifier {
       _lastUndoResult = await service.undoSafeTrash(last);
       _isUndoing = false;
       notifyListeners();
-      await scan();
+      await scan(rootPath: _lastRootPath);
     } catch (error) {
       _errorMessage = 'Undo failed: $error';
       _isUndoing = false;

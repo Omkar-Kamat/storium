@@ -361,6 +361,7 @@ Future<void> _scanWorkerEntrypoint(_ScanWorkerRequest request) async {
     var scannedFiles = 0;
     var scannedBytes = 0;
     var lastProgressReportMs = 0;
+    var lastYieldMs = 0;
     final stopwatch = Stopwatch()..start();
 
     while (queue.isNotEmpty) {
@@ -380,7 +381,7 @@ Future<void> _scanWorkerEntrypoint(_ScanWorkerRequest request) async {
       }
 
       try {
-        await for (final entity in currentDir.list(
+        for (final entity in currentDir.listSync(
           followLinks: false,
         )) {
           if (isCancelled) {
@@ -399,7 +400,7 @@ Future<void> _scanWorkerEntrypoint(_ScanWorkerRequest request) async {
             }
           } else if (entity is File) {
             try {
-              final stat = await entity.stat();
+              final stat = entity.statSync();
               if (stat.type != FileSystemEntityType.file) {
                 continue;
               }
@@ -426,6 +427,18 @@ Future<void> _scanWorkerEntrypoint(_ScanWorkerRequest request) async {
                     currentPath: currentDir.path,
                   ),
                 );
+                // Yield after progress so cooperative cancel() calls are seen promptly.
+                lastYieldMs = elapsedMs;
+                await Future<void>.delayed(Duration.zero);
+                if (isCancelled) {
+                  request.replyPort.send(
+                    _WorkerCancelledMessage(
+                      scannedFiles: scannedFiles,
+                      scannedBytes: scannedBytes,
+                    ),
+                  );
+                  return;
+                }
               }
             } on FileSystemException {
               // Skip unreadable or vanished files without aborting the scan.
@@ -436,8 +449,12 @@ Future<void> _scanWorkerEntrypoint(_ScanWorkerRequest request) async {
         // Skip unreadable directories (e.g., permission denied).
       }
 
-      // Yield to the isolate event loop so cancel messages are processed promptly.
-      await Future<void>.delayed(Duration.zero);
+      // Yield periodically to the isolate event loop so cancel messages are processed promptly.
+      final elapsedMs = stopwatch.elapsedMilliseconds;
+      if (elapsedMs - lastYieldMs >= 40) {
+        lastYieldMs = elapsedMs;
+        await Future<void>.delayed(Duration.zero);
+      }
     }
 
     request.replyPort.send(_WorkerCompletedMessage(records));
