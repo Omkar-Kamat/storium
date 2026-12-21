@@ -6,6 +6,9 @@ import '../../../core/widgets/widgets.dart';
 import '../domain/sorting_rule_models.dart';
 import 'automation_controller.dart';
 import 'rule_form_dialog.dart';
+import 'scheduled_automation_section.dart';
+
+enum _AutomationTab { scheduled, rules }
 
 /// Automation screen for creating, toggling, previewing, and applying simple
 /// sorting rules.
@@ -25,11 +28,15 @@ class AutomationPage extends StatefulWidget {
 
 class _AutomationPageState extends State<AutomationPage> {
   final TextEditingController _folderController = TextEditingController();
+  late _AutomationTab _selectedTab;
 
   @override
   void initState() {
     super.initState();
     final ctrl = widget.controller;
+    _selectedTab = ctrl?.automationService != null
+        ? _AutomationTab.scheduled
+        : _AutomationTab.rules;
     if (ctrl != null && !ctrl.isInitialized) {
       ctrl.initialize();
     }
@@ -132,19 +139,44 @@ class _AutomationPageState extends State<AutomationPage> {
                         Text('Automation', style: theme.textTheme.headlineMedium),
                         const SizedBox(height: AppSpacing.xs),
                         Text(
-                          'Create simple sorting rules such as "Receipts go to Finance" and preview matches before applying.',
+                          _selectedTab == _AutomationTab.scheduled
+                              ? 'Schedule safe background cleanup, expired trash purging, and update checks.'
+                              : 'Create simple sorting rules such as "Receipts go to Finance" and preview matches before applying.',
                           style: theme.textTheme.bodyMedium,
                         ),
                       ],
                     ),
                   ),
-                  const SizedBox(width: AppSpacing.md),
-                  PrimaryButton(
-                    label: 'New Rule',
-                    icon: Icons.add,
-                    onPressed: () => _openRuleForm(context, ctrl),
+                  if (_selectedTab == _AutomationTab.rules) ...[
+                    const SizedBox(width: AppSpacing.md),
+                    PrimaryButton(
+                      label: 'New Rule',
+                      icon: Icons.add,
+                      onPressed: () => _openRuleForm(context, ctrl),
+                    ),
+                  ],
+                ],
+              ),
+              const SizedBox(height: AppSpacing.md),
+              SegmentedButton<_AutomationTab>(
+                segments: const <ButtonSegment<_AutomationTab>>[
+                  ButtonSegment<_AutomationTab>(
+                    value: _AutomationTab.scheduled,
+                    icon: Icon(Icons.schedule_outlined),
+                    label: Text('Scheduled Tasks'),
+                  ),
+                  ButtonSegment<_AutomationTab>(
+                    value: _AutomationTab.rules,
+                    icon: Icon(Icons.rule_outlined),
+                    label: Text('Sorting Rules'),
                   ),
                 ],
+                selected: <_AutomationTab>{_selectedTab},
+                onSelectionChanged: (selection) {
+                  setState(() {
+                    _selectedTab = selection.first;
+                  });
+                },
               ),
               if (ctrl.errorMessage != null) ...[
                 const SizedBox(height: AppSpacing.md),
@@ -184,7 +216,9 @@ class _AutomationPageState extends State<AutomationPage> {
                 ),
               ],
               const SizedBox(height: AppSpacing.lg),
-              if (ctrl.isLoading)
+              if (_selectedTab == _AutomationTab.scheduled)
+                ScheduledAutomationSection(controller: ctrl)
+              else if (ctrl.isLoading)
                 const Center(child: CircularProgressIndicator())
               else if (ctrl.rules.isEmpty)
                 AppCard(

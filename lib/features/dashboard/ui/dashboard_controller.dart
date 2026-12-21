@@ -2,16 +2,38 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../../automation/domain/automation_models.dart';
+import '../../automation/domain/automation_service.dart';
 import '../domain/storage_scan_models.dart';
 import '../domain/storage_scanner.dart';
 
 /// View-model coordinating cached snapshot hydration and background storage scans.
 class DashboardController extends ChangeNotifier {
   /// Creates a [DashboardController] backed by an optional [StorageScanner].
-  DashboardController({this.scanner});
+  DashboardController({
+    this.scanner,
+    this.automationService,
+    this.lowDiskThresholdBytes = defaultLowDiskThresholdBytes,
+    this.lowDiskFreeFraction = defaultLowDiskFreeFraction,
+  });
+
+  /// Default low disk space threshold in bytes (10 GiB).
+  static const int defaultLowDiskThresholdBytes = 10 * 1024 * 1024 * 1024;
+
+  /// Default low disk space threshold as a fraction of total capacity (10%).
+  static const double defaultLowDiskFreeFraction = 0.10;
 
   /// Optional scanner used to load cached results and run background scans.
   final StorageScanner? scanner;
+
+  /// Optional automation service used for one-click low-disk safe cleanup.
+  final AutomationService? automationService;
+
+  /// Free-byte threshold below which the low disk space alert is shown.
+  final int lowDiskThresholdBytes;
+
+  /// Free-fraction threshold below which the low disk space alert is shown.
+  final double lowDiskFreeFraction;
 
   StorageScanSnapshot? _snapshot;
   ScanProgress? _progress;
@@ -20,6 +42,9 @@ class DashboardController extends ChangeNotifier {
   bool _isCancelling = false;
   bool _initialized = false;
   bool _disposed = false;
+  bool _lowDiskAlertDismissed = false;
+  bool _isCleaningLowDisk = false;
+  AutomationTaskRunResult? _lowDiskCleanResult;
 
   StorageScanSession? _activeSession;
   StreamSubscription<ScanProgress>? _progressSubscription;
@@ -38,6 +63,57 @@ class DashboardController extends ChangeNotifier {
 
   /// Whether cancellation has been requested for the active scan.
   bool get isCancelling => _isCancelling;
+
+  /// Whether one-click low-disk safe cleanup is currently running.
+  bool get isCleaningLowDisk => _isCleaningLowDisk;
+
+  /// Result of the most recent one-click low-disk safe cleanup, if any.
+  AutomationTaskRunResult? get lowDiskCleanResult => _lowDiskCleanResult;
+
+  /// Whether the current volume is below the low disk space threshold.
+  bool get isLowDiskSpace {
+    if (_lowDiskAlertDismissed) {
+      return false;
+    }
+    final volume = _snapshot?.volumeStats;
+    if (volume == null || volume.totalBytes <= 0) {
+      return false;
+    }
+    final freeFraction = volume.freeBytes / volume.totalBytes;
+    return volume.freeBytes < lowDiskThresholdBytes ||
+        freeFraction < lowDiskFreeFraction;
+  }
+
+  /// Dismisses the low disk space alert for the current session.
+  void dismissLowDiskAlert() {
+    if (_lowDiskAlertDismissed) {
+      return;
+    }
+    _lowDiskAlertDismissed = true;
+    notifyListeners();
+  }
+
+  /// Runs one-click safe junk cleanup and refreshes the storage scan.
+  Future<void> runOneClickLowDiskCleanup() async {
+    final auto = automationService;
+    if (auto == null || _isCleaningLowDisk || _disposed) {
+      return;
+    }
+    _isCleaningLowDisk = true;
+    _errorMessage = null;
+    notifyListeners();
+    try {
+      _lowDiskCleanResult = await auto.runOneClickLowDiskCleanup();
+    } catch (error) {
+      _errorMessage = 'One-click cleanup failed: $error';
+    } finally {
+      if (!_disposed) {
+        _isCleaningLowDisk = false;
+        notifyListeners();
+      }
+    }
+    await startScan();
+  }
 
   /// Loads cached results immediately and triggers a background refresh scan.
   Future<void> initialize() async {

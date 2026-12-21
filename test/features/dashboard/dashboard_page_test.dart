@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:storage_keeper/app/app.dart';
+import 'package:storage_keeper/features/automation/domain/automation_models.dart';
+import 'package:storage_keeper/features/automation/domain/automation_service.dart';
 import 'package:storage_keeper/features/dashboard/domain/storage_category.dart';
 import 'package:storage_keeper/features/dashboard/domain/storage_scan_models.dart';
 import 'package:storage_keeper/features/dashboard/domain/storage_scanner.dart';
@@ -176,4 +178,106 @@ void main() {
       expect(find.text('Media index not configured'), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'DashboardPage shows low disk space alert and runs one-click safe cleanup',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+
+      final lowDiskSnapshot = StorageScanSnapshot(
+        rootPath: '/home',
+        volumeStats: const DiskVolumeStats(
+          totalBytes: 100000000000,
+          usedBytes: 96000000000,
+          freeBytes: 4000000000,
+          mountPath: '/home',
+        ),
+        categories: const <CategoryUsage>[],
+        biggestFolders: const <FolderUsage>[],
+        totalScannedBytes: 0,
+        totalFiles: 0,
+        scannedAt: DateTime.utc(2026, 12, 21),
+        isFromCache: true,
+      );
+      final scanner = _FakeStorageScanner(
+        cachedSnapshot: lowDiskSnapshot,
+        freshSnapshot: lowDiskSnapshot,
+      );
+      final autoService = _FakeLowDiskAutomationService();
+      final controller = DashboardController(
+        scanner: scanner,
+        automationService: autoService,
+      );
+
+      await tester.pumpWidget(
+        StorageKeeperApp(dashboardController: controller),
+      );
+      await tester.pump();
+      await tester.pump();
+      scanner.completeFresh();
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Low disk space:'), findsOneWidget);
+      expect(find.text('Clean Safe Junk Now'), findsOneWidget);
+
+      await tester.tap(find.text('Clean Safe Junk Now'));
+      await tester.pump();
+      scanner.completeFresh();
+      await tester.pumpAndSettle();
+
+      expect(autoService.oneClickCalls, 1);
+      expect(
+        find.text('Moved 5 safe junk item(s) (120 MB) to Safe Trash.'),
+        findsOneWidget,
+      );
+    },
+  );
+}
+
+class _FakeLowDiskAutomationService implements AutomationService {
+  int oneClickCalls = 0;
+
+  @override
+  Future<AutomationTaskRunResult> runOneClickLowDiskCleanup() async {
+    oneClickCalls++;
+    return AutomationTaskRunResult(
+      task: AutomationTaskKind.safeJunkCleanup,
+      dryRun: false,
+      success: true,
+      summary: 'Moved 5 safe junk item(s) (120 MB) to Safe Trash.',
+      ranAt: DateTime.utc(2026, 12, 21),
+      itemsAffected: 5,
+      bytesReclaimed: 120 * 1024 * 1024,
+    );
+  }
+
+  @override
+  Future<AutomationConfig> addNeverTouchFolder(String folderPath) =>
+      throw UnimplementedError();
+
+  @override
+  Future<AutomationConfig> loadConfig() => throw UnimplementedError();
+
+  @override
+  Future<String?> pickNeverTouchFolder() => throw UnimplementedError();
+
+  @override
+  Future<AutomationDryRunPreview> previewDryRun() => throw UnimplementedError();
+
+  @override
+  Future<AutomationConfig> removeNeverTouchFolder(String folderPath) =>
+      throw UnimplementedError();
+
+  @override
+  Future<AutomationTaskRunResult> runTask(
+    AutomationTaskKind task, {
+    bool dryRun = false,
+  }) =>
+      throw UnimplementedError();
+
+  @override
+  Future<AutomationConfig> saveJobConfig(AutomationJobConfig jobConfig) =>
+      throw UnimplementedError();
 }

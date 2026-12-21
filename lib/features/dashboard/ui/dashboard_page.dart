@@ -3,6 +3,7 @@ import 'package:storage_keeper/core/theme/app_spacing.dart';
 import 'package:storage_keeper/core/utils/byte_formatter.dart';
 import 'package:storage_keeper/core/widgets/widgets.dart';
 
+import '../../automation/domain/automation_models.dart';
 import '../domain/storage_scan_models.dart';
 import 'biggest_folders_card.dart';
 import 'category_breakdown_chart.dart';
@@ -86,6 +87,17 @@ class _DashboardPageState extends State<DashboardPage> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               _buildHeader(theme, snapshot, isScanning),
+              if (_controller.lowDiskCleanResult != null) ...[
+                const SizedBox(height: AppSpacing.md),
+                _buildLowDiskResultBanner(
+                  theme,
+                  _controller.lowDiskCleanResult!,
+                ),
+              ],
+              if (_controller.isLowDiskSpace && volume != null) ...[
+                const SizedBox(height: AppSpacing.md),
+                _buildLowDiskSpaceBanner(theme, volume),
+              ],
               if (isScanning) ...[
                 const SizedBox(height: AppSpacing.md),
                 _buildScanProgressCard(theme, progress),
@@ -306,6 +318,94 @@ class _DashboardPageState extends State<DashboardPage> {
               description:
                   'Start a quick scan to group files into images, videos, audio, documents, archives, apps & caches, and other.',
             ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLowDiskSpaceBanner(ThemeData theme, DiskVolumeStats volume) {
+    final freePercent = volume.totalBytes > 0
+        ? ((volume.freeBytes / volume.totalBytes) * 100).round()
+        : 0;
+    final canOneClickClean = _controller.automationService != null;
+
+    return AppCard(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            Icons.warning_amber_rounded,
+            color: theme.colorScheme.error,
+          ),
+          const SizedBox(width: AppSpacing.sm),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Low disk space: ${ByteFormatter.format(volume.freeBytes)} free ($freePercent% remaining)',
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    color: theme.colorScheme.error,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  'Move temporary caches, thumbnails, and desktop trash to Safe Trash. '
+                  'Personal media and documents are never touched.',
+                  style: theme.textTheme.bodySmall,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: AppSpacing.sm),
+          if (canOneClickClean)
+            FilledButton.icon(
+              onPressed: _controller.isCleaningLowDisk
+                  ? null
+                  : _controller.runOneClickLowDiskCleanup,
+              icon: const Icon(Icons.cleaning_services_outlined, size: 18),
+              label: Text(
+                _controller.isCleaningLowDisk
+                    ? 'Cleaning...'
+                    : 'Clean Safe Junk Now',
+              ),
+            )
+          else
+            FilledButton.icon(
+              onPressed: widget.onCleanNow,
+              icon: const Icon(Icons.cleaning_services_outlined, size: 18),
+              label: const Text('Clean Now'),
+            ),
+          const SizedBox(width: AppSpacing.xs),
+          IconButton(
+            tooltip: 'Dismiss alert',
+            onPressed: _controller.dismissLowDiskAlert,
+            icon: const Icon(Icons.close, size: 18),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLowDiskResultBanner(
+    ThemeData theme,
+    AutomationTaskRunResult result,
+  ) {
+    return AppCard(
+      child: Row(
+        children: [
+          Icon(
+            result.success
+                ? Icons.check_circle_outline
+                : Icons.error_outline,
+            color: result.success
+                ? theme.colorScheme.primary
+                : theme.colorScheme.error,
+          ),
+          const SizedBox(width: AppSpacing.sm),
+          Expanded(
+            child: Text(result.summary, style: theme.textTheme.bodyMedium),
+          ),
         ],
       ),
     );

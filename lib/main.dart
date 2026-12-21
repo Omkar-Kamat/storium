@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:storage_keeper/app/app.dart';
@@ -5,7 +7,11 @@ import 'package:storage_keeper/core/database/database.dart';
 import 'package:storage_keeper/core/services/safe_file_mover.dart';
 import 'package:storage_keeper/core/services/safe_trash_service.dart';
 import 'package:storage_keeper/core/services/settings_service.dart';
+import 'package:storage_keeper/features/automation/data/headless_cli_parser.dart';
+import 'package:storage_keeper/features/automation/data/headless_task_runner.dart';
+import 'package:storage_keeper/features/automation/data/local_automation_service.dart';
 import 'package:storage_keeper/features/automation/data/local_sorting_rule_service.dart';
+import 'package:storage_keeper/features/automation/data/systemd_scheduler_service.dart';
 import 'package:storage_keeper/features/automation/ui/automation_controller.dart';
 import 'package:storage_keeper/features/cleanup/data/local_cleanup_service.dart';
 import 'package:storage_keeper/features/cleanup/data/local_duplicate_service.dart';
@@ -31,7 +37,13 @@ import 'package:storage_keeper/features/media_review/ui/smart_sessions_controlle
 import 'package:storage_keeper/features/updates/data/local_update_service.dart';
 import 'package:storage_keeper/features/updates/ui/updates_controller.dart';
 
-void main() {
+Future<void> main(List<String> args) async {
+  final cliOptions = HeadlessCliParser.parse(args);
+  if (cliOptions.isHeadless) {
+    final exitCode = await const HeadlessTaskRunner().run(cliOptions);
+    exit(exitCode);
+  }
+
   WidgetsFlutterBinding.ensureInitialized();
   MediaKit.ensureInitialized();
 
@@ -52,12 +64,33 @@ void main() {
     scanCacheRepository: scanCacheRepository,
     settingsService: settingsService,
   );
-  final dashboardController = DashboardController(scanner: storageScanner);
 
   final cleanupService = LocalCleanupService(
     safeTrashService: safeTrashService,
   );
   final cleanupController = CleanupController(cleanupService: cleanupService);
+
+  final updateService = LocalUpdateService(
+    settingsService: settingsService,
+    actionLogRepository: actionLogRepository,
+    cleanupService: cleanupService,
+  );
+  final updatesController = UpdatesController(service: updateService);
+
+  final schedulerService = SystemdSchedulerService();
+  final automationService = LocalAutomationService(
+    settingsService: settingsService,
+    cleanupService: cleanupService,
+    safeTrashService: safeTrashService,
+    updateService: updateService,
+    schedulerService: schedulerService,
+    actionLogRepository: actionLogRepository,
+  );
+
+  final dashboardController = DashboardController(
+    scanner: storageScanner,
+    automationService: automationService,
+  );
 
   final fileFinderService = LocalFileFinderService(
     safeTrashService: safeTrashService,
@@ -112,6 +145,7 @@ void main() {
   );
   final automationController = AutomationController(
     service: sortingRuleService,
+    automationService: automationService,
   );
 
   final audioOrganizerService = LocalAudioOrganizerService(
@@ -145,13 +179,6 @@ void main() {
   final downloadsInboxController = DownloadsInboxController(
     service: downloadsInboxService,
   );
-
-  final updateService = LocalUpdateService(
-    settingsService: settingsService,
-    actionLogRepository: actionLogRepository,
-    cleanupService: cleanupService,
-  );
-  final updatesController = UpdatesController(service: updateService);
 
   runApp(
     StorageKeeperApp(

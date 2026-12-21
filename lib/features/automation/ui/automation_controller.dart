@@ -1,26 +1,39 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../domain/automation_models.dart';
+import '../domain/automation_service.dart';
 import '../domain/sorting_rule_models.dart';
 import '../domain/sorting_rule_service.dart';
 
-/// UI state controller for creating, toggling, previewing, and applying simple
-/// sorting rules.
+/// UI state controller for scheduled automation jobs, dry-run previews,
+/// never-touch folders, and simple sorting rules.
 class AutomationController extends ChangeNotifier {
   /// Creates an [AutomationController].
-  AutomationController({required this.service});
+  AutomationController({
+    required this.service,
+    this.automationService,
+  });
 
   /// Underlying sorting rule service.
   final SortingRuleService service;
+
+  /// Optional scheduled automation service.
+  final AutomationService? automationService;
 
   bool _isInitialized = false;
   bool _isLoading = false;
   bool _isPreviewing = false;
   bool _isApplying = false;
+  bool _isLoadingConfig = false;
+  bool _isRunningDryRun = false;
+  bool _isSyncingJob = false;
   String? _errorMessage;
   String? _statusMessage;
   List<SortingRule> _rules = const <SortingRule>[];
   List<RuleMatchCandidate> _previewCandidates = const <RuleMatchCandidate>[];
   RuleApplyResult? _lastApplyResult;
+  AutomationConfig? _automationConfig;
+  AutomationDryRunPreview? _dryRunPreview;
 
   /// Whether initial load has run.
   bool get isInitialized => _isInitialized;
@@ -33,6 +46,21 @@ class AutomationController extends ChangeNotifier {
 
   /// Whether confirmed matches are currently being applied.
   bool get isApplying => _isApplying;
+
+  /// Whether scheduled automation config is currently loading.
+  bool get isLoadingConfig => _isLoadingConfig;
+
+  /// Whether a dry-run preview is currently running.
+  bool get isRunningDryRun => _isRunningDryRun;
+
+  /// Whether a scheduled job change is currently syncing.
+  bool get isSyncingJob => _isSyncingJob;
+
+  /// Current scheduled automation configuration, if available.
+  AutomationConfig? get automationConfig => _automationConfig;
+
+  /// Latest dry-run preview across automation jobs, if generated.
+  AutomationDryRunPreview? get dryRunPreview => _dryRunPreview;
 
   /// Latest error message, if any.
   String? get errorMessage => _errorMessage;
@@ -49,10 +77,13 @@ class AutomationController extends ChangeNotifier {
   /// Latest apply result, used for one-click Undo.
   RuleApplyResult? get lastApplyResult => _lastApplyResult;
 
-  /// Loads saved rules from storage.
+  /// Loads saved rules and scheduled automation configuration.
   Future<void> initialize() async {
     _isInitialized = true;
-    await loadRules();
+    await Future.wait<void>(<Future<void>>[
+      loadRules(),
+      loadAutomationConfig(),
+    ]);
   }
 
   /// Reloads all rules.
@@ -185,5 +216,137 @@ class AutomationController extends ChangeNotifier {
   /// Opens a native folder picker.
   Future<String?> pickFolder({String? initialPath}) {
     return service.pickDestinationFolder(initialPath: initialPath);
+  }
+
+  /// Loads scheduled automation jobs and never-touch folders.
+  Future<void> loadAutomationConfig() async {
+    final auto = automationService;
+    if (auto == null) {
+      return;
+    }
+    _isLoadingConfig = true;
+    notifyListeners();
+    try {
+      _automationConfig = await auto.loadConfig();
+    } catch (error) {
+      _errorMessage = 'Could not load automation settings: $error';
+    } finally {
+      _isLoadingConfig = false;
+      notifyListeners();
+    }
+  }
+
+  /// Toggles a scheduled job on or off and syncs user-level timers.
+  Future<void> toggleScheduledJob(
+    AutomationTaskKind task,
+    bool isEnabled,
+  ) async {
+    final auto = automationService;
+    final current = _automationConfig?.jobFor(task);
+    if (auto == null || current == null) {
+      return;
+    }
+    await _saveJob(current.copyWith(isEnabled: isEnabled));
+  }
+
+  /// Updates the schedule cadence for a scheduled job.
+  Future<void> updateJobSchedule(
+    AutomationTaskKind task,
+    AutomationSchedule schedule,
+  ) async {
+    final auto = automationService;
+    final current = _automationConfig?.jobFor(task);
+    if (auto == null || current == null) {
+      return;
+    }
+    await _saveJob(current.copyWith(schedule: schedule));
+  }
+
+  Future<void> _saveJob(AutomationJobConfig updatedJob) async {
+    final auto = automationService;
+    if (auto == null) {
+      return;
+    }
+    _isSyncingJob = true;
+    _errorMessage = null;
+    notifyListeners();
+    try {
+      _automationConfig = await auto.saveJobConfig(updatedJob);
+      _statusMessage = updatedJob.isEnabled
+          ? 'Scheduled "${updatedJob.task.title}" (${updatedJob.schedule.label}).'
+          : 'Paused "${updatedJob.task.title}".';
+    } catch (error) {
+      _errorMessage = 'Could not update schedule: $error';
+    } finally {
+      _isSyncingJob = false;
+      notifyListeners();
+    }
+  }
+
+  /// Runs a dry-run simulation of enabled automation tasks.
+  Future<void> runDryRunPreview() async {
+    final auto = automationService;
+    if (auto == null) {
+      return;
+    }
+    _isRunningDryRun = true;
+    _errorMessage = null;
+    notifyListeners();
+    try {
+      _dryRunPreview = await auto.previewDryRun();
+      _statusMessage = 'Dry-run preview ready. No files were changed.';
+    } catch (error) {
+      _errorMessage = 'Could not run dry-run preview: $error';
+    } finally {
+      _isRunningDryRun = false;
+      notifyListeners();
+    }
+  }
+
+  /// Opens the native folder picker and adds the chosen folder to never-touch.
+  Future<void> pickAndAddNeverTouchFolder() async {
+    final auto = automationService;
+    if (auto == null) {
+      return;
+    }
+    final picked = await auto.pickNeverTouchFolder();
+    if (picked == null || picked.trim().isEmpty) {
+      return;
+    }
+    await addNeverTouchFolder(picked);
+  }
+
+  /// Adds [folderPath] to the never-touch folder list.
+  Future<void> addNeverTouchFolder(String folderPath) async {
+    final auto = automationService;
+    if (auto == null) {
+      return;
+    }
+    _errorMessage = null;
+    try {
+      _automationConfig = await auto.addNeverTouchFolder(folderPath);
+      _statusMessage = 'Added "$folderPath" to never-touch folders.';
+      notifyListeners();
+    } catch (error) {
+      _errorMessage = 'Could not add never-touch folder: $error';
+      notifyListeners();
+    }
+  }
+
+  /// Removes [folderPath] from the never-touch folder list.
+  Future<void> removeNeverTouchFolder(String folderPath) async {
+    final auto = automationService;
+    if (auto == null) {
+      return;
+    }
+    _errorMessage = null;
+    try {
+      _automationConfig = await auto.removeNeverTouchFolder(folderPath);
+      _statusMessage = 'Removed "$folderPath" from never-touch folders.';
+      notifyListeners();
+    } catch (error) {
+      _errorMessage = 'Could not remove never-touch folder: $error';
+      notifyListeners();
+    }
   }
 }

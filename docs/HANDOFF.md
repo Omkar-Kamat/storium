@@ -215,3 +215,14 @@ lib/
   - **Verification:** `flutter analyze` (0 issues), `flutter test` (all 106 tests passing, including `update_safety_test.dart` and `updates_page_test.dart`), and `flutter build linux --debug` verified.
 - **Phase Status:** Phase 4 is complete.
 - **Next:** Prompt 24 (automation).
+
+## Entry 23 — 2026-12-21
+
+- **Status:** Implemented automatic cleanup & update scheduling, headless CLI mode, and low disk space one-click cleaning on branch `feature/automation`, wired into `lib/main.dart`, `AutomationPage`, `AutomationController`, `DashboardPage`, and `DashboardController`:
+  - **Headless CLI Mode (`HeadlessCliParser`, `HeadlessTaskRunner`):** Invoking `storage_keeper --task=<name> [--dry-run]` (or `--list-tasks` / `--help`) executes a single named task (`safe-junk-cleanup`, `purge-expired-trash`, `check-updates`, `install-updates`) in pure Dart without booting the Flutter UI and exits with a clear status code.
+  - **User-Level Scheduled Jobs (`SystemdSchedulerService`):** Registers and unregisters `~/.config/systemd/user/storage-keeper-*.{service,timer}` units for `Daily`, `Weekly`, and `When idle` (`Nice=19`, `IOSchedulingClass=idle`) cadences via `systemctl --user`.
+  - **Automation Screen (`AutomationPage`, `ScheduledAutomationSection`):** Added a `Scheduled Tasks` / `Sorting Rules` switcher with plain-language toggles for all 4 jobs, schedule dropdowns (`Daily`, `Weekly`, `When idle`), a **Dry-Run Preview** card, and a shared **Never Touch Folders** list (`media_excluded_folders`).
+  - **Strict Safety Rule:** `LocalAutomationService` strictly restricts automatic cleanup to non-admin safe junk categories outside never-touch folders; personal media and documents are never auto-deleted (only queued for user review), and background update installation only runs non-interactive Flatpak updates while leaving system/Snap updates for user approval.
+  - **Low Disk Space Alert (`DashboardPage`, `DashboardController`):** Displays a dismissible low-disk-space alert when free space drops below `10 GiB` or `10%`, offering one-click **Clean Safe Junk Now** via `SafeTrashService` and refreshing the dashboard scan.
+  - **Verification:** `flutter analyze` (0 issues), `flutter test` (all 117 tests passing, including `automation_service_test.dart`, `automation_page_test.dart`, and `dashboard_page_test.dart`), and `flutter build linux --debug` verified.
+- **Next:** Prompt 25 (notifications, tray and reports).
