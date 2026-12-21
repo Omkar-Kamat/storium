@@ -182,7 +182,7 @@ class LocalFileFinderService implements FileFinderService {
     try {
       await Process.start(
         'xdg-open',
-        <String>[parentPath],
+        <String>['--', parentPath],
         mode: ProcessStartMode.detached,
       );
       return true;

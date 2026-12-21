@@ -372,6 +372,15 @@ class LocalDependencyManagerService implements DependencyManagerService {
     String previousBranch,
     String tempBranch,
   ) async {
+    final headResult = await _commandRunner(
+      'git',
+      const ['rev-parse', '--abbrev-ref', 'HEAD'],
+      workingDirectory: repoPath,
+    );
+    if (headResult.exitCode != 0 || headResult.stdout.trim() != tempBranch) {
+      return false;
+    }
+
     await _commandRunner(
       'git',
       const ['reset', '--hard', 'HEAD'],
@@ -387,7 +396,7 @@ class LocalDependencyManagerService implements DependencyManagerService {
     }
     await _commandRunner(
       'git',
-      ['branch', '-D', tempBranch],
+      ['branch', '-D', '--', tempBranch],
       workingDirectory: repoPath,
     );
     return true;
@@ -771,11 +780,27 @@ class LocalDependencyManagerService implements DependencyManagerService {
     }).toList(growable: false);
   }
 
+  static final RegExp _safePackageNamePattern =
+      RegExp(r'^[a-zA-Z0-9@._/\-]+$');
+  static final RegExp _safeVersionPattern =
+      RegExp(r'^[a-zA-Z0-9._+\-]+$');
+
   (String, List<String>)? _buildUpdateCommand({
     required DependencyFileInfo files,
     required String packageName,
     String? targetVersion,
   }) {
+    if (packageName.isEmpty ||
+        packageName.startsWith('-') ||
+        !_safePackageNamePattern.hasMatch(packageName)) {
+      return null;
+    }
+    if (targetVersion != null &&
+        (targetVersion.isEmpty ||
+            targetVersion.startsWith('-') ||
+            !_safeVersionPattern.hasMatch(targetVersion))) {
+      return null;
+    }
     switch (files.ecosystem) {
       case ProjectType.flutterDart:
         final exe = files.isFlutterProject ? 'flutter' : 'dart';

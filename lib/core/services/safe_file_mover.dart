@@ -167,6 +167,12 @@ class SafeFileMover {
     final stagingPath = await _nextStagingPath(destDir, _basename(destinationPath));
     try {
       await _copyVerified(sourcePath, stagingPath, expectedBytes);
+      if (await FileSystemEntity.type(destinationPath, followLinks: false) !=
+          FileSystemEntityType.notFound) {
+        throw const SafeMoveException(
+          'Destination path appeared concurrently during cross-drive move.',
+        );
+      }
       await File(stagingPath).rename(destinationPath);
       await File(sourcePath).delete();
     } catch (error) {
@@ -192,6 +198,36 @@ class SafeFileMover {
       throw SafeMoveException(
         'File verification failed after copy ($actualBytes != $expectedBytes bytes).',
       );
+    }
+    if (actualBytes == 0) {
+      return;
+    }
+    final firstRaf = await File(sourcePath).open();
+    final secondRaf = await copied.open();
+    try {
+      const chunkSize = 64 * 1024;
+      while (true) {
+        final chunkA = await firstRaf.read(chunkSize);
+        final chunkB = await secondRaf.read(chunkSize);
+        if (chunkA.length != chunkB.length) {
+          throw const SafeMoveException(
+            'File verification failed after copy: byte length mismatch.',
+          );
+        }
+        if (chunkA.isEmpty) {
+          return;
+        }
+        for (var i = 0; i < chunkA.length; i++) {
+          if (chunkA[i] != chunkB[i]) {
+            throw const SafeMoveException(
+              'File verification failed after copy: content mismatch.',
+            );
+          }
+        }
+      }
+    } finally {
+      await firstRaf.close();
+      await secondRaf.close();
     }
   }
 

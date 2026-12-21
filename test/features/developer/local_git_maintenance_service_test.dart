@@ -172,10 +172,11 @@ void main() {
     expect(
       commandsRun.any(
         (c) =>
-            c.length == 3 &&
+            c.length == 4 &&
             c[0] == 'branch' &&
-            c[1] == 'feature/old' &&
-            c[2] == 'deadbeef1234567890abcdef1234567890abcdef',
+            c[1] == '--' &&
+            c[2] == 'feature/old' &&
+            c[3] == 'deadbeef1234567890abcdef1234567890abcdef',
       ),
       isTrue,
     );
