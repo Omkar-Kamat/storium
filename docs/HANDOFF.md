@@ -325,3 +325,8 @@ lib/
   - Add Wayland native system tray fallback / `libappindicator` compatibility polish and `2.0x` DPI visual spot-checks on secondary Developer tables.
   - Add exportable CSV/JSON storage & activity reports and custom user-defined Smart Session filters.
 - **Next:** Tag `v1.0.0` and push tag to trigger `.github/workflows/release.yml`.
+
+## Entry 32 — 2026-12-22 (Fix Snap `libmpv-dev` Build Dependency)
+
+- **Status:** Added `libmpv-dev` to `build-packages` in `snap/snapcraft.yaml` to fix the `PkgConfig::mpv` CMake failure in `media_kit_video` during the `build-snap` GitHub Actions job.
+- **Next:** Merge/push to `main` and re-tag/push `v1.0.0` (or `v1.0.1`) to re-run `.github/workflows/release.yml`.
