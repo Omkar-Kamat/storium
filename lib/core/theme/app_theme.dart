@@ -64,7 +64,7 @@ abstract final class AppTheme {
       onSurfaceVariant: _darkTextSecondary,
       outline: _darkBorder,
       outlineVariant: _darkBorder,
-      error: Color(0xFFE53E3E),
+      error: Color(0xFFC53030),
       onError: Colors.white,
     );
 
