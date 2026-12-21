@@ -40,6 +40,45 @@ enum AutomationTaskKind {
         'Automatically installs non-interactive updates (such as Flatpak). '
         'System updates needing your password wait for your approval.',
     isOptional: true,
+  ),
+
+  /// Fetches remotes for all discovered Git repositories (never pulls into a dirty tree).
+  devFetchRepos(
+    cliName: 'dev-fetch-repos',
+    unitName: 'dev-fetch-repos',
+    title: 'Fetch All Repositories (Optional)',
+    description:
+        'Fetches remotes for all discovered Git repositories and notifies about unpushed commits. '
+        'Never pulls into a dirty tree.',
+    isOptional: true,
+    isDeveloperTask: true,
+    defaultSchedule: AutomationSchedule.weekly,
+  ),
+
+  /// Checks discovered projects for outdated packages and security advisories.
+  devCheckDependencies(
+    cliName: 'dev-check-dependencies',
+    unitName: 'dev-check-dependencies',
+    title: 'Check Outdated & Vulnerable Dependencies (Optional)',
+    description:
+        'Checks developer projects for outdated dependencies and security advisories. '
+        'Never updates dependencies automatically.',
+    isOptional: true,
+    isDeveloperTask: true,
+    defaultSchedule: AutomationSchedule.weekly,
+  ),
+
+  /// Scans for stale build output and suggests cleanup for user review.
+  devStaleBuildSuggestion(
+    cliName: 'dev-stale-build-suggestion',
+    unitName: 'dev-stale-build-suggestion',
+    title: 'Stale Build Output Suggestion (Optional)',
+    description:
+        'Scans repositories for stale build and cache folders and suggests cleanup for your review. '
+        'Never deletes anything from a repository without your review.',
+    isOptional: true,
+    isDeveloperTask: true,
+    defaultSchedule: AutomationSchedule.monthly,
   );
 
   const AutomationTaskKind({
@@ -48,6 +87,8 @@ enum AutomationTaskKind {
     required this.title,
     required this.description,
     required this.isOptional,
+    this.isDeveloperTask = false,
+    this.defaultSchedule = AutomationSchedule.daily,
   });
 
   /// Canonical CLI flag name for `--task=<cliName>`.
@@ -64,6 +105,12 @@ enum AutomationTaskKind {
 
   /// Whether this task is opt-in / optional.
   final bool isOptional;
+
+  /// Whether this task belongs to the Developer automation section.
+  final bool isDeveloperTask;
+
+  /// Default schedule cadence when the job is first initialized.
+  final AutomationSchedule defaultSchedule;
 
   /// Parses a CLI task name (supports both kebab-case and snake_case).
   static AutomationTaskKind? fromCliName(String raw) {
@@ -91,6 +138,13 @@ enum AutomationSchedule {
     storageValue: 'weekly',
     label: 'Weekly',
     description: 'Runs once a week',
+  ),
+
+  /// Run once per month.
+  monthly(
+    storageValue: 'monthly',
+    label: 'Monthly',
+    description: 'Runs once a month',
   ),
 
   /// Run when the system is idle / low-priority background window.

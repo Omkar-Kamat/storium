@@ -209,6 +209,11 @@ class SystemdSchedulerService implements AutomationSchedulerService {
           ..writeln('OnCalendar=weekly')
           ..writeln('Persistent=true')
           ..writeln('RandomizedDelaySec=30m');
+      case AutomationSchedule.monthly:
+        buffer
+          ..writeln('OnCalendar=monthly')
+          ..writeln('Persistent=true')
+          ..writeln('RandomizedDelaySec=1h');
       case AutomationSchedule.whenIdle:
         buffer
           ..writeln('OnBootSec=10min')

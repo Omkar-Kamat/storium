@@ -39,6 +39,7 @@ class _SourceChip extends StatelessWidget {
       UpdateSource.system => 'System (APT)',
       UpdateSource.snap => 'Snap',
       UpdateSource.flatpak => 'Flatpak',
+      UpdateSource.developer => 'Dev Toolchains',
     };
 
     final (icon, detail, tint) = switch (status.status) {

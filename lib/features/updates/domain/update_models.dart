@@ -8,6 +8,9 @@ enum UpdateSource {
 
   /// Flatpak applications and runtimes (`flatpak`).
   flatpak,
+
+  /// Developer toolchains and global CLI tools (`flutter`, `nvm`, `rustup`, `npm -g`, `pipx`).
+  developer,
 }
 
 /// Availability and check outcome for a package manager source.
@@ -77,6 +80,9 @@ class PendingUpdate {
     this.isSecurity = false,
     this.requiresRestart = false,
     this.notes,
+    this.releaseNotes,
+    this.releaseNotesUrl,
+    this.rollbackNote,
   });
 
   /// Deserializes a [PendingUpdate] from a JSON map.
@@ -92,6 +98,9 @@ class PendingUpdate {
       isSecurity: json['isSecurity'] as bool? ?? false,
       requiresRestart: json['requiresRestart'] as bool? ?? false,
       notes: json['notes'] as String?,
+      releaseNotes: json['releaseNotes'] as String?,
+      releaseNotesUrl: json['releaseNotesUrl'] as String?,
+      rollbackNote: json['rollbackNote'] as String?,
     );
   }
 
@@ -125,6 +134,15 @@ class PendingUpdate {
   /// Optional extra details (e.g., repository suite, branch, or publisher).
   final String? notes;
 
+  /// Human-readable release notes summary for this update, when available.
+  final String? releaseNotes;
+
+  /// Official release notes or changelog URL for this update, when available.
+  final String? releaseNotesUrl;
+
+  /// Safe rollback instructions or command for reverting this update.
+  final String? rollbackNote;
+
   /// Returns a copy of this update with overridden fields.
   PendingUpdate copyWith({
     String? id,
@@ -137,6 +155,9 @@ class PendingUpdate {
     bool? isSecurity,
     bool? requiresRestart,
     String? notes,
+    String? releaseNotes,
+    String? releaseNotesUrl,
+    String? rollbackNote,
   }) {
     return PendingUpdate(
       id: id ?? this.id,
@@ -149,6 +170,9 @@ class PendingUpdate {
       isSecurity: isSecurity ?? this.isSecurity,
       requiresRestart: requiresRestart ?? this.requiresRestart,
       notes: notes ?? this.notes,
+      releaseNotes: releaseNotes ?? this.releaseNotes,
+      releaseNotesUrl: releaseNotesUrl ?? this.releaseNotesUrl,
+      rollbackNote: rollbackNote ?? this.rollbackNote,
     );
   }
 
@@ -164,6 +188,9 @@ class PendingUpdate {
         'isSecurity': isSecurity,
         'requiresRestart': requiresRestart,
         'notes': notes,
+        'releaseNotes': releaseNotes,
+        'releaseNotesUrl': releaseNotesUrl,
+        'rollbackNote': rollbackNote,
       };
 }
 

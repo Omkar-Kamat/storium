@@ -44,6 +44,13 @@ class ScheduledAutomationSection extends StatelessWidget {
       );
     }
 
+    final standardJobs = config.jobs
+        .where((j) => !j.task.isDeveloperTask)
+        .toList(growable: false);
+    final developerJobs = config.jobs
+        .where((j) => j.task.isDeveloperTask)
+        .toList(growable: false);
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -55,8 +62,10 @@ class ScheduledAutomationSection extends StatelessWidget {
               Expanded(
                 child: Text(
                   'Strict safety rule: personal photos, videos, audio, and '
-                  'documents are never deleted automatically. They are only '
-                  'queued for your review.',
+                  'documents are never deleted automatically. Developer '
+                  'automation may fetch and report, but never pulls into a '
+                  'dirty tree, never updates dependencies, and never deletes '
+                  'anything from a repository without your review.',
                   style: theme.textTheme.bodyMedium,
                 ),
               ),
@@ -85,7 +94,7 @@ class ScheduledAutomationSection extends StatelessWidget {
         const SizedBox(height: AppSpacing.lg),
         Text('Background Tasks', style: theme.textTheme.titleMedium),
         const SizedBox(height: AppSpacing.sm),
-        for (final job in config.jobs) ...[
+        for (final job in standardJobs) ...[
           _JobCard(
             job: job,
             isBusy: controller.isSyncingJob,
@@ -95,6 +104,31 @@ class ScheduledAutomationSection extends StatelessWidget {
                 controller.updateJobSchedule(job.task, schedule),
           ),
           const SizedBox(height: AppSpacing.sm),
+        ],
+        if (developerJobs.isNotEmpty) ...[
+          const SizedBox(height: AppSpacing.lg),
+          Text(
+            'Developer Tasks (Optional)',
+            style: theme.textTheme.titleMedium,
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          Text(
+            'Read-only repository fetching, dependency checks, and stale build '
+            'suggestions. Nothing is pulled, updated, or deleted automatically.',
+            style: theme.textTheme.bodySmall,
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          for (final job in developerJobs) ...[
+            _JobCard(
+              job: job,
+              isBusy: controller.isSyncingJob,
+              onToggle: (value) =>
+                  controller.toggleScheduledJob(job.task, value),
+              onScheduleChanged: (schedule) =>
+                  controller.updateJobSchedule(job.task, schedule),
+            ),
+            const SizedBox(height: AppSpacing.sm),
+          ],
         ],
         const SizedBox(height: AppSpacing.lg),
         _DryRunPreviewCard(controller: controller),

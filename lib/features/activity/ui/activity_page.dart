@@ -5,6 +5,7 @@ import 'package:storage_keeper/core/widgets/widgets.dart';
 
 import '../domain/activity_models.dart';
 import 'activity_controller.dart';
+import 'developer_weekly_report_card.dart';
 import 'weekly_report_card.dart';
 
 /// Activity screen showing everything the app has done, filterable by date and
@@ -80,6 +81,8 @@ class _ActivityPageState extends State<ActivityPage> {
               const SizedBox(height: AppSpacing.lg),
               if (report != null) ...[
                 WeeklyReportCard(report: report),
+                const SizedBox(height: AppSpacing.md),
+                DeveloperWeeklyReportCard(report: report.developerReport),
                 const SizedBox(height: AppSpacing.lg),
               ],
               if (controller.statusMessage != null) ...[

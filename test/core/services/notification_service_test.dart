@@ -91,4 +91,19 @@ void main() {
     expect(second, isTrue);
     expect(dispatchedCommands, hasLength(2));
   });
+
+  test('dispatches developer security advisory and unpushed commit alerts', () async {
+    final advisorySent = await service.notifySecurityAdvisories(
+      projectCount: 2,
+    );
+    final unpushedSent = await service.notifyUnpushedCommits(
+      repoCount: 3,
+      ignoreCooldown: true,
+    );
+
+    expect(advisorySent, isTrue);
+    expect(unpushedSent, isTrue);
+    expect(dispatchedCommands[0].$2, contains('Security advisory found in 2 projects'));
+    expect(dispatchedCommands[1].$2, contains('3 repositories have unpushed commits'));
+  });
 }

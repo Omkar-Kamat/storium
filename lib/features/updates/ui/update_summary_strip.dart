@@ -33,7 +33,7 @@ class UpdateSummaryStrip extends StatelessWidget {
           child: StatTile(
             label: 'Pending Updates',
             value: current == null ? '—' : '$total',
-            subtitle: 'System, Snap & Flatpak',
+            subtitle: 'System, Snap, Flatpak & Dev',
             icon: Icons.system_update_alt_outlined,
           ),
         ),

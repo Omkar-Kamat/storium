@@ -108,7 +108,7 @@ void main() {
       final snapshot = await service.checkForUpdates();
 
       expect(snapshot.updates, isEmpty);
-      expect(snapshot.sourceStatuses, hasLength(3));
+      expect(snapshot.sourceStatuses, hasLength(4));
 
       final aptStatus = snapshot.sourceStatuses
           .firstWhere((s) => s.source == UpdateSource.system);

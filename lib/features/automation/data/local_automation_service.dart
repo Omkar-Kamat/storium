@@ -9,6 +9,11 @@ import '../../../core/services/settings_service.dart';
 import '../../../core/utils/byte_formatter.dart';
 import '../../cleanup/domain/cleanup_models.dart';
 import '../../cleanup/domain/cleanup_service.dart';
+import '../../developer/domain/dependency_manager_service.dart';
+import '../../developer/domain/developer_cache_service.dart';
+import '../../developer/domain/developer_models.dart';
+import '../../developer/domain/developer_repo_service.dart';
+import '../../developer/domain/git_maintenance_service.dart';
 import '../../updates/domain/update_models.dart';
 import '../../updates/domain/update_service.dart';
 import '../domain/automation_models.dart';
@@ -31,6 +36,10 @@ class LocalAutomationService implements AutomationService {
     required this.schedulerService,
     this.actionLogRepository,
     this.notificationService,
+    this.developerRepoService,
+    this.gitMaintenanceService,
+    this.dependencyManagerService,
+    this.developerCacheService,
     AutomationFolderPicker? folderPicker,
     DateTime Function()? clock,
   })  : _folderPicker = folderPicker ?? _defaultFolderPicker,
@@ -38,6 +47,21 @@ class LocalAutomationService implements AutomationService {
 
   static const String _keyJobs = 'automation_jobs_v1';
   static const String _keyNeverTouchFolders = 'media_excluded_folders';
+
+  /// Settings key storing count of repositories with unpushed commits.
+  static const String keyDevUnpushedReposCount =
+      'dev_weekly_unpushed_repos_count';
+
+  /// Settings key storing count of projects with security advisories.
+  static const String keyDevAdvisoryProjectsCount =
+      'dev_weekly_advisory_projects_count';
+
+  /// Settings key storing total outdated dependency count across projects.
+  static const String keyDevOutdatedDepsCount =
+      'dev_weekly_outdated_deps_count';
+
+  /// Settings key storing estimated stale build output bytes for review.
+  static const String keyDevStaleBuildBytes = 'dev_weekly_stale_build_bytes';
 
   /// Settings persistence.
   final SettingsService settingsService;
@@ -59,6 +83,18 @@ class LocalAutomationService implements AutomationService {
 
   /// Optional action log repository for recording automated runs.
   final ActionLogRepository? actionLogRepository;
+
+  /// Optional developer repository discovery service.
+  final DeveloperRepoService? developerRepoService;
+
+  /// Optional Git maintenance service (fetch-only in automation).
+  final GitMaintenanceService? gitMaintenanceService;
+
+  /// Optional dependency inspection service (read-only in automation).
+  final DependencyManagerService? dependencyManagerService;
+
+  /// Optional developer cache & build scanner (read-only suggestion in automation).
+  final DeveloperCacheService? developerCacheService;
 
   final AutomationFolderPicker _folderPicker;
   final DateTime Function() _clock;
@@ -181,6 +217,12 @@ class LocalAutomationService implements AutomationService {
         result = await _runUpdateChecks(now: now, dryRun: dryRun);
       case AutomationTaskKind.installUpdates:
         result = await _runInstallUpdates(now: now, dryRun: dryRun);
+      case AutomationTaskKind.devFetchRepos:
+        result = await _runDevFetchRepos(now: now, dryRun: dryRun);
+      case AutomationTaskKind.devCheckDependencies:
+        result = await _runDevCheckDependencies(now: now, dryRun: dryRun);
+      case AutomationTaskKind.devStaleBuildSuggestion:
+        result = await _runDevStaleBuildSuggestion(now: now, dryRun: dryRun);
     }
 
     if (!dryRun) {
@@ -489,13 +531,247 @@ class LocalAutomationService implements AutomationService {
     }
   }
 
+  Future<AutomationTaskRunResult> _runDevFetchRepos({
+    required DateTime now,
+    required bool dryRun,
+  }) async {
+    try {
+      final repos = await _loadAllowedDeveloperRepos();
+      final reposWithRemotes = repos
+          .where((r) => (r.remoteName?.isNotEmpty ?? false) || (r.remoteUrl?.isNotEmpty ?? false))
+          .toList(growable: false);
+      final unpushedCount =
+          repos.where((r) => r.unpushedCommits > 0).length;
+
+      if (dryRun) {
+        return AutomationTaskRunResult(
+          task: AutomationTaskKind.devFetchRepos,
+          dryRun: true,
+          success: true,
+          summary: reposWithRemotes.isEmpty
+              ? 'Dry run: no Git repositories with remotes configured.'
+              : 'Dry run: would fetch ${reposWithRemotes.length} repository(ies) '
+                  '(read-only fetch; never pulls into a dirty tree).',
+          ranAt: now,
+          itemsAffected: reposWithRemotes.length,
+        );
+      }
+
+      if (gitMaintenanceService == null || reposWithRemotes.isEmpty) {
+        await settingsService.setInt(keyDevUnpushedReposCount, unpushedCount);
+        if (unpushedCount > 0) {
+          await notificationService?.notifyUnpushedCommits(
+            repoCount: unpushedCount,
+          );
+        }
+        return AutomationTaskRunResult(
+          task: AutomationTaskKind.devFetchRepos,
+          dryRun: false,
+          success: true,
+          summary: reposWithRemotes.isEmpty
+              ? 'No repositories with remotes found to fetch.'
+              : 'Scanned ${repos.length} repositories; $unpushedCount with unpushed commits.',
+          ranAt: now,
+          itemsAffected: reposWithRemotes.length,
+        );
+      }
+
+      final fetchResult =
+          await gitMaintenanceService!.fetchAllRepositories(reposWithRemotes);
+      final refreshedRepos = await _loadAllowedDeveloperRepos();
+      final finalUnpushedCount =
+          refreshedRepos.where((r) => r.unpushedCommits > 0).length;
+      await settingsService.setInt(
+        keyDevUnpushedReposCount,
+        finalUnpushedCount,
+      );
+      if (finalUnpushedCount > 0) {
+        await notificationService?.notifyUnpushedCommits(
+          repoCount: finalUnpushedCount,
+        );
+      }
+
+      return AutomationTaskRunResult(
+        task: AutomationTaskKind.devFetchRepos,
+        dryRun: false,
+        success: fetchResult.failedCount == 0,
+        summary:
+            'Fetched ${fetchResult.succeededCount}/${fetchResult.results.length} repository(ies)'
+            '${finalUnpushedCount > 0 ? '; $finalUnpushedCount with unpushed commits.' : '.'}',
+        ranAt: now,
+        itemsAffected: fetchResult.succeededCount,
+        errorMessage: fetchResult.failedCount > 0
+            ? '${fetchResult.failedCount} repository fetch(es) failed.'
+            : null,
+      );
+    } catch (error) {
+      return AutomationTaskRunResult(
+        task: AutomationTaskKind.devFetchRepos,
+        dryRun: dryRun,
+        success: false,
+        summary: 'Repository fetch failed.',
+        ranAt: now,
+        errorMessage: error.toString(),
+      );
+    }
+  }
+
+  Future<AutomationTaskRunResult> _runDevCheckDependencies({
+    required DateTime now,
+    required bool dryRun,
+  }) async {
+    try {
+      final repos = await _loadAllowedDeveloperRepos();
+      if (dryRun) {
+        return AutomationTaskRunResult(
+          task: AutomationTaskKind.devCheckDependencies,
+          dryRun: true,
+          success: true,
+          summary: repos.isEmpty
+              ? 'Dry run: no developer repositories configured to check.'
+              : 'Dry run: would check ${repos.length} repository(ies) for outdated & vulnerable dependencies (read-only).',
+          ranAt: now,
+          itemsAffected: repos.length,
+        );
+      }
+
+      if (dependencyManagerService == null || repos.isEmpty) {
+        return AutomationTaskRunResult(
+          task: AutomationTaskKind.devCheckDependencies,
+          dryRun: false,
+          success: true,
+          summary: repos.isEmpty
+              ? 'No developer repositories found to check.'
+              : 'Dependency inspection service unavailable.',
+          ranAt: now,
+        );
+      }
+
+      final reports = await dependencyManagerService!.inspectAllProjects(repos);
+      final advisoryProjects =
+          reports.where((r) => r.vulnerableCount > 0).length;
+      final outdatedCount =
+          reports.fold<int>(0, (sum, r) => sum + r.outdatedCount);
+
+      await settingsService.setInt(
+        keyDevAdvisoryProjectsCount,
+        advisoryProjects,
+      );
+      await settingsService.setInt(keyDevOutdatedDepsCount, outdatedCount);
+
+      if (advisoryProjects > 0) {
+        await notificationService?.notifySecurityAdvisories(
+          projectCount: advisoryProjects,
+        );
+      }
+
+      return AutomationTaskRunResult(
+        task: AutomationTaskKind.devCheckDependencies,
+        dryRun: false,
+        success: true,
+        summary:
+            'Checked ${reports.length} project(s): $outdatedCount outdated package(s), '
+            '$advisoryProjects project(s) with security advisories (no updates applied).',
+        ranAt: now,
+        itemsAffected: outdatedCount,
+        queuedForReviewCount: advisoryProjects,
+      );
+    } catch (error) {
+      return AutomationTaskRunResult(
+        task: AutomationTaskKind.devCheckDependencies,
+        dryRun: dryRun,
+        success: false,
+        summary: 'Dependency check failed.',
+        ranAt: now,
+        errorMessage: error.toString(),
+      );
+    }
+  }
+
+  Future<AutomationTaskRunResult> _runDevStaleBuildSuggestion({
+    required DateTime now,
+    required bool dryRun,
+  }) async {
+    try {
+      final repos = await _loadAllowedDeveloperRepos();
+      final cutoff = now.subtract(const Duration(days: 30));
+      final staleRepos = repos
+          .where(
+            (r) =>
+                r.regenerableBytes > 0 &&
+                (r.lastCommitDate == null || r.lastCommitDate!.isBefore(cutoff)),
+          )
+          .toList(growable: false);
+
+      var staleBytes = staleRepos.fold<int>(
+        0,
+        (sum, r) => sum + r.regenerableBytes,
+      );
+      var artifactCount = staleRepos.length;
+
+      if (developerCacheService != null && staleRepos.isNotEmpty) {
+        final artifacts =
+            await developerCacheService!.scanProjectArtifacts(staleRepos);
+        if (artifacts.isNotEmpty) {
+          artifactCount = artifacts.length;
+          staleBytes = artifacts.fold<int>(0, (sum, a) => sum + a.sizeBytes);
+        }
+      }
+
+      if (!dryRun) {
+        await settingsService.setInt(keyDevStaleBuildBytes, staleBytes);
+      }
+
+      final prefix = dryRun ? 'Dry run: would suggest' : 'Suggested';
+      return AutomationTaskRunResult(
+        task: AutomationTaskKind.devStaleBuildSuggestion,
+        dryRun: dryRun,
+        success: true,
+        summary: staleRepos.isEmpty
+            ? '${dryRun ? 'Dry run: ' : ''}no stale build output (30+ days) found.'
+            : '$prefix ${ByteFormatter.format(staleBytes)} of stale build output '
+                'across ${staleRepos.length} repository(ies) for your review (nothing deleted).',
+        ranAt: now,
+        itemsAffected: artifactCount,
+        queuedForReviewCount: artifactCount,
+      );
+    } catch (error) {
+      return AutomationTaskRunResult(
+        task: AutomationTaskKind.devStaleBuildSuggestion,
+        dryRun: dryRun,
+        success: false,
+        summary: 'Stale build output scan failed.',
+        ranAt: now,
+        errorMessage: error.toString(),
+      );
+    }
+  }
+
+  Future<List<GitRepoInfo>> _loadAllowedDeveloperRepos() async {
+    final repoService = developerRepoService;
+    if (repoService == null) {
+      return const <GitRepoInfo>[];
+    }
+    final neverTouch = await _readNeverTouchFolders();
+    final folders = await repoService.loadScanFolders();
+    final scanResult = folders.isNotEmpty
+        ? await repoService.scanRepositories(folders)
+        : await repoService.loadCachedResult();
+    if (scanResult == null) {
+      return const <GitRepoInfo>[];
+    }
+    return scanResult.repositories
+        .where((r) => !isPathProtected(r.path, neverTouch))
+        .toList(growable: false);
+  }
+
   Future<List<AutomationJobConfig>> _readJobs() async {
     final defaults = AutomationTaskKind.values
         .map(
           (task) => AutomationJobConfig(
             task: task,
             isEnabled: false,
-            schedule: AutomationSchedule.daily,
+            schedule: task.defaultSchedule,
           ),
         )
         .toList(growable: false);
@@ -521,7 +797,7 @@ class LocalAutomationService implements AutomationService {
         return AutomationJobConfig(
           task: task,
           isEnabled: false,
-          schedule: AutomationSchedule.daily,
+          schedule: task.defaultSchedule,
         );
       }).toList(growable: false);
     } catch (_) {

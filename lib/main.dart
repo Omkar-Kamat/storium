@@ -99,6 +99,20 @@ Future<void> main(List<String> args) async {
     notificationService: notificationService,
   );
 
+  final developerService = LocalDeveloperRepoService(
+    settingsService: settingsService,
+  );
+  final gitMaintenanceService = LocalGitMaintenanceService(
+    actionLogRepository: actionLogRepository,
+  );
+  final developerCacheService = LocalDeveloperCacheService(
+    safeTrashService: safeTrashService,
+    actionLogRepository: actionLogRepository,
+  );
+  final dependencyManagerService = LocalDependencyManagerService(
+    actionLogRepository: actionLogRepository,
+  );
+
   final schedulerService = SystemdSchedulerService();
   final automationService = LocalAutomationService(
     settingsService: settingsService,
@@ -108,6 +122,10 @@ Future<void> main(List<String> args) async {
     schedulerService: schedulerService,
     actionLogRepository: actionLogRepository,
     notificationService: notificationService,
+    developerRepoService: developerService,
+    gitMaintenanceService: gitMaintenanceService,
+    dependencyManagerService: dependencyManagerService,
+    developerCacheService: developerCacheService,
   );
 
   final dashboardController = DashboardController(
@@ -210,27 +228,17 @@ Future<void> main(List<String> args) async {
     safeTrashService: safeTrashService,
     fileMover: fileMover,
     mediaIndexRepository: mediaIndexRepository,
+    settingsService: settingsService,
+    developerRepoService: developerService,
+    updateService: updateService,
   );
   final activityController = ActivityController(service: activityService);
-  final developerService = LocalDeveloperRepoService(
-    settingsService: settingsService,
-  );
-  final gitMaintenanceService = LocalGitMaintenanceService(
-    actionLogRepository: actionLogRepository,
-  );
   final developerController = DeveloperController(
     service: developerService,
     maintenanceService: gitMaintenanceService,
   );
-  final developerCacheService = LocalDeveloperCacheService(
-    safeTrashService: safeTrashService,
-    actionLogRepository: actionLogRepository,
-  );
   final developerCacheController = DeveloperCacheController(
     service: developerCacheService,
-  );
-  final dependencyManagerService = LocalDependencyManagerService(
-    actionLogRepository: actionLogRepository,
   );
   final dependencyManagerController = DependencyManagerController(
     service: dependencyManagerService,

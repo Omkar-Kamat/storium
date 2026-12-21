@@ -384,7 +384,7 @@ class _HeaderRow extends StatelessWidget {
               Text('Updates', style: theme.textTheme.headlineMedium),
               const SizedBox(height: AppSpacing.xs),
               Text(
-                'System, Snap, and Flatpak updates · Last checked: $checkedLabel',
+                'System, Snap, Flatpak & developer toolchains · Last checked: $checkedLabel',
                 style: theme.textTheme.bodyMedium?.copyWith(
                   color: colorScheme.onSurfaceVariant,
                 ),
@@ -494,6 +494,11 @@ class _FilterBar extends StatelessWidget {
           label: const Text('Flatpak'),
           selected: controller.sourceFilter == UpdateSource.flatpak,
           onSelected: (_) => controller.setSourceFilter(UpdateSource.flatpak),
+        ),
+        ChoiceChip(
+          label: const Text('Dev Toolchains'),
+          selected: controller.sourceFilter == UpdateSource.developer,
+          onSelected: (_) => controller.setSourceFilter(UpdateSource.developer),
         ),
         FilterChip(
           label: const Text('Security only'),

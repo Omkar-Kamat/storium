@@ -62,6 +62,20 @@ class _FakeNotificationService implements DesktopNotificationService {
     bool ignoreCooldown = false,
   }) async =>
       prefs.automaticRunSummary;
+
+  @override
+  Future<bool> notifySecurityAdvisories({
+    required int projectCount,
+    bool ignoreCooldown = false,
+  }) async =>
+      prefs.developerAlerts;
+
+  @override
+  Future<bool> notifyUnpushedCommits({
+    required int repoCount,
+    bool ignoreCooldown = false,
+  }) async =>
+      prefs.developerAlerts;
 }
 
 void main() {

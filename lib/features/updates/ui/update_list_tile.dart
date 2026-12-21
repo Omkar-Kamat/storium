@@ -39,6 +39,7 @@ class UpdateListTile extends StatelessWidget {
       UpdateSource.system => ('System', Icons.terminal_outlined),
       UpdateSource.snap => ('Snap', Icons.apps_outlined),
       UpdateSource.flatpak => ('Flatpak', Icons.inventory_2_outlined),
+      UpdateSource.developer => ('Dev Toolchain', Icons.code_outlined),
     };
 
     return AppCard(
@@ -134,6 +135,16 @@ class UpdateListTile extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                   ),
                 ],
+                if (update.releaseNotes != null ||
+                    update.releaseNotesUrl != null ||
+                    update.rollbackNote != null) ...[
+                  const SizedBox(height: AppSpacing.xs),
+                  _ToolchainNotesBox(
+                    releaseNotes: update.releaseNotes,
+                    releaseNotesUrl: update.releaseNotesUrl,
+                    rollbackNote: update.rollbackNote,
+                  ),
+                ],
               ],
             ),
           ),
@@ -145,6 +156,60 @@ class UpdateListTile extends StatelessWidget {
               fontWeight: FontWeight.w600,
             ),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ToolchainNotesBox extends StatelessWidget {
+  const _ToolchainNotesBox({
+    this.releaseNotes,
+    this.releaseNotesUrl,
+    this.rollbackNote,
+  });
+
+  final String? releaseNotes;
+  final String? releaseNotesUrl;
+  final String? rollbackNote;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.sm,
+        vertical: AppSpacing.xs + 2,
+      ),
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(AppSpacing.controlRadius),
+        border: Border.all(color: colorScheme.outlineVariant),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (releaseNotes != null && releaseNotes!.isNotEmpty)
+            Text(
+              releaseNotesUrl != null && releaseNotesUrl!.isNotEmpty
+                  ? 'Release notes: $releaseNotes ($releaseNotesUrl)'
+                  : 'Release notes: $releaseNotes',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: colorScheme.onSurfaceVariant,
+              ),
+            ),
+          if (rollbackNote != null && rollbackNote!.isNotEmpty) ...[
+            if (releaseNotes != null && releaseNotes!.isNotEmpty)
+              const SizedBox(height: 2),
+            Text(
+              rollbackNote!,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: colorScheme.primary,
+              ),
+            ),
+          ],
         ],
       ),
     );

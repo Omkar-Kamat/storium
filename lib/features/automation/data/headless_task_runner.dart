@@ -3,6 +3,10 @@ import '../../../core/services/notification_service.dart';
 import '../../../core/services/safe_trash_service.dart';
 import '../../../core/services/settings_service.dart';
 import '../../cleanup/data/local_cleanup_service.dart';
+import '../../developer/data/local_dependency_manager_service.dart';
+import '../../developer/data/local_developer_cache_service.dart';
+import '../../developer/data/local_developer_repo_service.dart';
+import '../../developer/data/local_git_maintenance_service.dart';
 import '../../updates/data/local_update_service.dart';
 import '../domain/automation_models.dart';
 import '../domain/automation_service.dart';
@@ -93,6 +97,19 @@ class HeadlessTaskRunner {
               actionLogRepository: actionLogRepo,
               cleanupService: cleanup,
             );
+            final devRepoService = LocalDeveloperRepoService(
+              settingsService: settings,
+            );
+            final gitMaintenance = LocalGitMaintenanceService(
+              actionLogRepository: actionLogRepo,
+            );
+            final depManager = LocalDependencyManagerService(
+              actionLogRepository: actionLogRepo,
+            );
+            final devCache = LocalDeveloperCacheService(
+              safeTrashService: safeTrash,
+              actionLogRepository: actionLogRepo,
+            );
             return LocalAutomationService(
               settingsService: settings,
               cleanupService: cleanup,
@@ -103,6 +120,10 @@ class HeadlessTaskRunner {
               notificationService: LocalDesktopNotificationService(
                 settingsService: settings,
               ),
+              developerRepoService: devRepoService,
+              gitMaintenanceService: gitMaintenance,
+              dependencyManagerService: depManager,
+              developerCacheService: devCache,
             );
           }();
 

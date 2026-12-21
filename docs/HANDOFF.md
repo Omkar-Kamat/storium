@@ -282,3 +282,14 @@ lib/
   - **Separated Parsing & Unit Tests:** Isolated process execution (`DependencyCommandRunner`) from pure-Dart parsing (`DependencyParsers`) and unit-tested all parsers with saved sample outputs.
   - **Verification:** `flutter analyze` (0 issues), `flutter test -j 2` (all 159 tests passing, including `dependency_parsers_test.dart`, `local_dependency_manager_service_test.dart`, and `dependency_manager_ui_test.dart`), and `flutter build linux --debug` verified.
 - **Next:** Prompt 30 (developer automation).
+
+## Entry 29 — 2026-12-22
+
+- **Status:** Integrated developer tasks into the **Updates** screen, **Automation** screen, **Notifications**, and **Activity Weekly Report** on branch `feature/developer-automation`, wired into `lib/main.dart` and `HeadlessTaskRunner`:
+  - **Developer Toolchains in Updates (`DeveloperToolchainParsers`, `DeveloperToolchainService`, `LocalUpdateService`, `UpdateListTile`, `UpdatesPage`, `SourceStatusBanner`):** Added `UpdateSource.developer` (`Dev Toolchains`) covering **Flutter & Dart SDK** (`flutter --version --machine` + `git ls-remote`, updated unprivileged via `flutter upgrade`), **Node.js & version managers** (`nvm` / `fnm`), **Rust toolchain** (`rustup check` / `rustup update`), and **global CLI tools** (`npm outdated -g --json` / `npm install -g`), each displaying release notes and a safe rollback note in `UpdateListTile` plus a `Dev Toolchains` filter chip.
+  - **Optional Developer Schedules in Automation (`AutomationTaskKind`, `AutomationSchedule.monthly`, `SystemdSchedulerService`, `LocalAutomationService`, `ScheduledAutomationSection`):** Added `Monthly` cadence (`OnCalendar=monthly`) and three optional developer tasks (`dev-fetch-repos` weekly, `dev-check-dependencies` weekly, `dev-stale-build-suggestion` monthly) obeying the strict safety rule: automation only fetches and reports, never pulls into a dirty tree, never updates dependencies, and never deletes anything from a repository without user review.
+  - **Developer Notifications (`DesktopNotificationService`, `NotificationType.developerAlerts`):** Added `notifySecurityAdvisories` (e.g., `'Security advisory found in 2 projects'`) and `notifyUnpushedCommits` (e.g., `'3 repositories have unpushed commits'`).
+  - **Developer Weekly Report (`DeveloperWeeklyReport`, `DeveloperWeeklyReportCard`, `LocalActivityService`, `ActivityPage`):** Added a 7-day Developer Weekly Report card showing **Space recovered**, **Repos needing attention**, and **Updates available**.
+  - **Verification:** `flutter analyze` (0 issues), `flutter test -j 2` (all 167 tests passing, including `developer_toolchain_test.dart`, `developer_automation_test.dart`, `developer_weekly_report_test.dart`, and `notification_service_test.dart`), and `flutter build linux --debug` verified.
+- **Phase Status:** Phase 6 is complete.
+- **Next:** Prompt 31 (hardening).

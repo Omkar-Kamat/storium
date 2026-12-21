@@ -42,6 +42,16 @@ enum NotificationType {
     description:
         'Show a brief summary when scheduled cleanup or update checks finish.',
     defaultCooldown: Duration.zero,
+  ),
+
+  /// Alerts for developer repositories (security advisories, unpushed commits, stale builds).
+  developerAlerts(
+    settingsKey: 'notify_developer_alerts',
+    lastSentKey: 'notify_last_developer_alerts_at',
+    label: 'Developer alerts',
+    description:
+        'Notify about security advisories in projects, unpushed commits, and stale build output.',
+    defaultCooldown: Duration(hours: 24),
   );
 
   const NotificationType({
@@ -76,6 +86,7 @@ class NotificationPreferences {
     this.updatesReady = true,
     this.lowSpace = true,
     this.automaticRunSummary = true,
+    this.developerAlerts = true,
   });
 
   /// Whether weekly review reminders are enabled.
@@ -90,6 +101,9 @@ class NotificationPreferences {
   /// Whether automatic-run summaries are enabled.
   final bool automaticRunSummary;
 
+  /// Whether developer alerts are enabled.
+  final bool developerAlerts;
+
   /// Returns whether [type] is currently enabled.
   bool isEnabled(NotificationType type) {
     return switch (type) {
@@ -97,6 +111,7 @@ class NotificationPreferences {
       NotificationType.updatesReady => updatesReady,
       NotificationType.lowSpace => lowSpace,
       NotificationType.automaticRunSummary => automaticRunSummary,
+      NotificationType.developerAlerts => developerAlerts,
     };
   }
 
@@ -108,6 +123,7 @@ class NotificationPreferences {
       NotificationType.lowSpace => copyWith(lowSpace: enabled),
       NotificationType.automaticRunSummary =>
         copyWith(automaticRunSummary: enabled),
+      NotificationType.developerAlerts => copyWith(developerAlerts: enabled),
     };
   }
 
@@ -117,12 +133,14 @@ class NotificationPreferences {
     bool? updatesReady,
     bool? lowSpace,
     bool? automaticRunSummary,
+    bool? developerAlerts,
   }) {
     return NotificationPreferences(
       weeklyReview: weeklyReview ?? this.weeklyReview,
       updatesReady: updatesReady ?? this.updatesReady,
       lowSpace: lowSpace ?? this.lowSpace,
       automaticRunSummary: automaticRunSummary ?? this.automaticRunSummary,
+      developerAlerts: developerAlerts ?? this.developerAlerts,
     );
   }
 }
@@ -172,6 +190,18 @@ abstract interface class DesktopNotificationService {
     required String summary,
     bool ignoreCooldown = false,
   });
+
+  /// Sends a notification when security advisories are found in developer projects.
+  Future<bool> notifySecurityAdvisories({
+    required int projectCount,
+    bool ignoreCooldown = false,
+  });
+
+  /// Sends a notification when repositories have unpushed commits.
+  Future<bool> notifyUnpushedCommits({
+    required int repoCount,
+    bool ignoreCooldown = false,
+  });
 }
 
 /// Signature for executing a notification command in [LocalDesktopNotificationService].
@@ -208,6 +238,9 @@ class LocalDesktopNotificationService implements DesktopNotificationService {
               true,
       automaticRunSummary: await _settingsService
               .getBool(NotificationType.automaticRunSummary.settingsKey) ??
+          true,
+      developerAlerts: await _settingsService
+              .getBool(NotificationType.developerAlerts.settingsKey) ??
           true,
     );
   }
@@ -324,6 +357,42 @@ class LocalDesktopNotificationService implements DesktopNotificationService {
       type: NotificationType.automaticRunSummary,
       title: 'Automatic run: $taskTitle',
       body: summary,
+      ignoreCooldown: ignoreCooldown,
+    );
+  }
+
+  @override
+  Future<bool> notifySecurityAdvisories({
+    required int projectCount,
+    bool ignoreCooldown = false,
+  }) {
+    if (projectCount <= 0) {
+      return Future<bool>.value(false);
+    }
+    final projectLabel = projectCount == 1 ? '1 project' : '$projectCount projects';
+    return notify(
+      type: NotificationType.developerAlerts,
+      title: 'Developer security alert',
+      body: 'Security advisory found in $projectLabel',
+      ignoreCooldown: ignoreCooldown,
+    );
+  }
+
+  @override
+  Future<bool> notifyUnpushedCommits({
+    required int repoCount,
+    bool ignoreCooldown = false,
+  }) {
+    if (repoCount <= 0) {
+      return Future<bool>.value(false);
+    }
+    final repoLabel = repoCount == 1
+        ? '1 repository has unpushed commits'
+        : '$repoCount repositories have unpushed commits';
+    return notify(
+      type: NotificationType.developerAlerts,
+      title: 'Repositories need attention',
+      body: repoLabel,
       ignoreCooldown: ignoreCooldown,
     );
   }

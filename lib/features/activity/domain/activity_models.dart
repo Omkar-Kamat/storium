@@ -135,6 +135,45 @@ class ActivityItem {
   final String undoData;
 }
 
+/// Developer-focused 7-day summary of space recovered, repositories needing
+/// attention, and available toolchain/dependency updates.
+class DeveloperWeeklyReport {
+  /// Creates a [DeveloperWeeklyReport].
+  const DeveloperWeeklyReport({
+    this.spaceRecoveredBytes = 0,
+    this.reposNeedingAttentionCount = 0,
+    this.updatesAvailableCount = 0,
+    this.unpushedReposCount = 0,
+    this.advisoryProjectsCount = 0,
+    this.toolchainUpdatesCount = 0,
+    this.outdatedDepsCount = 0,
+  });
+
+  /// Empty report used as a default when developer data is not yet available.
+  static const DeveloperWeeklyReport empty = DeveloperWeeklyReport();
+
+  /// Total bytes recovered from developer caches, build outputs, and Docker over 7 days.
+  final int spaceRecoveredBytes;
+
+  /// Number of repositories needing attention (dirty, unpushed, or advisories).
+  final int reposNeedingAttentionCount;
+
+  /// Total developer toolchain and dependency updates available.
+  final int updatesAvailableCount;
+
+  /// Repositories with unpushed commits.
+  final int unpushedReposCount;
+
+  /// Projects with security advisories.
+  final int advisoryProjectsCount;
+
+  /// Pending developer toolchain updates (Flutter, Node, Rust, global CLIs).
+  final int toolchainUpdatesCount;
+
+  /// Outdated project dependencies across inspected repositories.
+  final int outdatedDepsCount;
+}
+
 /// Summary of the past 7 days of Storage Keeper activity.
 class WeeklyReportSummary {
   /// Creates a [WeeklyReportSummary].
@@ -145,6 +184,7 @@ class WeeklyReportSummary {
     required this.itemsSortedCount,
     required this.updatesInstalledCount,
     required this.totalActionsCount,
+    this.developerReport = DeveloperWeeklyReport.empty,
   });
 
   /// Start of the 7-day reporting window (UTC).
@@ -164,6 +204,9 @@ class WeeklyReportSummary {
 
   /// Total applied actions recorded in the 7-day window.
   final int totalActionsCount;
+
+  /// Developer-specific 7-day report (space recovered, repos needing attention, updates available).
+  final DeveloperWeeklyReport developerReport;
 }
 
 /// Result of attempting to undo an [ActivityItem].

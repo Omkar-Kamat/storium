@@ -5,6 +5,7 @@ import 'package:storage_keeper/core/database/repositories/action_log_repository.
 import 'package:storage_keeper/core/services/settings_service.dart';
 import 'package:storage_keeper/features/cleanup/domain/cleanup_models.dart';
 import 'package:storage_keeper/features/cleanup/domain/cleanup_service.dart';
+import 'package:storage_keeper/features/updates/data/developer_toolchain_service.dart';
 import 'package:storage_keeper/features/updates/data/update_command_runner.dart';
 import 'package:storage_keeper/features/updates/data/update_command_validator.dart';
 import 'package:storage_keeper/features/updates/data/update_error_classifier.dart';
@@ -21,8 +22,11 @@ class LocalUpdateService implements UpdateService {
     this._rebootStatusReader = const LinuxRebootStatusReader(),
     this._actionLogRepository,
     this._cleanupService,
+    DeveloperToolchainService? developerToolchainService,
     DateTime Function()? clock,
-  }) : _clock = clock ?? DateTime.now;
+  })  : _developerToolchainService = developerToolchainService ??
+            DeveloperToolchainService(commandRunner: _commandRunner),
+        _clock = clock ?? DateTime.now;
 
   /// Settings key storing the last update check UTC timestamp.
   static const String lastCheckedAtKey = 'updates_last_checked_at';
@@ -41,6 +45,7 @@ class LocalUpdateService implements UpdateService {
   final RebootStatusReader _rebootStatusReader;
   final ActionLogRepository? _actionLogRepository;
   final CleanupService? _cleanupService;
+  final DeveloperToolchainService _developerToolchainService;
   final DateTime Function() _clock;
 
   @override
@@ -72,6 +77,7 @@ class LocalUpdateService implements UpdateService {
       _checkApt(rebootStatus.packages),
       _checkSnap(rebootStatus.packages),
       _checkFlatpak(),
+      _checkDeveloperToolchains(),
     ]);
 
     final updates = <PendingUpdate>[
@@ -280,6 +286,24 @@ class LocalUpdateService implements UpdateService {
     );
   }
 
+  Future<_SourceCheckResult> _checkDeveloperToolchains() async {
+    try {
+      final result = await _developerToolchainService.checkForUpdates();
+      return _SourceCheckResult(
+        updates: result.updates,
+        status: result.status,
+      );
+    } catch (error) {
+      return _SourceCheckResult(
+        status: SourceCheckStatus(
+          source: UpdateSource.developer,
+          status: PackageManagerStatus.error,
+          message: 'Developer toolchain check failed: $error',
+        ),
+      );
+    }
+  }
+
   @override
   Future<UpdateInstallResult> installUpdates(
     List<PendingUpdate> updates, {
@@ -302,10 +326,13 @@ class LocalUpdateService implements UpdateService {
         updates.where((u) => u.source == UpdateSource.snap).toList();
     final flatpakUpdates =
         updates.where((u) => u.source == UpdateSource.flatpak).toList();
+    final developerUpdates =
+        updates.where((u) => u.source == UpdateSource.developer).toList();
 
     final totalSteps = (aptUpdates.isNotEmpty ? 2 : 0) +
         (snapUpdates.isNotEmpty ? 1 : 0) +
-        (flatpakUpdates.isNotEmpty ? 1 : 0);
+        (flatpakUpdates.isNotEmpty ? 1 : 0) +
+        developerUpdates.length;
     var completedSteps = 0;
 
     final logs = <String>[];
@@ -529,6 +556,43 @@ class LocalUpdateService implements UpdateService {
         lastFailureKind = UpdateFailureKind.commandFailed;
         lastErrorMessage = error.message;
         failedIds.addAll(flatpakUpdates.map((u) => u.id));
+      }
+    }
+
+    for (final devUpdate in developerUpdates) {
+      final devLabel = 'Updating ${devUpdate.name}…';
+      emit(
+        phase: UpdateInstallPhase.installing,
+        stepLabel: devLabel,
+        source: UpdateSource.developer,
+      );
+      logs.add('> ${devUpdate.name} (${devUpdate.currentVersion} -> ${devUpdate.newVersion})');
+      try {
+        final devOut = await _developerToolchainService.installUpdate(
+          devUpdate,
+          onLine: (line) => appendLog(
+            line,
+            phase: UpdateInstallPhase.installing,
+            stepLabel: devLabel,
+            source: UpdateSource.developer,
+          ),
+        );
+        if (devOut.exitCode == 0) {
+          completedSteps++;
+          succeededIds.add(devUpdate.id);
+        } else {
+          final classified = UpdateErrorClassifier.classify(
+            devOut,
+            logs: logs,
+          );
+          lastFailureKind = classified.kind;
+          lastErrorMessage = classified.message;
+          failedIds.add(devUpdate.id);
+        }
+      } on FormatException catch (error) {
+        lastFailureKind = UpdateFailureKind.commandFailed;
+        lastErrorMessage = error.message;
+        failedIds.add(devUpdate.id);
       }
     }
 

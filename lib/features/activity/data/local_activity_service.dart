@@ -10,7 +10,12 @@ import '../../../core/database/repositories/trash_index_repository.dart';
 import '../../../core/services/safe_file_mover.dart';
 import '../../../core/services/safe_trash_models.dart';
 import '../../../core/services/safe_trash_service.dart';
+import '../../../core/services/settings_service.dart';
 import '../../../core/utils/byte_formatter.dart';
+import '../../automation/data/local_automation_service.dart';
+import '../../developer/domain/developer_repo_service.dart';
+import '../../updates/domain/update_models.dart';
+import '../../updates/domain/update_service.dart';
 import '../domain/activity_models.dart';
 import '../domain/activity_service.dart';
 
@@ -24,6 +29,9 @@ class LocalActivityService implements ActivityService {
     required this._safeTrashService,
     required this._fileMover,
     this._mediaIndexRepository,
+    this._settingsService,
+    this._developerRepoService,
+    this._updateService,
     DateTime Function()? clock,
   }) : _clock = clock ?? DateTime.now;
 
@@ -32,7 +40,29 @@ class LocalActivityService implements ActivityService {
   final SafeTrashService _safeTrashService;
   final SafeFileMover _fileMover;
   final MediaIndexRepository? _mediaIndexRepository;
+  final SettingsService? _settingsService;
+  final DeveloperRepoService? _developerRepoService;
+  final UpdateService? _updateService;
   final DateTime Function() _clock;
+
+  static const Set<String> _devArtifactPathMarkers = <String>{
+    '/node_modules',
+    '/.dart_tool',
+    '/build',
+    '/dist',
+    '/target',
+    '/.venv',
+    '/venv',
+    '/.next',
+    '/.gradle',
+    '/__pycache__',
+    '/.npm',
+    '/.pub-cache',
+    '/.cargo',
+    '/.nvm',
+    '/.rustup',
+    '/.pyenv',
+  };
 
   static const Set<String> _moveActionTypes = <String>{
     'move_to_folder',
@@ -86,9 +116,14 @@ class LocalActivityService implements ActivityService {
     final entries = await _actionLogRepository.getRecent(limit: 1000);
 
     var spaceRecovered = 0;
+    var devSpaceRecovered = 0;
     var itemsSorted = 0;
     var updatesInstalled = 0;
     var totalActions = 0;
+
+    final devFolders = _developerRepoService != null
+        ? await _developerRepoService.loadScanFolders()
+        : const <String>[];
 
     for (final entry in entries) {
       if (entry.createdAt.isBefore(periodStart) ||
@@ -102,7 +137,15 @@ class LocalActivityService implements ActivityService {
 
       final data = _decodeUndoData(entry.undoData);
       if (entry.actionType == 'trash') {
-        spaceRecovered += _intField(data, 'sizeBytes');
+        final bytes = _intField(data, 'sizeBytes');
+        spaceRecovered += bytes;
+        if (_isDeveloperArtifactPath(entry.targetPath, devFolders)) {
+          devSpaceRecovered += bytes;
+        }
+      } else if (entry.actionType == 'docker_clean') {
+        final bytes = _intField(data, 'sizeBytes');
+        devSpaceRecovered += bytes;
+        spaceRecovered += bytes;
       } else if (entry.actionType == 'post_update_cleanup' ||
           entry.actionType == 'automation_safe-junk-cleanup' ||
           entry.actionType == 'automation_purge-expired-trash') {
@@ -120,6 +163,10 @@ class LocalActivityService implements ActivityService {
       }
     }
 
+    final developerReport = await _buildDeveloperWeeklyReport(
+      devSpaceRecoveredBytes: devSpaceRecovered,
+    );
+
     return WeeklyReportSummary(
       periodStart: periodStart,
       periodEnd: periodEnd,
@@ -127,7 +174,79 @@ class LocalActivityService implements ActivityService {
       itemsSortedCount: itemsSorted,
       updatesInstalledCount: updatesInstalled,
       totalActionsCount: totalActions,
+      developerReport: developerReport,
     );
+  }
+
+  Future<DeveloperWeeklyReport> _buildDeveloperWeeklyReport({
+    required int devSpaceRecoveredBytes,
+  }) async {
+    final cachedRepos = await _developerRepoService?.loadCachedResult();
+    final repos = cachedRepos?.repositories ?? const [];
+
+    final dirtyOrUnpushedCount = repos
+        .where((r) => r.hasUncommittedChanges || r.unpushedCommits > 0)
+        .length;
+    final unpushedFromRepos = repos.where((r) => r.unpushedCommits > 0).length;
+
+    final unpushedFromSettings = await _settingsService?.getInt(
+          LocalAutomationService.keyDevUnpushedReposCount,
+        ) ??
+        0;
+    final advisoryProjects = await _settingsService?.getInt(
+          LocalAutomationService.keyDevAdvisoryProjectsCount,
+        ) ??
+        0;
+    final outdatedDeps = await _settingsService?.getInt(
+          LocalAutomationService.keyDevOutdatedDepsCount,
+        ) ??
+        0;
+
+    final unpushedCount = unpushedFromRepos > unpushedFromSettings
+        ? unpushedFromRepos
+        : unpushedFromSettings;
+    final attentionCount = dirtyOrUnpushedCount > 0
+        ? (dirtyOrUnpushedCount + advisoryProjects)
+        : (unpushedCount + advisoryProjects);
+
+    final cachedUpdates = await _updateService?.loadCachedSnapshot();
+    final toolchainUpdates = cachedUpdates?.updates
+            .where((u) => u.source == UpdateSource.developer)
+            .length ??
+        0;
+
+    return DeveloperWeeklyReport(
+      spaceRecoveredBytes: devSpaceRecoveredBytes,
+      reposNeedingAttentionCount: attentionCount,
+      updatesAvailableCount: toolchainUpdates + outdatedDeps,
+      unpushedReposCount: unpushedCount,
+      advisoryProjectsCount: advisoryProjects,
+      toolchainUpdatesCount: toolchainUpdates,
+      outdatedDepsCount: outdatedDeps,
+    );
+  }
+
+  static bool _isDeveloperArtifactPath(
+    String targetPath,
+    List<String> devScanFolders,
+  ) {
+    final normalized = targetPath.replaceAll('\\', '/');
+    for (final folder in devScanFolders) {
+      final cleanFolder = folder.endsWith('/')
+          ? folder.substring(0, folder.length - 1)
+          : folder;
+      if (cleanFolder.isNotEmpty &&
+          (normalized == cleanFolder ||
+              normalized.startsWith('$cleanFolder/'))) {
+        return true;
+      }
+    }
+    for (final marker in _devArtifactPathMarkers) {
+      if (normalized.contains(marker)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   @override

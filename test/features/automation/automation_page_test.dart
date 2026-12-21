@@ -165,17 +165,20 @@ void main() {
       expect(autoService.jobs.first.isEnabled, isTrue);
 
       // Run dry-run preview.
+      await tester.ensureVisible(find.text('Preview Dry Run'));
       await tester.tap(find.text('Preview Dry Run'));
       await tester.pumpAndSettle();
       expect(autoService.dryRunCalls, 1);
       expect(find.textContaining('Estimated space to reclaim:'), findsOneWidget);
 
       // Add a never-touch folder.
+      await tester.ensureVisible(find.text('Add Never-Touch Folder'));
       await tester.tap(find.text('Add Never-Touch Folder'));
       await tester.pumpAndSettle();
       expect(find.text('/home/user/Taxes'), findsOneWidget);
 
       // Switch to Sorting Rules tab.
+      await tester.ensureVisible(find.text('Sorting Rules'));
       await tester.tap(find.text('Sorting Rules'));
       await tester.pumpAndSettle();
       expect(find.text('No automation rules active'), findsOneWidget);
