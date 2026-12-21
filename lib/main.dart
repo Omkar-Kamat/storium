@@ -26,9 +26,11 @@ import 'package:storage_keeper/features/cleanup/ui/duplicate_controller.dart';
 import 'package:storage_keeper/features/cleanup/ui/file_finder_controller.dart';
 import 'package:storage_keeper/features/dashboard/data/isolate_storage_scanner.dart';
 import 'package:storage_keeper/features/dashboard/ui/dashboard_controller.dart';
+import 'package:storage_keeper/features/developer/data/local_dependency_manager_service.dart';
 import 'package:storage_keeper/features/developer/data/local_developer_cache_service.dart';
 import 'package:storage_keeper/features/developer/data/local_developer_repo_service.dart';
 import 'package:storage_keeper/features/developer/data/local_git_maintenance_service.dart';
+import 'package:storage_keeper/features/developer/ui/dependency_manager_controller.dart';
 import 'package:storage_keeper/features/developer/ui/developer_cache_controller.dart';
 import 'package:storage_keeper/features/developer/ui/developer_controller.dart';
 import 'package:storage_keeper/features/media_review/data/local_audio_organizer_service.dart';
@@ -227,6 +229,12 @@ Future<void> main(List<String> args) async {
   final developerCacheController = DeveloperCacheController(
     service: developerCacheService,
   );
+  final dependencyManagerService = LocalDependencyManagerService(
+    actionLogRepository: actionLogRepository,
+  );
+  final dependencyManagerController = DependencyManagerController(
+    service: dependencyManagerService,
+  );
   final settingsController = SettingsController(
     notificationService: notificationService,
     trayService: trayService,
@@ -258,6 +266,7 @@ Future<void> main(List<String> args) async {
       activityController: activityController,
       developerController: developerController,
       developerCacheController: developerCacheController,
+      dependencyManagerController: dependencyManagerController,
       settingsController: settingsController,
       trayService: trayService,
     ),

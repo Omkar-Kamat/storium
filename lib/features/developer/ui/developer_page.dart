@@ -4,6 +4,8 @@ import 'package:storage_keeper/core/utils/byte_formatter.dart';
 import 'package:storage_keeper/core/widgets/widgets.dart';
 import 'package:storage_keeper/features/developer/domain/developer_models.dart';
 import 'package:storage_keeper/features/developer/domain/git_maintenance_models.dart';
+import 'package:storage_keeper/features/developer/ui/dependency_manager_controller.dart';
+import 'package:storage_keeper/features/developer/ui/dependency_manager_view.dart';
 import 'package:storage_keeper/features/developer/ui/developer_cache_controller.dart';
 import 'package:storage_keeper/features/developer/ui/developer_cache_view.dart';
 import 'package:storage_keeper/features/developer/ui/developer_controller.dart';
@@ -11,7 +13,7 @@ import 'package:storage_keeper/features/developer/ui/repo_card.dart';
 import 'package:storage_keeper/features/developer/ui/repo_maintenance_dialog.dart';
 
 /// Active tab inside [DeveloperPage].
-enum _DeveloperTab { repositories, cacheCleaner }
+enum _DeveloperTab { repositories, cacheCleaner, dependencies }
 
 /// Developer screen that inspects local Git repositories and reclaims space
 /// from regenerable build/dependency folders and global caches.
@@ -20,6 +22,7 @@ class DeveloperPage extends StatefulWidget {
   const DeveloperPage({
     this.controller,
     this.cacheController,
+    this.dependencyController,
     super.key,
   });
 
@@ -28,6 +31,9 @@ class DeveloperPage extends StatefulWidget {
 
   /// Optional controller for the Cache & Build Cleaner tab.
   final DeveloperCacheController? cacheController;
+
+  /// Optional controller for the Dependencies tab.
+  final DependencyManagerController? dependencyController;
 
   @override
   State<DeveloperPage> createState() => _DeveloperPageState();
@@ -181,19 +187,27 @@ class _DeveloperPageState extends State<DeveloperPage> {
                 ],
               ),
               const SizedBox(height: AppSpacing.md),
-              if (widget.cacheController != null) ...[
+              if (widget.cacheController != null ||
+                  widget.dependencyController != null) ...[
                 SegmentedButton<_DeveloperTab>(
-                  segments: const [
-                    ButtonSegment<_DeveloperTab>(
+                  segments: [
+                    const ButtonSegment<_DeveloperTab>(
                       value: _DeveloperTab.repositories,
                       icon: Icon(Icons.source_outlined),
                       label: Text('Repositories'),
                     ),
-                    ButtonSegment<_DeveloperTab>(
-                      value: _DeveloperTab.cacheCleaner,
-                      icon: Icon(Icons.cleaning_services_outlined),
-                      label: Text('Cache & Build Cleaner'),
-                    ),
+                    if (widget.cacheController != null)
+                      const ButtonSegment<_DeveloperTab>(
+                        value: _DeveloperTab.cacheCleaner,
+                        icon: Icon(Icons.cleaning_services_outlined),
+                        label: Text('Cache & Build Cleaner'),
+                      ),
+                    if (widget.dependencyController != null)
+                      const ButtonSegment<_DeveloperTab>(
+                        value: _DeveloperTab.dependencies,
+                        icon: Icon(Icons.inventory_2_outlined),
+                        label: Text('Dependencies'),
+                      ),
                   ],
                   selected: <_DeveloperTab>{_activeTab},
                   onSelectionChanged: (selection) {
@@ -207,6 +221,14 @@ class _DeveloperPageState extends State<DeveloperPage> {
                         !cache.isScanning) {
                       cache.scanAll(allRepos);
                     }
+                    final deps = widget.dependencyController;
+                    if (next == _DeveloperTab.dependencies &&
+                        deps != null &&
+                        deps.reports.isEmpty &&
+                        allRepos.isNotEmpty &&
+                        !deps.isScanning) {
+                      deps.scanProjects(allRepos);
+                    }
                   },
                 ),
                 const SizedBox(height: AppSpacing.md),
@@ -216,6 +238,14 @@ class _DeveloperPageState extends State<DeveloperPage> {
                 Expanded(
                   child: DeveloperCacheView(
                     controller: widget.cacheController!,
+                    repositories: allRepos,
+                  ),
+                )
+              else if (_activeTab == _DeveloperTab.dependencies &&
+                  widget.dependencyController != null)
+                Expanded(
+                  child: DependencyManagerView(
+                    controller: widget.dependencyController!,
                     repositories: allRepos,
                   ),
                 )

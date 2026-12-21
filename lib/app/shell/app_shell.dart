@@ -14,6 +14,7 @@ import 'package:storage_keeper/features/cleanup/ui/duplicate_controller.dart';
 import 'package:storage_keeper/features/cleanup/ui/file_finder_controller.dart';
 import 'package:storage_keeper/features/dashboard/ui/dashboard_controller.dart';
 import 'package:storage_keeper/features/dashboard/ui/dashboard_page.dart';
+import 'package:storage_keeper/features/developer/ui/dependency_manager_controller.dart';
 import 'package:storage_keeper/features/developer/ui/developer_cache_controller.dart';
 import 'package:storage_keeper/features/developer/ui/developer_controller.dart';
 import 'package:storage_keeper/features/developer/ui/developer_page.dart';
@@ -51,6 +52,7 @@ class AppShell extends StatefulWidget {
     this.activityController,
     this.developerController,
     this.developerCacheController,
+    this.dependencyManagerController,
     this.settingsController,
     this.trayService,
     super.key,
@@ -103,6 +105,9 @@ class AppShell extends StatefulWidget {
 
   /// Optional controller managing Developer Cache & Build Cleaner.
   final DeveloperCacheController? developerCacheController;
+
+  /// Optional controller managing Developer Dependency Manager.
+  final DependencyManagerController? dependencyManagerController;
 
   /// Optional controller managing the Activity log & Weekly Report Card.
   final ActivityController? activityController;
@@ -196,6 +201,7 @@ class _AppShellState extends State<AppShell> {
         key: const ValueKey(AppDestination.developer),
         controller: widget.developerController,
         cacheController: widget.developerCacheController,
+        dependencyController: widget.dependencyManagerController,
       ),
       AppDestination.settings => SettingsPage(
         key: const ValueKey(AppDestination.settings),
