@@ -61,6 +61,7 @@ import 'package:storage_keeper/features/settings/ui/settings_controller.dart';
 import 'package:storage_keeper/features/storage/data/local_smart_cleanup_service.dart';
 import 'package:storage_keeper/features/storage/data/local_storage_explorer_service.dart';
 import 'package:storage_keeper/features/storage/data/local_storage_timeline_service.dart';
+import 'package:storage_keeper/features/storage/ui/recovery_controller.dart';
 import 'package:storage_keeper/features/storage/ui/smart_cleanup_controller.dart';
 import 'package:storage_keeper/features/storage/ui/storage_explorer_controller.dart';
 import 'package:storage_keeper/features/storage/ui/storage_timeline_controller.dart';
@@ -374,6 +375,7 @@ Future<void> _bootApp() async {
     updateService: updateService,
     automationService: automationService,
     autoCareSettingsRepository: autoCareSettingsRepository,
+    safeTrashService: safeTrashService,
   );
 
   final storageExplorerService = LocalStorageExplorerService(
@@ -392,6 +394,16 @@ Future<void> _bootApp() async {
     service: storageTimelineService,
     onStartRecording: dashboardController.startScan,
   );
+  final recoveryController = RecoveryController(
+    safeTrashService: safeTrashService,
+    potentialSavingsProvider: () async {
+      final scan = smartCleanupController.scanResult ??
+          await smartCleanupService.scan();
+      return scan.items
+          .where((item) => item.group.name != 'protected')
+          .fold<int>(0, (sum, item) => sum + item.sizeBytes);
+    },
+  );
 
   final featureFlagService = DefaultFeatureFlagService(settingsService);
   final initialV2NavigationEnabled = await featureFlagService.isEnabled(
@@ -402,6 +414,9 @@ Future<void> _bootApp() async {
   );
   final initialV2StorageEnabled = await featureFlagService.isEnabled(
     V2FeatureFlag.newStorage,
+  );
+  final initialV2RecoveryEnabled = await featureFlagService.isEnabled(
+    V2FeatureFlag.recovery,
   );
   final initialLabsEnabled = await featureFlagService.isEnabled(
     V2FeatureFlag.labs,
@@ -421,12 +436,14 @@ Future<void> _bootApp() async {
       initialV2NavigationEnabled: initialV2NavigationEnabled,
       initialV2HomeEnabled: initialV2HomeEnabled,
       initialV2StorageEnabled: initialV2StorageEnabled,
+      initialV2RecoveryEnabled: initialV2RecoveryEnabled,
       initialLabsEnabled: initialLabsEnabled,
       initialV2Destination: initialV2Destination,
       homeController: homeController,
       storageExplorerController: storageExplorerController,
       smartCleanupController: smartCleanupController,
       storageTimelineController: storageTimelineController,
+      recoveryController: recoveryController,
       dashboardController: dashboardController,
       cleanupController: cleanupController,
       fileFinderController: fileFinderController,

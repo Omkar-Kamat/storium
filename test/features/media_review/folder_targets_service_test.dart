@@ -406,6 +406,9 @@ class _FakeMoveFileSystem implements SafeTrashFileSystem {
   Future<void> copyDirectory(String sourcePath, String destinationPath) async {}
 
   @override
+  Future<void> writeString(String path, String contents) async {}
+
+  @override
   Future<bool> verifyDirectoryIdentical(
     String firstPath,
     String secondPath,

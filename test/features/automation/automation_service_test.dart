@@ -79,6 +79,59 @@ class _FakeSafeTrashService implements SafeTrashService {
   Future<List<TrashIndexEntry>> listActive() async => activeEntries;
 
   @override
+  Future<TrashBatchRestoreResult> restoreBatch(
+    List<TrashIndexEntry> items, {
+    RestoreConflictStrategy conflictStrategy =
+        RestoreConflictStrategy.autoRename,
+    RestoreDestinationPrompt? onDestinationTaken,
+  }) =>
+      throw UnimplementedError();
+
+  @override
+  Future<TrashPurgeResult> purgeSelected(
+    List<TrashIndexEntry> items, {
+    required bool userConfirmed,
+  }) =>
+      throw UnimplementedError();
+
+  @override
+  Future<TrashPurgeResult> emptyRecovery({required bool userConfirmed}) =>
+      throw UnimplementedError();
+
+  @override
+  Future<RecoveryMigrationResult> migrateV1HoldingItems() async =>
+      const RecoveryMigrationResult(
+        migratedCount: 0,
+        skippedCount: 0,
+        failedCount: 0,
+        migratedBytes: 0,
+      );
+
+  @override
+  Future<RecoverySpaceSummary> getRecoveryStats({
+    int potentialSavingsBytes = 0,
+  }) async =>
+      RecoverySpaceSummary(
+        potentialSavingsBytes: potentialSavingsBytes,
+        heldInRecoveryBytes: activeEntries.fold<int>(
+          0,
+          (sum, e) => sum + e.sizeBytes,
+        ),
+        actuallyRecoveredBytes: 0,
+        activeItemCount: activeEntries.length,
+      );
+
+  @override
+  Future<List<RecoveryHistoryItem>> getRecoveryHistory({
+    String query = '',
+    int limit = 200,
+  }) async =>
+      const <RecoveryHistoryItem>[];
+
+  @override
+  Future<int> getActuallyRecoveredBytes() async => 0;
+
+  @override
   Future<TrashIndexEntry> moveToHolding(String filePath, {int? retentionDays}) {
     throw UnimplementedError();
   }

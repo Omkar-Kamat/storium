@@ -23,6 +23,7 @@ import 'package:storage_keeper/features/media_review/ui/folder_targets_controlle
 import 'package:storage_keeper/features/media_review/ui/media_library_controller.dart';
 import 'package:storage_keeper/features/media_review/ui/smart_sessions_controller.dart';
 import 'package:storage_keeper/features/settings/ui/settings_controller.dart';
+import 'package:storage_keeper/features/storage/ui/recovery_controller.dart';
 import 'package:storage_keeper/features/storage/ui/smart_cleanup_controller.dart';
 import 'package:storage_keeper/features/storage/ui/storage_explorer_controller.dart';
 import 'package:storage_keeper/features/storage/ui/storage_timeline_controller.dart';
@@ -38,12 +39,14 @@ class StorageKeeperApp extends StatelessWidget {
     this.initialV2NavigationEnabled = false,
     this.initialV2HomeEnabled = false,
     this.initialV2StorageEnabled = false,
+    this.initialV2RecoveryEnabled = false,
     this.initialLabsEnabled = false,
     this.initialV2Destination,
     this.homeController,
     this.storageExplorerController,
     this.smartCleanupController,
     this.storageTimelineController,
+    this.recoveryController,
     this.dashboardController,
     this.cleanupController,
     this.fileFinderController,
@@ -84,6 +87,9 @@ class StorageKeeperApp extends StatelessWidget {
   /// Initial state for [V2FeatureFlag.newStorage] before async load finishes.
   final bool initialV2StorageEnabled;
 
+  /// Initial state for [V2FeatureFlag.recovery] before async load finishes.
+  final bool initialV2RecoveryEnabled;
+
   /// Initial state for [V2FeatureFlag.labs] before async load finishes.
   final bool initialLabsEnabled;
 
@@ -101,6 +107,9 @@ class StorageKeeperApp extends StatelessWidget {
 
   /// Optional controller wired to the V2 Storage Timeline view.
   final StorageTimelineController? storageTimelineController;
+
+  /// Optional controller wired to the V2 Recovery view.
+  final RecoveryController? recoveryController;
 
   /// Optional controller wired to the Dashboard screen.
   final DashboardController? dashboardController;
@@ -173,12 +182,14 @@ class StorageKeeperApp extends StatelessWidget {
         initialV2NavigationEnabled: initialV2NavigationEnabled,
         initialV2HomeEnabled: initialV2HomeEnabled,
         initialV2StorageEnabled: initialV2StorageEnabled,
+        initialV2RecoveryEnabled: initialV2RecoveryEnabled,
         initialLabsEnabled: initialLabsEnabled,
         initialV2Destination: initialV2Destination,
         homeController: homeController,
         storageExplorerController: storageExplorerController,
         smartCleanupController: smartCleanupController,
         storageTimelineController: storageTimelineController,
+        recoveryController: recoveryController,
         dashboardController: dashboardController,
         cleanupController: cleanupController,
         fileFinderController: fileFinderController,

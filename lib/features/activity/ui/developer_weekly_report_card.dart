@@ -30,10 +30,10 @@ class DeveloperWeeklyReportCard extends StatelessWidget {
         children: [
           Expanded(
             child: StatTile(
-              label: 'Moved to Recovery',
+              label: 'Actually freed',
               value: ByteFormatter.format(report.spaceRecoveredBytes),
               icon: Icons.layers_clear_outlined,
-              subtitle: 'Caches, builds & Docker',
+              subtitle: 'Permanently cleared & Docker',
             ),
           ),
           const SizedBox(width: AppSpacing.md),

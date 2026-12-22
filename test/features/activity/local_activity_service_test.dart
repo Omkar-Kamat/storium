@@ -57,7 +57,18 @@ void main() {
   test('computes weekly report metrics from recent applied actions', () async {
     final sourceFile = File('${tempDir.path}/junk.tmp')
       ..writeAsBytesSync(List<int>.filled(2048, 7));
-    await safeTrashService.moveToHolding(sourceFile.path);
+    final trashedEntry = await safeTrashService.moveToHolding(sourceFile.path);
+
+    // Moving to Recovery on the same drive does NOT free space yet.
+    final midReport = await activityService.getWeeklyReport(asOf: now);
+    expect(midReport.spaceRecoveredBytes, 0);
+    expect(midReport.heldInRecoveryBytes, 2048);
+
+    // Permanently clearing from Recovery actually frees space.
+    await safeTrashService.purgeSelected(
+      <TrashIndexEntry>[trashedEntry],
+      userConfirmed: true,
+    );
 
     final photoFile = File('${tempDir.path}/photo.jpg')
       ..writeAsBytesSync(List<int>.filled(512, 1));
@@ -88,9 +99,10 @@ void main() {
 
     final report = await activityService.getWeeklyReport(asOf: now);
     expect(report.spaceRecoveredBytes, 2048);
+    expect(report.heldInRecoveryBytes, 0);
     expect(report.itemsSortedCount, 1);
     expect(report.updatesInstalledCount, 3);
-    expect(report.totalActionsCount, 3);
+    expect(report.totalActionsCount, 4);
   });
 
   test('filters activities by type and date and undoes trash & move', () async {

@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:storage_keeper/core/database/repositories/auto_care_settings_repository.dart';
+import 'package:storage_keeper/core/services/safe_trash_models.dart';
+import 'package:storage_keeper/core/services/safe_trash_service.dart';
 import 'package:storage_keeper/core/utils/byte_formatter.dart';
 import 'package:storage_keeper/features/automation/domain/automation_service.dart';
 import 'package:storage_keeper/features/dashboard/domain/attention_feed_engine.dart';
@@ -24,6 +26,7 @@ class HomeController extends ChangeNotifier {
     this.updateService,
     this.automationService,
     this.autoCareSettingsRepository,
+    this.safeTrashService,
     DateTime Function()? clock,
     this.maxVisibleCards = 4,
   }) : _clock = clock ?? DateTime.now;
@@ -43,6 +46,9 @@ class HomeController extends ChangeNotifier {
   /// Optional V2 Auto Care settings repository.
   final AutoCareSettingsRepository? autoCareSettingsRepository;
 
+  /// Optional Recovery service for held and actually freed space accounting.
+  final SafeTrashService? safeTrashService;
+
   /// Maximum number of recommendation cards shown in the Attention Feed.
   final int maxVisibleCards;
 
@@ -51,6 +57,7 @@ class HomeController extends ChangeNotifier {
   List<RecommendationItem> _allActiveFeedItems = const <RecommendationItem>[];
   StorageScanSnapshot? _storageSnapshot;
   UpdateCheckSnapshot? _updateSnapshot;
+  RecoverySpaceSummary? _recoveryStats;
   bool _autoCareActive = false;
   bool _isInitialLoading = false;
   bool _isRefreshingInBackground = false;
@@ -132,6 +139,34 @@ class HomeController extends ChangeNotifier {
     final count = _allActiveFeedItems.length;
     return count == 1 ? '1 suggestion' : '$count suggestions';
   }
+
+  /// Bytes currently held in Recovery (still occupying disk space).
+  int get heldInRecoveryBytes => _recoveryStats?.heldInRecoveryBytes ?? 0;
+
+  /// Number of active items currently held in Recovery.
+  int get heldInRecoveryCount => _recoveryStats?.activeItemCount ?? 0;
+
+  /// Formatted held-in-Recovery value for the summary strip.
+  String get heldInRecoveryValue => ByteFormatter.format(heldInRecoveryBytes);
+
+  /// Supporting subtitle for the held-in-Recovery metric.
+  String get heldInRecoverySubtitle {
+    final count = heldInRecoveryCount;
+    if (count == 0) {
+      return 'Recovery is empty';
+    }
+    return count == 1 ? '1 item (still on disk)' : '$count items (still on disk)';
+  }
+
+  /// Bytes actually freed on disk via permanent clearing.
+  int get actuallyRecoveredBytes => _recoveryStats?.actuallyRecoveredBytes ?? 0;
+
+  /// Formatted actually-freed value for the summary strip.
+  String get actuallyRecoveredValue =>
+      ByteFormatter.format(actuallyRecoveredBytes);
+
+  /// Supporting subtitle for the actually-freed metric.
+  String get actuallyRecoveredSubtitle => 'Permanently cleared';
 
   /// Latest update check snapshot, if available.
   UpdateCheckSnapshot? get updateSnapshot => _updateSnapshot;
@@ -253,6 +288,7 @@ class HomeController extends ChangeNotifier {
       _safeLoad(() => updateService?.loadCachedSnapshot()),
       _safeLoad(() => attentionFeedEngine?.getActiveFeed()),
       _safeLoad(_loadAutoCareActive),
+      _safeLoad(() => safeTrashService?.getRecoveryStats()),
     ]);
 
     if (_disposed) {
@@ -263,6 +299,7 @@ class HomeController extends ChangeNotifier {
     final updates = results[1] as UpdateCheckSnapshot?;
     final feed = results[2] as List<RecommendationItem>?;
     final autoCare = results[3] as bool?;
+    final recoveryStats = results[4] as RecoverySpaceSummary?;
 
     if (storage != null) {
       _storageSnapshot = storage;
@@ -276,6 +313,9 @@ class HomeController extends ChangeNotifier {
     if (autoCare != null) {
       _autoCareActive = autoCare;
     }
+    if (recoveryStats != null) {
+      _recoveryStats = recoveryStats;
+    }
   }
 
   Future<void> _performBackgroundRefresh() async {
@@ -288,6 +328,7 @@ class HomeController extends ChangeNotifier {
         _safeLoad(() => storageScanner?.loadCachedSnapshot()),
         _safeLoad(() => updateService?.loadCachedSnapshot()),
         _safeLoad(_loadAutoCareActive),
+        _safeLoad(() => safeTrashService?.getRecoveryStats()),
       ]);
 
       if (_disposed) {
@@ -298,6 +339,7 @@ class HomeController extends ChangeNotifier {
       final storage = results[1] as StorageScanSnapshot?;
       final updates = results[2] as UpdateCheckSnapshot?;
       final autoCare = results[3] as bool?;
+      final recoveryStats = results[4] as RecoverySpaceSummary?;
 
       if (feed != null) {
         _allActiveFeedItems = List<RecommendationItem>.unmodifiable(feed);
@@ -307,6 +349,9 @@ class HomeController extends ChangeNotifier {
       }
       if (updates != null) {
         _updateSnapshot = updates;
+      }
+      if (recoveryStats != null) {
+        _recoveryStats = recoveryStats;
       }
       if (autoCare != null) {
         _autoCareActive = autoCare;

@@ -214,7 +214,9 @@ void main() {
 
       expect(find.text('Good morning'), findsOneWidget);
       expect(find.text('Available storage'), findsOneWidget);
-      expect(find.text('Potential savings'), findsOneWidget);
+      expect(find.text('Could be recovered'), findsOneWidget);
+      expect(find.text('Held in Recovery'), findsOneWidget);
+      expect(find.text('Actually freed'), findsOneWidget);
       expect(find.text('Updates'), findsOneWidget);
       expect(find.text('Up to date'), findsOneWidget);
       expect(find.text('Attention Feed'), findsOneWidget);

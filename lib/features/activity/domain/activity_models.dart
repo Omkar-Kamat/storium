@@ -184,6 +184,8 @@ class WeeklyReportSummary {
     required this.itemsSortedCount,
     required this.updatesInstalledCount,
     required this.totalActionsCount,
+    this.potentialSavingsBytes = 0,
+    this.heldInRecoveryBytes = 0,
     this.developerReport = DeveloperWeeklyReport.empty,
   });
 
@@ -193,8 +195,15 @@ class WeeklyReportSummary {
   /// End of the 7-day reporting window (UTC).
   final DateTime periodEnd;
 
-  /// Total bytes recovered via Safe Trash, post-update cleanup, and automation.
+  /// Total bytes actually freed on disk via permanent clearing, Docker clean,
+  /// or post-update cleanup in the 7-day window.
   final int spaceRecoveredBytes;
+
+  /// Space that could be recovered from pending suggestions, if known.
+  final int potentialSavingsBytes;
+
+  /// Space currently held in Recovery (still occupying disk space).
+  final int heldInRecoveryBytes;
 
   /// Total files sorted/moved into organized folders.
   final int itemsSortedCount;

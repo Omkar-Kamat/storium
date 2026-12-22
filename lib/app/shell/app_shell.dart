@@ -38,6 +38,7 @@ import 'package:storage_keeper/features/media_review/ui/smart_sessions_controlle
 import 'package:storage_keeper/features/settings/ui/settings_controller.dart';
 import 'package:storage_keeper/features/settings/ui/settings_page.dart';
 import 'package:storage_keeper/features/storage/domain/smart_cleanup_models.dart';
+import 'package:storage_keeper/features/storage/ui/recovery_controller.dart';
 import 'package:storage_keeper/features/storage/ui/smart_cleanup_controller.dart';
 import 'package:storage_keeper/features/storage/ui/storage_explorer_controller.dart';
 import 'package:storage_keeper/features/storage/ui/storage_explorer_page.dart';
@@ -54,6 +55,7 @@ class AppShell extends StatefulWidget {
     this.initialV2NavigationEnabled = false,
     this.initialV2HomeEnabled = false,
     this.initialV2StorageEnabled = false,
+    this.initialV2RecoveryEnabled = false,
     this.initialLabsEnabled = false,
     this.featureFlagService,
     this.settingsService,
@@ -61,6 +63,7 @@ class AppShell extends StatefulWidget {
     this.storageExplorerController,
     this.smartCleanupController,
     this.storageTimelineController,
+    this.recoveryController,
     this.dashboardController,
     this.cleanupController,
     this.fileFinderController,
@@ -101,6 +104,9 @@ class AppShell extends StatefulWidget {
   /// Initial state for [V2FeatureFlag.newStorage] before async load finishes.
   final bool initialV2StorageEnabled;
 
+  /// Initial state for [V2FeatureFlag.recovery] before async load finishes.
+  final bool initialV2RecoveryEnabled;
+
   /// Initial state for [V2FeatureFlag.labs] before async load finishes.
   final bool initialLabsEnabled;
 
@@ -121,6 +127,9 @@ class AppShell extends StatefulWidget {
 
   /// Optional controller shared with [StorageExplorerPage] timeline mode.
   final StorageTimelineController? storageTimelineController;
+
+  /// Optional controller shared with [StorageExplorerPage] Recovery mode.
+  final RecoveryController? recoveryController;
 
   /// Optional controller shared with [DashboardPage].
   final DashboardController? dashboardController;
@@ -200,6 +209,7 @@ class _AppShellState extends State<AppShell> {
   late bool _isV2Navigation;
   late bool _isV2HomeEnabled;
   late bool _isV2StorageEnabled;
+  late bool _isV2RecoveryEnabled;
   late bool _isLabsEnabled;
   MediaReviewSection? _pendingMediaSection;
   StorageViewMode? _pendingStorageViewMode;
@@ -213,6 +223,7 @@ class _AppShellState extends State<AppShell> {
     _isV2Navigation = widget.initialV2NavigationEnabled;
     _isV2HomeEnabled = widget.initialV2HomeEnabled;
     _isV2StorageEnabled = widget.initialV2StorageEnabled;
+    _isV2RecoveryEnabled = widget.initialV2RecoveryEnabled;
     _isLabsEnabled = widget.initialLabsEnabled;
     unawaited(widget.trayService?.initialize(onAction: _handleTrayAction));
     unawaited(_loadShellPreferences());
@@ -225,11 +236,13 @@ class _AppShellState extends State<AppShell> {
     var nextV2Nav = _isV2Navigation;
     var nextV2Home = _isV2HomeEnabled;
     var nextV2Storage = _isV2StorageEnabled;
+    var nextV2Recovery = _isV2RecoveryEnabled;
     var nextLabs = _isLabsEnabled;
     if (flagService != null) {
       nextV2Nav = await flagService.isEnabled(V2FeatureFlag.newNavigation);
       nextV2Home = await flagService.isEnabled(V2FeatureFlag.newHome);
       nextV2Storage = await flagService.isEnabled(V2FeatureFlag.newStorage);
+      nextV2Recovery = await flagService.isEnabled(V2FeatureFlag.recovery);
       nextLabs = await flagService.isEnabled(V2FeatureFlag.labs);
     }
 
@@ -254,6 +267,7 @@ class _AppShellState extends State<AppShell> {
       _isV2Navigation = nextV2Nav;
       _isV2HomeEnabled = nextV2Home;
       _isV2StorageEnabled = nextV2Storage;
+      _isV2RecoveryEnabled = nextV2Recovery;
       _isLabsEnabled = nextLabs;
       if (restoredDestination != null && !_hasUserNavigated) {
         _selectedV2Destination = restoredDestination;
@@ -269,6 +283,7 @@ class _AppShellState extends State<AppShell> {
     final nextV2Nav = await flagService.isEnabled(V2FeatureFlag.newNavigation);
     final nextV2Home = await flagService.isEnabled(V2FeatureFlag.newHome);
     final nextV2Storage = await flagService.isEnabled(V2FeatureFlag.newStorage);
+    final nextV2Recovery = await flagService.isEnabled(V2FeatureFlag.recovery);
     final nextLabs = await flagService.isEnabled(V2FeatureFlag.labs);
     if (!mounted) {
       return;
@@ -277,6 +292,7 @@ class _AppShellState extends State<AppShell> {
       _isV2Navigation = nextV2Nav;
       _isV2HomeEnabled = nextV2Home;
       _isV2StorageEnabled = nextV2Storage;
+      _isV2RecoveryEnabled = nextV2Recovery;
       _isLabsEnabled = nextLabs;
     });
   }
@@ -459,6 +475,9 @@ class _AppShellState extends State<AppShell> {
                 controller: widget.storageExplorerController!,
                 smartCleanupController: widget.smartCleanupController,
                 timelineController: widget.storageTimelineController,
+                recoveryController: _isV2RecoveryEnabled
+                    ? widget.recoveryController
+                    : null,
                 initialViewMode:
                     _pendingStorageViewMode ?? StorageViewMode.explorer,
                 onRefreshStorage: widget.dashboardController == null

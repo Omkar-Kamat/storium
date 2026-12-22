@@ -24,6 +24,12 @@ abstract interface class TrashIndexRepository {
   /// Marks the entry with [id] as restored at [restoredAt] (defaults to UTC now).
   Future<void> markRestored(int id, {DateTime? restoredAt});
 
+  /// Updates the [holdingPath] for an existing entry [id] (e.g., during V1 migration).
+  Future<void> updateHoldingPath(int id, String newHoldingPath);
+
+  /// Returns the sum of `size_bytes` for all active (unrestored) entries.
+  Future<int> getTotalActiveBytes();
+
   /// Deletes the index row with [id] after an explicit user-confirmed purge.
   Future<void> deleteById(int id);
 }
@@ -127,6 +133,32 @@ class SqliteTrashIndexRepository implements TrashIndexRepository {
     } finally {
       statement.close();
     }
+  }
+
+  @override
+  Future<void> updateHoldingPath(int id, String newHoldingPath) async {
+    final statement = _database.raw.prepare(
+      'UPDATE ${AppDatabaseSchema.trashIndexTable} '
+      'SET holding_path = ? WHERE id = ?',
+    );
+    try {
+      statement.execute(<Object?>[newHoldingPath, id]);
+    } finally {
+      statement.close();
+    }
+  }
+
+  @override
+  Future<int> getTotalActiveBytes() async {
+    final rows = _database.raw.select(
+      'SELECT COALESCE(SUM(size_bytes), 0) AS total '
+      'FROM ${AppDatabaseSchema.trashIndexTable} '
+      'WHERE restored_at IS NULL',
+    );
+    if (rows.isEmpty) {
+      return 0;
+    }
+    return (rows.first['total'] as int?) ?? 0;
   }
 
   @override

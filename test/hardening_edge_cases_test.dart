@@ -59,6 +59,10 @@ class _FullDiskExdevFileSystem implements SafeTrashFileSystem {
   Future<void> deleteFile(String path) => _inner.deleteFile(path);
 
   @override
+  Future<void> writeString(String path, String contents) =>
+      _inner.writeString(path, contents);
+
+  @override
   Future<int> directorySize(String path) => _inner.directorySize(path);
 
   @override

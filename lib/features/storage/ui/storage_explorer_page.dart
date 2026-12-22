@@ -13,6 +13,8 @@ import '../../../core/widgets/stat_row.dart';
 import '../../dashboard/domain/storage_category.dart';
 import '../domain/storage_explorer_models.dart';
 import 'explorer_preview_panel.dart';
+import 'recovery_controller.dart';
+import 'recovery_view.dart';
 import 'smart_cleanup_controller.dart';
 import 'smart_cleanup_view.dart';
 import 'storage_category_overview_bar.dart';
@@ -30,6 +32,9 @@ enum StorageViewMode {
 
   /// Historical "Where did my free space go?" snapshot timeline.
   timeline,
+
+  /// V2 Recovery center (active items, batch restore, history, permanent clear).
+  recovery,
 }
 
 /// Unified V2 Storage Explorer: drive category overview, folder/file drill-down,
@@ -41,6 +46,7 @@ class StorageExplorerPage extends StatefulWidget {
     required this.controller,
     this.smartCleanupController,
     this.timelineController,
+    this.recoveryController,
     this.initialViewMode = StorageViewMode.explorer,
     this.onRefreshStorage,
     this.onOpenCleanupTools,
@@ -55,6 +61,9 @@ class StorageExplorerPage extends StatefulWidget {
 
   /// Optional controller for the "Where did my free space go?" timeline view.
   final StorageTimelineController? timelineController;
+
+  /// Optional controller for the V2 Recovery center.
+  final RecoveryController? recoveryController;
 
   /// Initial view mode when opening the Storage destination.
   final StorageViewMode initialViewMode;
@@ -83,6 +92,9 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
     super.initState();
     _viewMode = _resolveInitialMode(widget.initialViewMode);
     unawaited(widget.controller.load());
+    if (widget.recoveryController != null) {
+      unawaited(widget.recoveryController!.load());
+    }
     if (_viewMode == StorageViewMode.timeline &&
         widget.timelineController != null) {
       unawaited(widget.timelineController!.load());
@@ -99,6 +111,10 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
     }
     if (requested == StorageViewMode.smartCleanup &&
         widget.smartCleanupController == null) {
+      return StorageViewMode.explorer;
+    }
+    if (requested == StorageViewMode.recovery &&
+        widget.recoveryController == null) {
       return StorageViewMode.explorer;
     }
     return requested;
@@ -136,12 +152,20 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
       await widget.smartCleanupController!.load(forceRefresh: true);
       return;
     }
+    if (_viewMode == StorageViewMode.recovery &&
+        widget.recoveryController != null) {
+      await widget.recoveryController!.load();
+      return;
+    }
     if (widget.onRefreshStorage != null) {
       await widget.onRefreshStorage!();
     }
     await widget.controller.load(forceReloadIndex: true);
     if (widget.timelineController != null) {
       await widget.timelineController!.load(autoRecordIfEmpty: false);
+    }
+    if (widget.recoveryController != null) {
+      await widget.recoveryController!.load();
     }
   }
 
@@ -157,6 +181,9 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
     } else if (mode == StorageViewMode.smartCleanup &&
         widget.smartCleanupController != null) {
       unawaited(widget.smartCleanupController!.load());
+    } else if (mode == StorageViewMode.recovery &&
+        widget.recoveryController != null) {
+      unawaited(widget.recoveryController!.load());
     }
   }
 
@@ -363,6 +390,13 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
                           onOpenCategory: _openCategoryFromTimeline,
                         ),
                       )
+                    else if (_viewMode == StorageViewMode.recovery &&
+                        widget.recoveryController != null)
+                      Expanded(
+                        child: RecoveryView(
+                          controller: widget.recoveryController!,
+                        ),
+                      )
                     else ...[
                       if (snapshot != null) ...[
                         _buildSummaryStrip(snapshot),
@@ -459,7 +493,8 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
           ),
         ),
         if (widget.smartCleanupController != null ||
-            widget.timelineController != null) ...[
+            widget.timelineController != null ||
+            widget.recoveryController != null) ...[
           SegmentedButton<StorageViewMode>(
             segments: <ButtonSegment<StorageViewMode>>[
               const ButtonSegment<StorageViewMode>(
@@ -478,6 +513,12 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
                   value: StorageViewMode.timeline,
                   icon: Icon(Icons.timeline, size: 16),
                   label: Text('Where space went'),
+                ),
+              if (widget.recoveryController != null)
+                const ButtonSegment<StorageViewMode>(
+                  value: StorageViewMode.recovery,
+                  icon: Icon(Icons.restore_from_trash_outlined, size: 16),
+                  label: Text('Recovery'),
                 ),
             ],
             selected: <StorageViewMode>{_viewMode},
@@ -514,6 +555,7 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
     final usedLabel = volume.totalBytes > 0
         ? '${ByteFormatter.format(volume.usedBytes)} of ${ByteFormatter.format(volume.totalBytes)}'
         : '—';
+    final recoverySummary = widget.recoveryController?.spaceSummary;
 
     return StatRow(
       items: [
@@ -533,6 +575,25 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
           subtitle: '${snapshot.totalFileCount} files',
           icon: Icons.folder_outlined,
         ),
+        if (recoverySummary != null) ...[
+          StatRowItem(
+            label: 'Could be recovered',
+            value: ByteFormatter.format(recoverySummary.potentialSavingsBytes),
+            icon: Icons.savings_outlined,
+          ),
+          StatRowItem(
+            label: 'Held in Recovery',
+            value: ByteFormatter.format(recoverySummary.heldInRecoveryBytes),
+            subtitle: 'Still on disk',
+            icon: Icons.restore_from_trash_outlined,
+          ),
+          StatRowItem(
+            label: 'Actually freed',
+            value: ByteFormatter.format(recoverySummary.actuallyRecoveredBytes),
+            subtitle: 'Permanently cleared',
+            icon: Icons.cleaning_services_outlined,
+          ),
+        ],
       ],
     );
   }

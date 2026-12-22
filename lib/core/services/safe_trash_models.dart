@@ -38,6 +38,9 @@ enum SafeTrashErrorCode {
   /// An invalid argument (such as empty path or non-positive retention) was passed.
   invalidArgument,
 
+  /// Permanent clearing was attempted without explicit user confirmation.
+  confirmationRequired,
+
   /// An unexpected filesystem I/O error occurred.
   ioError,
 }
@@ -214,4 +217,150 @@ class TrashPurgeResult {
 
   /// Number of items permanently purged.
   int get purgedCount => purgedEntries.length;
+}
+
+/// Strategy used when restoring items whose original destination name is taken.
+enum RestoreConflictStrategy {
+  /// Invoke `onDestinationTaken` if provided, or return `destinationTaken`.
+  promptOrCancel,
+
+  /// Automatically pick a safe non-colliding sibling name (e.g. `file (restored).txt`).
+  autoRename,
+
+  /// Skip occupied items without overwriting.
+  skip,
+}
+
+/// Three honest, separate disk-space metrics for Storium's Recovery accounting.
+class RecoverySpaceSummary {
+  /// Creates a [RecoverySpaceSummary].
+  const RecoverySpaceSummary({
+    required this.potentialSavingsBytes,
+    required this.heldInRecoveryBytes,
+    required this.actuallyRecoveredBytes,
+    this.activeItemCount = 0,
+  });
+
+  /// Space that *could* be recovered by acting on current suggestions.
+  final int potentialSavingsBytes;
+
+  /// Space currently held in Recovery (still occupying disk space until cleared).
+  final int heldInRecoveryBytes;
+
+  /// Space *actually* freed on disk by permanent clearing or direct deletion.
+  final int actuallyRecoveredBytes;
+
+  /// Number of active items currently held in Recovery.
+  final int activeItemCount;
+}
+
+/// Details of an item that failed to restore during a batch restore.
+class TrashBatchRestoreFailure {
+  /// Creates a [TrashBatchRestoreFailure].
+  const TrashBatchRestoreFailure({
+    required this.entry,
+    required this.error,
+  });
+
+  /// The entry that failed to restore.
+  final TrashIndexEntry entry;
+
+  /// The underlying error or message.
+  final String error;
+}
+
+/// Summary of a batch restore operation.
+class TrashBatchRestoreResult {
+  /// Creates a [TrashBatchRestoreResult].
+  const TrashBatchRestoreResult({
+    required this.restored,
+    required this.skipped,
+    required this.failures,
+    required this.restoredBytes,
+  });
+
+  /// Successfully restored results (including safe renames).
+  final List<TrashRestoreResult> restored;
+
+  /// Entries skipped because their original destination was taken.
+  final List<TrashIndexEntry> skipped;
+
+  /// Entries that encountered an error during restore.
+  final List<TrashBatchRestoreFailure> failures;
+
+  /// Total bytes restored across [restored].
+  final int restoredBytes;
+
+  /// Count of restored items.
+  int get restoredCount => restored.length;
+}
+
+/// Summary of migrating V1 holding-area items into standard Recovery.
+class RecoveryMigrationResult {
+  /// Creates a [RecoveryMigrationResult].
+  const RecoveryMigrationResult({
+    required this.migratedCount,
+    required this.skippedCount,
+    required this.failedCount,
+    required this.migratedBytes,
+  });
+
+  /// Number of V1 holding items moved to the standard Linux Trash.
+  final int migratedCount;
+
+  /// Number of V1 items skipped (e.g. already migrated or missing on disk).
+  final int skippedCount;
+
+  /// Number of V1 items that failed to migrate and remain safely in V1 holding.
+  final int failedCount;
+
+  /// Total bytes migrated.
+  final int migratedBytes;
+}
+
+/// Searchable history item representing a Recovery-related action.
+class RecoveryHistoryItem {
+  /// Creates a [RecoveryHistoryItem].
+  const RecoveryHistoryItem({
+    required this.id,
+    required this.actionType,
+    required this.displayAction,
+    required this.originalPath,
+    required this.sizeBytes,
+    required this.timestamp,
+    required this.status,
+    this.destinationPath,
+    this.isRestorable = false,
+    this.trashEntry,
+  });
+
+  /// Action log ID.
+  final int id;
+
+  /// Raw `action_log` action type (`trash`, `restore`, `purge`, `migrate_recovery`).
+  final String actionType;
+
+  /// Plain-language action label.
+  final String displayAction;
+
+  /// Original file or folder path.
+  final String originalPath;
+
+  /// Holding/trash path or restored path, if applicable.
+  final String? destinationPath;
+
+  /// Size in bytes.
+  final int sizeBytes;
+
+  /// UTC timestamp of the event.
+  final DateTime timestamp;
+
+  /// Status string (`applied`, `undone`, `failed`, `pending`).
+  final String status;
+
+  /// Whether this item is currently active in Recovery and can be restored.
+  final bool isRestorable;
+
+  /// Active [TrashIndexEntry] if [isRestorable] is true.
+  final TrashIndexEntry? trashEntry;
 }

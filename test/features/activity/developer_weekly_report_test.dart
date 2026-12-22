@@ -117,9 +117,10 @@ void main() {
     final now = DateTime.utc(2026, 12, 22);
     await actionLog.insert(
       ActionLogEntry(
-        actionType: 'trash',
-        targetPath: '/home/dev/projects/my-app/build',
-        undoData: '{"sizeBytes":1048576}',
+        actionType: 'purge',
+        targetPath: '/home/dev/.local/share/Trash/files/build',
+        undoData:
+            '{"originalPath":"/home/dev/projects/my-app/build","sizeBytes":1048576}',
         createdAt: now.subtract(const Duration(days: 1)),
       ),
     );
@@ -163,7 +164,7 @@ void main() {
     );
 
     expect(find.text('Developer Weekly Report'), findsOneWidget);
-    expect(find.text('Moved to Recovery'), findsOneWidget);
+    expect(find.text('Actually freed'), findsOneWidget);
     expect(find.text('Repos needing attention'), findsOneWidget);
     expect(find.text('Updates available'), findsOneWidget);
     expect(find.text('3'), findsOneWidget);

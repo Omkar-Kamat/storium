@@ -142,10 +142,22 @@ class _HomePageState extends State<HomePage> {
                           icon: Icons.storage_outlined,
                         ),
                         StatRowItem(
-                          label: 'Potential savings',
+                          label: 'Could be recovered',
                           value: _controller.potentialSavingsValue,
                           subtitle: _controller.potentialSavingsSubtitle,
                           icon: Icons.savings_outlined,
+                        ),
+                        StatRowItem(
+                          label: 'Held in Recovery',
+                          value: _controller.heldInRecoveryValue,
+                          subtitle: _controller.heldInRecoverySubtitle,
+                          icon: Icons.restore_from_trash_outlined,
+                        ),
+                        StatRowItem(
+                          label: 'Actually freed',
+                          value: _controller.actuallyRecoveredValue,
+                          subtitle: _controller.actuallyRecoveredSubtitle,
+                          icon: Icons.cleaning_services_outlined,
                         ),
                         StatRowItem(
                           label: 'Updates',
