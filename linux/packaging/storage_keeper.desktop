@@ -2,13 +2,13 @@
 Version=1.0
 Type=Application
 Name=Storium
-GenericName=Storage & Media Organizer
-Comment=Clean storage safely, manage Ubuntu updates, and sort media with swipe review
+GenericName=Clean, Organise & Maintain
+Comment=Clean storage safely, organise files with swipe review, and maintain Ubuntu updates
 Exec=storage_keeper %U
 Icon=storage_keeper
 Terminal=false
 Categories=Utility;FileTools;
-Keywords=storage;cleaner;duplicates;media;swipe;updates;ubuntu;
+Keywords=storage;cleaner;organise;maintain;duplicates;media;swipe;updates;recovery;ubuntu;
 StartupWMClass=io.github.omkarkamat.storium
 StartupNotify=true
 Actions=QuickClean;SwipeReview;

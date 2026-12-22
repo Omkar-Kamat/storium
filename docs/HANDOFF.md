@@ -648,3 +648,29 @@ lib/
     - Legacy Labs-only `AutomationTaskKind.purgeExpiredTrash` (`V2FeatureFlag.labs = false` by default) calls `purgeExpired` without an interactive dialog if explicitly enabled in Labs.
   - **Verification:** Added [`test/safety_audit_v2_test.dart`](../test/safety_audit_v2_test.dart) covering protection guards, real V1 SQLite DB upgrade + Recovery space accounting, interrupted batch rollback, full disk (`ENOSPC`), removed external drives, and unusual file names; verified `flutter analyze --no-pub` (0 issues) and `flutter test -j 2 --no-pub` (all 305 tests passing).
 - **Next:** Prompt 28 (packaging and release).
+
+## V2 Entry 28 — 2026-12-22 (Release 2.0.0)
+
+- **Status:** Shipped **Storium 2.0.0** (`Clean, Organise, Maintain`) on `release/2.0`, merged into `main`, and tagged `v2.0.0`.
+- **What Shipped in 2.0.0:**
+  - **V2 Shell & Plain-Language Design:** Six focused destinations (`Home`, `Storage`, `Organise`, `Maintain`, `Activity`, `Settings`) with WCAG AA contrast in light/dark themes, `Ctrl+K` Fast Navigation command palette & universal local search, and plain-language copy aligned with [`docs/GLOSSARY.md`](GLOSSARY.md).
+  - **Home & Attention Feed:** Ranked local recommendation engine surfacing clutter, unsorted files, and updates with snooze/ignore controls and honest disk-space accounting.
+  - **Clean (`Storage`):** Instant-startup Storage Explorer (keyset-paginated for 100k+ files), Storage Timeline, Smart Cleanup, Best Copy similar/duplicate photo comparison, Project Hibernation, and Recovery (replacing Safe Trash with explicit **Empty Recovery** confirmation).
+  - **Organise (`File Inbox` & `Swipe Review`):** Unified File Inbox, full-screen Swipe Review (`media_kit` video/audio playback), drag-and-drop Folder Targets (`1`–`9`), and local-only learned filing destination suggestions.
+  - **Maintain (`Updates` & `Auto Care`):** Streamlined System (APT), Snap, and Flatpak updates with `pkexec` authentication and reboot detection, plus optional Auto Care (five plain switches, idle/battery awareness, one combined notification, and automatic migration of V1 `automation_jobs_v1` schedules).
+  - **Safety, Integrations & Migration:** Shared `ProtectedLocationChecker` (system folders, hidden config, source code, and user Places), external drive disconnect protection, GNOME Files (`Open in Storage Keeper`) integration, JSON Settings Export/Import, interrupt-safe pause/resume/rollback operation journal, and automatic V1-to-V2 SQLite migration with pre-migration backup.
+  - **Developer Labs:** Advanced Git actions, Dependency Manager & Licence Listing, Developer Toolchain Updater, Docker Tools, and developer automation preserved and tested in hidden **Labs** (`Settings -> Labs & Experimental Tools` or `Alt+Shift+L`).
+  - **Release Assets & Docs:** Updated `pubspec.yaml` (`2.0.0+2`), `snap/snapcraft.yaml`, `packaging/deb/build_deb.sh` (adding `libgles2` and `libegl1` runtime dependencies discovered during clean-container testing), `.desktop`, AppStream metainfo, `CHANGELOG.md`, `README.md`, [`docs/MIGRATION_V1_TO_V2.md`](MIGRATION_V1_TO_V2.md), and four fresh `1280x800` V2 screenshots in `docs/screenshots/`.
+- **Verification:**
+  - `flutter analyze --no-pub`: 0 issues.
+  - `flutter test -j 2 --no-pub`: all 305 tests passing.
+  - `desktop-file-validate` & `appstreamcli validate --no-net`: passed.
+  - `flutter build linux --release --build-name=2.0.0 --build-number=2` & `./packaging/deb/build_deb.sh 2.0.0`: built `dist/storium_2.0.0_amd64.deb`.
+  - Clean `ubuntu:24.04` Docker container tests: verified fresh `2.0.0` `.deb` install (`--help`, `--list-tasks`, `--task=auto-care --dry-run` under `xvfb-run`) and V1 (`1.0.0`) to V2 (`2.0.0`) upgrade with existing SQLite DB (`user_version=3`, pre-migration `.bak` created, `trash_index`/`rules`/`action_log` and `holding/old_note.txt` preserved).
+- **What Is Deferred:**
+  - Local Snap package build/test (`snapcraft` is not installed on this workstation; Snap build and GitHub Release publishing are handled by `.github/workflows/release.yml` on `v2.0.0` tag push).
+  - Three low-severity open items documented in [`docs/SAFETY_AUDIT_V2.md`](SAFETY_AUDIT_V2.md): `getActuallyRecoveredBytes` 5,000-row cap, cross-device `copyDirectory` symlink skipping, and Labs-only `purgeExpiredTrash` unattended task.
+- **Suggested Roadmap for 2.1:**
+  - **2.1.0 — Snap Store & Automatic Updates:** Publish the Snap package to the Snap Store (`stable` channel) and add Snap confinement portal testing on clean Ubuntu 24.04/26.04 VMs.
+  - **2.1.1 — Recovery & Storage Polish:** Remove the 5,000-row cap on `getActuallyRecoveredBytes` via a dedicated SQLite `SUM` query, add per-folder Storage Timeline drill-down, and support incremental background media thumbnailing.
+  - **2.1.2 — Wayland & Labs Graduations:** Native XDG Desktop Portal file-picker refinements on Wayland and evaluate graduating high-demand Labs tools (e.g., selective Dependency Security Advisories) using the [`docs/LABS.md`](LABS.md) promotion checklist.

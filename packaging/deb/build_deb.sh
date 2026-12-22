@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 BUNDLE_DIR="${ROOT_DIR}/build/linux/x64/release/bundle"
-VERSION="${1:-1.0.0}"
+VERSION="${1:-2.0.0}"
 ARCH="amd64"
 PKG_NAME="storium"
 STAGE_DIR="${ROOT_DIR}/build/deb/${PKG_NAME}_${VERSION}_${ARCH}"
@@ -53,13 +53,14 @@ Architecture: ${ARCH}
 Installed-Size: ${INSTALLED_SIZE}
 Maintainer: Omkar Kamat <https://github.com/Omkar-Kamat/storium>
 Homepage: https://github.com/Omkar-Kamat/storium
-Depends: libgtk-3-0t64 | libgtk-3-0, libglib2.0-0t64 | libglib2.0-0, libmpv2 | libmpv1, libgl1, libstdc++6
+Depends: libgtk-3-0t64 | libgtk-3-0, libglib2.0-0t64 | libglib2.0-0, libmpv2 | libmpv1, libgl1, libgles2, libegl1, libstdc++6
 Recommends: ffmpeg, libnotify-bin, xdg-utils, pkexec | policykit-1
-Description: Local-first storage cleaner, update manager, and media organizer
- Storium (storage_keeper) is an Ubuntu desktop application that cleans
- storage safely with a recoverable Safe Trash holding area, manages APT,
- Snap, Flatpak, and developer toolchain updates, and sorts photos, videos,
- audio, and documents using swipe review and drag-and-drop workflows.
+Description: Clean, organise, and maintain your Ubuntu storage safely
+ Storium (storage_keeper) is a local-first Ubuntu desktop application built
+ around Clean, Organise, and Maintain. It surfaces plain-language recommendations
+ on Home, explores storage and cleans clutter via recoverable Recovery, sorts
+ files and media with File Inbox and Swipe Review, and keeps APT, Snap, and
+ Flatpak packages up to date with optional Auto Care.
 EOF
 
 cat > "${STAGE_DIR}/DEBIAN/postinst" <<'EOF'
