@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:storage_keeper/app/shell/app_shell.dart';
 import 'package:storage_keeper/app/shell/v2_destination.dart';
 import 'package:storage_keeper/core/services/feature_flag_service.dart';
+import 'package:storage_keeper/core/services/operation_journal_service.dart';
+import 'package:storage_keeper/core/services/resumable_batch_move_runner.dart';
 import 'package:storage_keeper/core/services/settings_service.dart';
 import 'package:storage_keeper/core/services/system_tray_service.dart';
 import 'package:storage_keeper/core/theme/app_theme.dart';
@@ -80,6 +82,8 @@ class StorageKeeperApp extends StatelessWidget {
     this.initialOpenFolder,
     this.trayService,
     this.fastNavigationService,
+    this.operationJournalService,
+    this.batchMoveRunner,
     super.key,
   });
 
@@ -206,6 +210,12 @@ class StorageKeeperApp extends StatelessWidget {
   /// Optional fast navigation & universal search service (`Ctrl+K`).
   final FastNavigationService? fastNavigationService;
 
+  /// Optional journal service for detecting and rolling back unfinished ops.
+  final OperationJournalService? operationJournalService;
+
+  /// Optional runner for resuming interrupted batch file moves.
+  final ResumableBatchMoveRunner? batchMoveRunner;
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
@@ -255,6 +265,8 @@ class StorageKeeperApp extends StatelessWidget {
         initialOpenFolder: initialOpenFolder,
         trayService: trayService,
         fastNavigationService: fastNavigationService,
+        operationJournalService: operationJournalService,
+        batchMoveRunner: batchMoveRunner,
       ),
     );
   }

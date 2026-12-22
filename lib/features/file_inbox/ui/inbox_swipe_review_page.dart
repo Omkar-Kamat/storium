@@ -545,6 +545,33 @@ class _InboxSwipeReviewPageState extends State<InboxSwipeReviewPage>
               ctrl.undoCount > 0 ? 'Undo (${ctrl.undoCount})' : 'Undo (Z)',
             ),
           ),
+          if (!ctrl.isComplete) ...[
+            const SizedBox(width: AppSpacing.xs),
+            OutlinedButton.icon(
+              onPressed: ctrl.isBusy
+                  ? null
+                  : () async {
+                      await ctrl.pauseAndSaveSession();
+                      if (context.mounted) {
+                        Navigator.of(context).pop();
+                      }
+                    },
+              icon: const Icon(Icons.pause_rounded, size: 18),
+              label: const Text('Pause'),
+            ),
+            const SizedBox(width: AppSpacing.xs),
+            TextButton(
+              onPressed: ctrl.isBusy
+                  ? null
+                  : () async {
+                      await ctrl.cancelSession();
+                      if (context.mounted) {
+                        Navigator.of(context).pop();
+                      }
+                    },
+              child: const Text('Cancel'),
+            ),
+          ],
           const SizedBox(width: AppSpacing.xs),
           IconButton(
             tooltip: _showFolders ? 'Hide Folder Targets' : 'Show Folder Targets',

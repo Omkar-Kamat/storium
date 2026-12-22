@@ -4,8 +4,12 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:storage_keeper/app/shell/app_destination.dart';
 import 'package:storage_keeper/app/shell/app_sidebar.dart';
+import 'package:storage_keeper/app/shell/unfinished_operation_banner.dart';
 import 'package:storage_keeper/app/shell/v2_destination.dart';
 import 'package:storage_keeper/core/services/feature_flag_service.dart';
+import 'package:storage_keeper/core/services/operation_journal_service.dart';
+import 'package:storage_keeper/core/services/operation_recovery_models.dart';
+import 'package:storage_keeper/core/services/resumable_batch_move_runner.dart';
 import 'package:storage_keeper/core/services/settings_service.dart';
 import 'package:storage_keeper/core/services/system_tray_service.dart';
 import 'package:storage_keeper/features/activity/ui/activity_controller.dart';
@@ -104,6 +108,8 @@ class AppShell extends StatefulWidget {
     this.initialOpenFolder,
     this.trayService,
     this.fastNavigationService,
+    this.operationJournalService,
+    this.batchMoveRunner,
     super.key,
   });
 
@@ -233,6 +239,12 @@ class AppShell extends StatefulWidget {
   /// Optional fast navigation & universal search service (`Ctrl+K`).
   final FastNavigationService? fastNavigationService;
 
+  /// Optional journal service for detecting and rolling back unfinished ops.
+  final OperationJournalService? operationJournalService;
+
+  /// Optional runner for resuming interrupted batch file moves.
+  final ResumableBatchMoveRunner? batchMoveRunner;
+
   @override
   State<AppShell> createState() => _AppShellState();
 }
@@ -263,6 +275,10 @@ class _AppShellState extends State<AppShell> {
   SettingsSection? _pendingSettingsSection;
   bool _isCommandPaletteOpen = false;
   bool _hasUserNavigated = false;
+  List<UnfinishedOperationSummary> _unfinishedOperations =
+      const <UnfinishedOperationSummary>[];
+  bool _isRecoveringOperation = false;
+  String? _recoveryStatusMessage;
 
   @override
   void initState() {
@@ -285,6 +301,25 @@ class _AppShellState extends State<AppShell> {
       unawaited(widget.storageExplorerController?.browseRoot(openFolder));
     }
     unawaited(_loadShellPreferences());
+    unawaited(_detectUnfinishedOperations());
+  }
+
+  Future<void> _detectUnfinishedOperations() async {
+    final journal = widget.operationJournalService;
+    if (journal == null) {
+      return;
+    }
+    try {
+      final detected = await journal.detectUnfinishedOperations();
+      if (!mounted || detected.isEmpty) {
+        return;
+      }
+      setState(() {
+        _unfinishedOperations = detected;
+      });
+    } catch (_) {
+      // Non-fatal: startup detection should never block app launch.
+    }
   }
 
   Future<void> _loadShellPreferences() async {
@@ -947,27 +982,49 @@ class _AppShellState extends State<AppShell> {
             children: [
               FocusTraversalGroup(child: sidebar),
               Expanded(
-                child: FocusTraversalGroup(
-                  child: AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 220),
-                    switchInCurve: Curves.easeOutCubic,
-                    switchOutCurve: Curves.easeInCubic,
-                    transitionBuilder: (child, animation) {
-                      final slideAnimation = Tween<Offset>(
-                        begin: const Offset(0, 0.015),
-                        end: Offset.zero,
-                      ).animate(animation);
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    UnfinishedOperationBanner(
+                      operations: _unfinishedOperations,
+                      isBusy: _isRecoveringOperation,
+                      statusMessage: _recoveryStatusMessage,
+                      onResume: _resumeUnfinishedOperation,
+                      onRollback: _rollbackUnfinishedOperation,
+                      onDiscard: _discardUnfinishedOperation,
+                      onDismiss: () {
+                        setState(() {
+                          _unfinishedOperations =
+                              const <UnfinishedOperationSummary>[];
+                          _recoveryStatusMessage = null;
+                        });
+                      },
+                    ),
+                    Expanded(
+                      child: FocusTraversalGroup(
+                        child: AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 220),
+                          switchInCurve: Curves.easeOutCubic,
+                          switchOutCurve: Curves.easeInCubic,
+                          transitionBuilder: (child, animation) {
+                            final slideAnimation = Tween<Offset>(
+                              begin: const Offset(0, 0.015),
+                              end: Offset.zero,
+                            ).animate(animation);
 
-                      return FadeTransition(
-                        opacity: animation,
-                        child: SlideTransition(
-                          position: slideAnimation,
-                          child: child,
+                            return FadeTransition(
+                              opacity: animation,
+                              child: SlideTransition(
+                                position: slideAnimation,
+                                child: child,
+                              ),
+                            );
+                          },
+                          child: activePage,
                         ),
-                      );
-                    },
-                      child: activePage,
-                  ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],
@@ -976,6 +1033,180 @@ class _AppShellState extends State<AppShell> {
       ),
       ),
     );
+  }
+
+  Future<void> _resumeUnfinishedOperation(
+    UnfinishedOperationSummary summary,
+  ) async {
+    setState(() {
+      _isRecoveringOperation = true;
+      _recoveryStatusMessage = null;
+    });
+    try {
+      switch (summary.kind) {
+        case LongOperationKind.storageScan:
+          if (_isV2Navigation) {
+            _selectV2Destination(V2Destination.home);
+          } else {
+            _selectDestination(AppDestination.dashboard);
+          }
+          unawaited(
+            widget.dashboardController?.startScan(
+              rootPath: summary.rootOrTarget,
+            ),
+          );
+          if (mounted) {
+            setState(() {
+              _unfinishedOperations = _unfinishedOperations
+                  .where((op) => op.id != summary.id)
+                  .toList(growable: false);
+              _recoveryStatusMessage = 'Resumed storage scan.';
+            });
+          }
+        case LongOperationKind.reviewSession:
+          final swipeService = widget.inboxSwipeReviewService;
+          final inboxController = widget.fileInboxController;
+          if (_isV2Navigation) {
+            _selectV2Destination(V2Destination.organise);
+          }
+          if (swipeService != null && inboxController != null && mounted) {
+            if (inboxController.allItems.isEmpty) {
+              await inboxController.refresh();
+            }
+            final saved = await swipeService.loadSessionState();
+            if (!mounted) {
+              return;
+            }
+            setState(() {
+              _unfinishedOperations = _unfinishedOperations
+                  .where((op) => op.id != summary.id)
+                  .toList(growable: false);
+            });
+            final reviewController = InboxSwipeReviewController(
+              service: swipeService,
+              availableItems: inboxController.visibleItems.isNotEmpty
+                  ? inboxController.visibleItems
+                  : inboxController.allItems,
+              resumedSession: saved,
+            );
+            await Navigator.of(context).push<void>(
+              MaterialPageRoute<void>(
+                builder: (_) =>
+                    InboxSwipeReviewPage(controller: reviewController),
+              ),
+            );
+            reviewController.dispose();
+            if (mounted) {
+              await inboxController.refresh();
+            }
+          }
+        case LongOperationKind.batchMove:
+        case LongOperationKind.batchRecovery:
+        case LongOperationKind.batchRestore:
+          final journal = widget.operationJournalService;
+          final runner = widget.batchMoveRunner;
+          if (journal != null && runner != null) {
+            final record = await journal.getRecord(summary.id);
+            if (record != null) {
+              final session = await runner.resumeBatch(record);
+              final finalRecord = await session.result;
+              if (!mounted) {
+                return;
+              }
+              if (finalRecord.status == LongOperationStatus.completed) {
+                setState(() {
+                  _unfinishedOperations = _unfinishedOperations
+                      .where((op) => op.id != summary.id)
+                      .toList(growable: false);
+                  _recoveryStatusMessage =
+                      'Resumed and finished ${finalRecord.title} (${finalRecord.completedCount} moved).';
+                });
+              } else {
+                final refreshed = await journal.detectUnfinishedOperations();
+                if (!mounted) {
+                  return;
+                }
+                setState(() {
+                  _unfinishedOperations = refreshed;
+                  _recoveryStatusMessage = finalRecord.errorMessage;
+                });
+              }
+            }
+          }
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isRecoveringOperation = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _rollbackUnfinishedOperation(
+    UnfinishedOperationSummary summary,
+  ) async {
+    final journal = widget.operationJournalService;
+    if (journal == null) {
+      return;
+    }
+    setState(() {
+      _isRecoveringOperation = true;
+      _recoveryStatusMessage = null;
+    });
+    try {
+      final result = await journal.rollbackOperation(summary.id);
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _unfinishedOperations = _unfinishedOperations
+            .where((op) => op.id != summary.id)
+            .toList(growable: false);
+        _recoveryStatusMessage = result.isClean
+            ? 'Rolled back ${result.revertedCount} ${result.revertedCount == 1 ? 'item' : 'items'} using the action log.'
+            : 'Rolled back ${result.revertedCount} items (${result.failedCount} could not be reverted).';
+      });
+      unawaited(widget.fileInboxController?.refresh());
+      unawaited(widget.recoveryController?.load());
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isRecoveringOperation = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _discardUnfinishedOperation(
+    UnfinishedOperationSummary summary,
+  ) async {
+    final journal = widget.operationJournalService;
+    if (journal == null) {
+      return;
+    }
+    setState(() {
+      _isRecoveringOperation = true;
+      _recoveryStatusMessage = null;
+    });
+    try {
+      await journal.discardOperation(summary.id);
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _unfinishedOperations = _unfinishedOperations
+            .where((op) => op.id != summary.id)
+            .toList(growable: false);
+        _recoveryStatusMessage = 'Discarded ${summary.title.toLowerCase()}.';
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isRecoveringOperation = false;
+        });
+      }
+    }
   }
 
   void _openPlacesScreen() {

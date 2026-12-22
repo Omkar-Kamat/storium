@@ -823,6 +823,24 @@ class InboxSwipeReviewController extends ChangeNotifier {
     }
   }
 
+  /// Persists the current review session so the user can pause and resume
+  /// later (including after closing and reopening the app).
+  Future<void> pauseAndSaveSession() async {
+    await _persistSession();
+  }
+
+  /// Cancels the review session cleanly without moving any staged tray items
+  /// to Recovery, and clears the saved session checkpoint.
+  Future<void> cancelSession() async {
+    _reviewTray.clear();
+    _laterItems.clear();
+    _selectedPaths.clear();
+    _undoStack.clear();
+    _currentIndex = _queue.length;
+    await service.clearSessionState();
+    notifyListeners();
+  }
+
   void _preloadWindow() {
     final targets = <FileInboxItem>[
       ?currentItem,

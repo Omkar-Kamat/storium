@@ -256,7 +256,9 @@ class DashboardController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     unawaited(_progressSubscription?.cancel());
-    unawaited(_activeSession?.cancel());
+    if (!_isPaused) {
+      unawaited(_activeSession?.cancel());
+    }
     super.dispose();
   }
 }

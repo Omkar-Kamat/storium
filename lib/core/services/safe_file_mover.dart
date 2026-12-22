@@ -4,6 +4,31 @@ import 'dart:io';
 import '../database/models/action_log_entry.dart';
 import '../database/repositories/action_log_repository.dart';
 
+/// Reason a [SafeFileMover] operation could not be completed.
+enum SafeMoveFailureReason {
+  /// Source file disappeared before or during the move.
+  sourceMissing,
+
+  /// Source file size or modification time changed while waiting to be moved.
+  fileChanged,
+
+  /// Destination volume ran out of free disk space (`ENOSPC`).
+  diskFull,
+
+  /// Operating system denied permission or filesystem is read-only.
+  permissionDenied,
+
+  /// Destination directory or mount is unavailable.
+  destinationUnavailable,
+
+  /// Any other unexpected error.
+  other,
+}
+
+/// Optional callback returning available free bytes at [directoryPath], or
+/// `null` if unknown.
+typedef FreeSpaceChecker = Future<int?> Function(String directoryPath);
+
 /// Outcome of a single safe file move operation.
 class SafeMoveRecord {
   /// Creates a [SafeMoveRecord].
@@ -30,10 +55,16 @@ class SafeMoveRecord {
 /// Exception thrown when a safe file move cannot be completed.
 class SafeMoveException implements Exception {
   /// Creates a [SafeMoveException].
-  const SafeMoveException(this.message);
+  const SafeMoveException(
+    this.message, {
+    this.reason = SafeMoveFailureReason.other,
+  });
 
   /// Human-readable error message.
   final String message;
+
+  /// Structured failure reason for pause/retry/rollback decisions.
+  final SafeMoveFailureReason reason;
 
   @override
   String toString() => message;
@@ -41,29 +72,41 @@ class SafeMoveException implements Exception {
 
 /// Pure-Dart utility for safely moving files between folders with atomic
 /// rename, cross-device (`EXDEV`) copy+verify fallback, deterministic name-clash
-/// handling, and `action_log` undo support.
+/// handling, crash-safe `pending` -> `applied` `action_log` recording, and
+/// undo support.
 class SafeFileMover {
   /// Creates a [SafeFileMover].
   SafeFileMover({
     required this.actionLogRepository,
     DateTime Function()? clock,
-  }) : _clock = clock ?? DateTime.now;
+    FreeSpaceChecker? freeSpaceChecker,
+  }) : _clock = clock ?? DateTime.now,
+       _freeSpaceChecker = freeSpaceChecker ?? _defaultFreeSpaceChecker;
 
   /// Repository recording file moves for undo.
   final ActionLogRepository actionLogRepository;
   final DateTime Function() _clock;
+  final FreeSpaceChecker _freeSpaceChecker;
 
   /// Moves [sourcePath] into [destinationDir], creating [destinationDir] if
   /// needed and logging the move in `action_log` under [actionType].
+  ///
+  /// When [expectedSizeBytes] or [expectedModifiedMs] are provided, verifies
+  /// the source file has not changed since it was queued.
   Future<SafeMoveRecord> moveFile({
     required String sourcePath,
     required String destinationDir,
     String actionType = 'move_file',
     Map<String, Object?> extraUndoData = const <String, Object?>{},
+    int? expectedSizeBytes,
+    int? expectedModifiedMs,
   }) async {
     final sourceFile = File(sourcePath);
     if (!await sourceFile.exists()) {
-      throw SafeMoveException('Source file no longer exists: $sourcePath');
+      throw SafeMoveException(
+        'Source file no longer exists: $sourcePath',
+        reason: SafeMoveFailureReason.sourceMissing,
+      );
     }
 
     final stat = await sourceFile.stat();
@@ -71,9 +114,27 @@ class SafeFileMover {
       throw SafeMoveException('Only regular files can be moved: $sourcePath');
     }
 
+    if (expectedSizeBytes != null && stat.size != expectedSizeBytes) {
+      throw SafeMoveException(
+        'File changed before moving (size changed): ${_basename(sourcePath)}',
+        reason: SafeMoveFailureReason.fileChanged,
+      );
+    }
+    if (expectedModifiedMs != null &&
+        stat.modified.toUtc().millisecondsSinceEpoch != expectedModifiedMs) {
+      throw SafeMoveException(
+        'File changed before moving (modified): ${_basename(sourcePath)}',
+        reason: SafeMoveFailureReason.fileChanged,
+      );
+    }
+
     final dir = Directory(destinationDir);
-    if (!await dir.exists()) {
-      await dir.create(recursive: true);
+    try {
+      if (!await dir.exists()) {
+        await dir.create(recursive: true);
+      }
+    } on FileSystemException catch (error) {
+      throw _classifyFsError(error, 'Could not prepare destination folder');
     }
 
     final fileName = _basename(sourcePath);
@@ -87,13 +148,13 @@ class SafeFileMover {
       destinationPath = await _nextAvailablePath(destinationDir, fileName);
     }
 
-    await _executeMove(sourcePath, destinationPath, stat.size);
-
-    final logEntry = await actionLogRepository.insert(
+    // Record intent before mutating the filesystem so power loss is detectable.
+    final pendingLog = await actionLogRepository.insert(
       ActionLogEntry(
         actionType: actionType,
         targetPath: sourcePath,
         destinationPath: destinationPath,
+        status: ActionLogStatus.pending,
         undoData: jsonEncode(<String, Object?>{
           'originalPath': sourcePath,
           'destinationPath': destinationPath,
@@ -103,12 +164,26 @@ class SafeFileMover {
         createdAt: _clock().toUtc(),
       ),
     );
+    final logId = pendingLog.id ?? 0;
+
+    try {
+      await _executeMove(sourcePath, destinationPath, stat.size);
+    } catch (_) {
+      if (logId > 0) {
+        await actionLogRepository.updateStatus(logId, ActionLogStatus.failed);
+      }
+      rethrow;
+    }
+
+    if (logId > 0) {
+      await actionLogRepository.updateStatus(logId, ActionLogStatus.applied);
+    }
 
     return SafeMoveRecord(
       originalPath: sourcePath,
       destinationPath: destinationPath,
       sizeBytes: stat.size,
-      actionLogId: logEntry.id ?? 0,
+      actionLogId: logId,
     );
   }
 
@@ -158,12 +233,20 @@ class SafeFileMover {
       return;
     } on FileSystemException catch (error) {
       if (error.osError?.errorCode != 18) {
-        throw SafeMoveException('Could not move file: ${error.message}');
+        throw _classifyFsError(error, 'Could not move file');
       }
       // EXDEV (cross-device link): copy to staging, verify byte size, then unlink.
     }
 
     final destDir = _dirname(destinationPath);
+    final freeBytes = await _freeSpaceChecker(destDir);
+    if (freeBytes != null && freeBytes < expectedBytes) {
+      throw const SafeMoveException(
+        'Not enough free space on the destination drive to move this file.',
+        reason: SafeMoveFailureReason.diskFull,
+      );
+    }
+
     final stagingPath = await _nextStagingPath(destDir, _basename(destinationPath));
     try {
       await _copyVerified(sourcePath, stagingPath, expectedBytes);
@@ -175,15 +258,107 @@ class SafeFileMover {
       }
       await File(stagingPath).rename(destinationPath);
       await File(sourcePath).delete();
+    } on FileSystemException catch (error) {
+      await _deleteIfExists(stagingPath);
+      throw _classifyFsError(error, 'Cross-drive move failed');
     } catch (error) {
-      final staging = File(stagingPath);
-      if (await staging.exists()) {
-        await staging.delete();
-      }
+      await _deleteIfExists(stagingPath);
       if (error is SafeMoveException) {
         rethrow;
       }
       throw SafeMoveException('Cross-drive move failed: $error');
+    }
+  }
+
+  /// Removes any orphaned `.staging.<n>` files in [directoryPath] left behind
+  /// by an interrupted cross-drive move. Returns the number of files removed.
+  Future<int> cleanupOrphanedStagingFiles(String directoryPath) async {
+    final dir = Directory(directoryPath);
+    if (!await dir.exists()) {
+      return 0;
+    }
+    var removed = 0;
+    final stagingPattern = RegExp(r'^\..+\.staging\.\d+$');
+    await for (final entity in dir.list(followLinks: false)) {
+      if (entity is File) {
+        final name = _basename(entity.path);
+        if (stagingPattern.hasMatch(name)) {
+          try {
+            await entity.delete();
+            removed++;
+          } on FileSystemException {
+            // Best-effort cleanup.
+          }
+        }
+      }
+    }
+    return removed;
+  }
+
+  static Future<void> _deleteIfExists(String path) async {
+    final file = File(path);
+    try {
+      if (await file.exists()) {
+        await file.delete();
+      }
+    } on FileSystemException {
+      // Best-effort staging cleanup.
+    }
+  }
+
+  static SafeMoveException _classifyFsError(
+    FileSystemException error,
+    String prefix,
+  ) {
+    final code = error.osError?.errorCode;
+    final msg = (error.osError?.message ?? error.message).toLowerCase();
+    if (code == 28 || msg.contains('no space left')) {
+      return const SafeMoveException(
+        'Destination disk is full. Free up space and resume, or roll back.',
+        reason: SafeMoveFailureReason.diskFull,
+      );
+    }
+    if (code == 13 ||
+        code == 1 ||
+        code == 30 ||
+        msg.contains('permission denied') ||
+        msg.contains('operation not permitted') ||
+        msg.contains('read-only')) {
+      return SafeMoveException(
+        'Permission denied or read-only folder: ${error.path ?? error.message}',
+        reason: SafeMoveFailureReason.permissionDenied,
+      );
+    }
+    if (code == 2 || msg.contains('no such file')) {
+      return SafeMoveException(
+        'File or folder disappeared during operation: ${error.path ?? error.message}',
+        reason: SafeMoveFailureReason.sourceMissing,
+      );
+    }
+    return SafeMoveException('$prefix: ${error.message}');
+  }
+
+  static Future<int?> _defaultFreeSpaceChecker(String directoryPath) async {
+    try {
+      final result = await Process.run('df', <String>['-B1', '-P', directoryPath]);
+      if (result.exitCode != 0) {
+        return null;
+      }
+      final lines = (result.stdout as String)
+          .split('\n')
+          .map((l) => l.trim())
+          .where((l) => l.isNotEmpty)
+          .toList(growable: false);
+      if (lines.length < 2) {
+        return null;
+      }
+      final parts = lines[1].split(RegExp(r'\s+'));
+      if (parts.length < 4) {
+        return null;
+      }
+      return int.tryParse(parts[3]);
+    } catch (_) {
+      return null;
     }
   }
 

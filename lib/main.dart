@@ -13,6 +13,8 @@ import 'package:storage_keeper/core/services/feature_flag_service.dart';
 import 'package:storage_keeper/core/services/file_manager_integration_service.dart';
 import 'package:storage_keeper/core/services/learned_filing_preferences_service.dart';
 import 'package:storage_keeper/core/services/notification_service.dart';
+import 'package:storage_keeper/core/services/operation_journal_service.dart';
+import 'package:storage_keeper/core/services/resumable_batch_move_runner.dart';
 import 'package:storage_keeper/core/services/safe_file_mover.dart';
 import 'package:storage_keeper/core/services/safe_trash_service.dart';
 import 'package:storage_keeper/core/services/settings_service.dart';
@@ -529,6 +531,17 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
         : await attentionFeedEngine.getActiveFeed(),
   );
 
+  final operationJournalService = SettingsOperationJournalService(
+    settingsService: settingsService,
+    actionLogRepository: actionLogRepository,
+    safeFileMover: fileMover,
+    safeTrashService: safeTrashService,
+  );
+  final batchMoveRunner = ResumableBatchMoveRunner(
+    journalService: operationJournalService,
+    safeFileMover: fileMover,
+  );
+
   runApp(
     StorageKeeperApp(
       featureFlagService: featureFlagService,
@@ -571,6 +584,8 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
       initialOpenFolder: initialOpenFolder,
       trayService: trayService,
       fastNavigationService: fastNavigationService,
+      operationJournalService: operationJournalService,
+      batchMoveRunner: batchMoveRunner,
     ),
   );
 }
