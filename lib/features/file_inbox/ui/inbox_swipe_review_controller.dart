@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/database/models/favourite_folder_entry.dart';
+import '../../../core/services/learned_filing_preferences_models.dart';
 import '../domain/file_inbox_models.dart';
 import '../domain/inbox_swipe_review_models.dart';
 import '../domain/inbox_swipe_review_service.dart';
@@ -55,6 +56,8 @@ class InboxSwipeReviewController extends ChangeNotifier {
   bool _isInitialized = false;
   bool _isBusy = false;
   String? _errorMessage;
+  FilingDestinationSuggestion? _currentSuggestion;
+  FilingPreferenceOffer? _pendingOffer;
 
   static const int _maxCachedPreviews = 120;
   final LinkedHashMap<String, Uint8List?> _preloadedPreviews =
@@ -149,6 +152,14 @@ class InboxSwipeReviewController extends ChangeNotifier {
 
   /// Latest user-facing error message, if any.
   String? get errorMessage => _errorMessage;
+
+  /// Remembered destination suggestion for [currentItem], if any.
+  ///
+  /// Suggestions always require explicit user confirmation.
+  FilingDestinationSuggestion? get currentSuggestion => _currentSuggestion;
+
+  /// One-time offer to remember a detected filing destination pattern.
+  FilingPreferenceOffer? get pendingOffer => _pendingOffer;
 
   /// Cached thumbnail/preview bytes for [path], if already loaded.
   Uint8List? cachedPreviewFor(String path) => _preloadedPreviews[path];
@@ -325,6 +336,54 @@ class InboxSwipeReviewController extends ChangeNotifier {
       target: target,
       advanceSingleIndex: true,
     );
+  }
+
+  /// Explicitly confirms and moves [currentItem] to [currentSuggestion].
+  Future<bool> confirmSuggestedMove() async {
+    final suggestion = _currentSuggestion;
+    final item = currentItem;
+    if (suggestion == null || item == null || _isBusy) {
+      return false;
+    }
+    final target = FavouriteFolderEntry(
+      path: suggestion.destinationPath,
+      label: suggestion.destinationLabel,
+      createdAt: DateTime.now().toUtc(),
+    );
+    return fileCurrentToFolder(target);
+  }
+
+  /// Accepts [pendingOffer] and remembers it for future suggestions.
+  Future<void> acceptPendingOffer() async {
+    final offer = _pendingOffer;
+    if (offer == null) {
+      return;
+    }
+    _pendingOffer = null;
+    notifyListeners();
+    try {
+      await service.acceptPreferenceOffer(offer);
+      await _refreshSuggestion();
+    } catch (error) {
+      _errorMessage = 'Could not save learned preference: $error';
+      notifyListeners();
+    }
+  }
+
+  /// Dismisses [pendingOffer] ("Not now") so it is not offered again.
+  Future<void> dismissPendingOffer() async {
+    final offer = _pendingOffer;
+    if (offer == null) {
+      return;
+    }
+    _pendingOffer = null;
+    notifyListeners();
+    try {
+      await service.dismissPreferenceOffer(offer);
+    } catch (error) {
+      _errorMessage = 'Could not dismiss preference offer: $error';
+      notifyListeners();
+    }
   }
 
   /// Files all [selectedItems] into [target].
@@ -660,6 +719,9 @@ class InboxSwipeReviewController extends ChangeNotifier {
       }
 
       _filedCount += result.moved.length;
+      if (result.preferenceOffer != null) {
+        _pendingOffer = result.preferenceOffer;
+      }
       _preloadWindow();
       await _persistSession();
       return result.failures.isEmpty;
@@ -771,6 +833,28 @@ class InboxSwipeReviewController extends ChangeNotifier {
           !_loadingPreviews.contains(item.path)) {
         unawaited(loadPreviewBytes(item));
       }
+    }
+    unawaited(_refreshSuggestion());
+  }
+
+  Future<void> _refreshSuggestion() async {
+    final item = currentItem;
+    if (item == null) {
+      if (_currentSuggestion != null) {
+        _currentSuggestion = null;
+        notifyListeners();
+      }
+      return;
+    }
+    try {
+      final suggestion = await service.suggestDestination(item);
+      if (currentItem?.path != item.path) {
+        return;
+      }
+      _currentSuggestion = suggestion;
+      notifyListeners();
+    } catch (_) {
+      // Non-fatal: suggestions are optional helpers.
     }
   }
 

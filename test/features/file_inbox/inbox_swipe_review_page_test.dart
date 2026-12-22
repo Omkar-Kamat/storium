@@ -2,6 +2,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:storage_keeper/core/database/models/favourite_folder_entry.dart';
+import 'package:storage_keeper/core/database/models/filing_preference_entry.dart';
+import 'package:storage_keeper/core/services/learned_filing_preferences_models.dart';
 import 'package:storage_keeper/core/services/safe_file_mover.dart';
 import 'package:storage_keeper/core/theme/app_theme.dart';
 import 'package:storage_keeper/features/file_inbox/domain/file_inbox_models.dart';
@@ -23,6 +25,10 @@ class _FakeInboxSwipeReviewService implements InboxSwipeReviewService {
   final List<String> filedPaths = <String>[];
   InboxSwipeSessionState? savedSession;
   String? pickedFolderResult;
+  FilingPreferenceOffer? nextOffer;
+  FilingDestinationSuggestion? nextSuggestion;
+  final List<FilingPreferenceOffer> acceptedOffers = <FilingPreferenceOffer>[];
+  final List<FilingPreferenceOffer> dismissedOffers = <FilingPreferenceOffer>[];
 
   @override
   Future<List<FavouriteFolderEntry>> getFavouriteFolders() async =>
@@ -83,7 +89,9 @@ class _FakeInboxSwipeReviewService implements InboxSwipeReviewService {
         ),
       );
     }
-    return InboxFileMoveResult(moved: moved);
+    final offer = nextOffer;
+    nextOffer = null;
+    return InboxFileMoveResult(moved: moved, preferenceOffer: offer);
   }
 
   @override
@@ -157,6 +165,22 @@ class _FakeInboxSwipeReviewService implements InboxSwipeReviewService {
 
   @override
   Future<void> openInFolder(String filePath) async {}
+
+  @override
+  Future<FilingDestinationSuggestion?> suggestDestination(
+    FileInboxItem item,
+  ) async =>
+      nextSuggestion;
+
+  @override
+  Future<void> acceptPreferenceOffer(FilingPreferenceOffer offer) async {
+    acceptedOffers.add(offer);
+  }
+
+  @override
+  Future<void> dismissPreferenceOffer(FilingPreferenceOffer offer) async {
+    dismissedOffers.add(offer);
+  }
 }
 
 List<FileInboxItem> _sampleItems() {
@@ -353,4 +377,82 @@ void main() {
     expect(resumed.reviewTray.map((e) => e.path), <String>[items[0].path]);
     expect(resumed.viewMode, InboxReviewMode.grid);
   });
+
+  testWidgets(
+    'shows one-time preference offer banner and requires explicit confirmation for suggestions',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 820));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final service = _FakeInboxSwipeReviewService(
+        initialFolders: <FavouriteFolderEntry>[
+          FavouriteFolderEntry(
+            path: '/home/user/Pictures/Screenshots',
+            label: 'Screenshots',
+            createdAt: DateTime.utc(2026),
+          ),
+        ],
+      );
+      service.nextOffer = const FilingPreferenceOffer(
+        pattern: 'screenshot',
+        patternType: 'keyword',
+        patternLabel: 'screenshots',
+        promptText: 'Remember this destination for future screenshots?',
+        destinationPath: '/home/user/Pictures/Screenshots',
+        destinationLabel: 'Screenshots',
+        matchCount: 12,
+      );
+      service.nextSuggestion = FilingDestinationSuggestion(
+        preference: FilingPreferenceEntry(
+          id: 1,
+          pattern: 'screenshot',
+          destinationPath: '/home/user/Pictures/Screenshots',
+          usageCount: 12,
+          lastUsedAt: DateTime.utc(2026),
+          createdAt: DateTime.utc(2026),
+        ),
+        destinationPath: '/home/user/Pictures/Screenshots',
+        destinationLabel: 'Screenshots',
+        reasonLabel: 'Based on your preference for screenshots',
+      );
+
+      final items = _sampleItems();
+      final controller = InboxSwipeReviewController(
+        service: service,
+        availableItems: items,
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: InboxSwipeReviewPage(controller: controller),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Suggestion is shown, but file is NOT moved automatically.
+      expect(find.text('Suggested: Screenshots'), findsOneWidget);
+      expect(find.text('Move to Screenshots'), findsOneWidget);
+      expect(service.filedPaths, isEmpty);
+
+      // Confirming the suggestion files the current item and surfaces the offer.
+      await tester.tap(find.text('Move to Screenshots'));
+      await tester.pumpAndSettle();
+      expect(service.filedPaths, <String>[items[0].path]);
+      expect(
+        find.text('Remember this destination for future screenshots?'),
+        findsOneWidget,
+      );
+      expect(find.text('Remember'), findsOneWidget);
+      expect(find.text('Not now'), findsOneWidget);
+
+      await tester.tap(find.text('Remember'));
+      await tester.pumpAndSettle();
+      expect(service.acceptedOffers, hasLength(1));
+      expect(
+        find.text('Remember this destination for future screenshots?'),
+        findsNothing,
+      );
+    },
+  );
 }

@@ -10,6 +10,7 @@ import 'package:storage_keeper/app/shell/method_channel_system_tray_service.dart
 import 'package:storage_keeper/app/shell/v2_destination.dart';
 import 'package:storage_keeper/core/database/database.dart';
 import 'package:storage_keeper/core/services/feature_flag_service.dart';
+import 'package:storage_keeper/core/services/learned_filing_preferences_service.dart';
 import 'package:storage_keeper/core/services/notification_service.dart';
 import 'package:storage_keeper/core/services/safe_file_mover.dart';
 import 'package:storage_keeper/core/services/safe_trash_service.dart';
@@ -333,12 +334,6 @@ Future<void> _bootApp() async {
   final dependencyManagerController = DependencyManagerController(
     service: dependencyManagerService,
   );
-  final settingsController = SettingsController(
-    notificationService: notificationService,
-    trayService: trayService,
-    safeTrashService: safeTrashService,
-  );
-
   unawaited(
     _checkWeeklyReviewNotification(
       mediaIndexRepository: mediaIndexRepository,
@@ -417,6 +412,20 @@ Future<void> _bootApp() async {
     safeTrashService: safeTrashService,
     protectedLocationsRepository: protectedLocationsRepository,
   );
+  final filingPreferencesRepository = SqliteFilingPreferencesRepository(
+    database,
+  );
+  final learnedFilingPreferencesService = LocalLearnedFilingPreferencesService(
+    preferencesRepository: filingPreferencesRepository,
+    settingsService: settingsService,
+    folderPicker: fileInboxService.pickFolder,
+  );
+  final settingsController = SettingsController(
+    notificationService: notificationService,
+    trayService: trayService,
+    safeTrashService: safeTrashService,
+    learnedPreferencesService: learnedFilingPreferencesService,
+  );
   final fileInboxController = FileInboxController(service: fileInboxService);
   final inboxSwipeReviewService = LocalInboxSwipeReviewService(
     fileInboxService: fileInboxService,
@@ -425,6 +434,7 @@ Future<void> _bootApp() async {
     reviewedMarkersRepository: reviewedMarkersRepository,
     safeFileMover: fileMover,
     settingsService: settingsService,
+    learnedFilingPreferencesService: learnedFilingPreferencesService,
   );
 
   final featureFlagService = DefaultFeatureFlagService(settingsService);

@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/database/models/favourite_folder_entry.dart';
+import '../../../core/services/learned_filing_preferences_models.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/utils/byte_formatter.dart';
 import '../../../core/widgets/widgets.dart';
@@ -364,6 +365,14 @@ class _InboxSwipeReviewPageState extends State<InboxSwipeReviewPage>
                       ),
                     ),
                   ),
+                if (ctrl.pendingOffer != null)
+                  _buildPreferenceOfferBanner(
+                    context,
+                    ctrl,
+                    ctrl.pendingOffer!,
+                    theme,
+                    colorScheme,
+                  ),
                 Expanded(
                   child: Row(
                     children: [
@@ -398,6 +407,69 @@ class _InboxSwipeReviewPageState extends State<InboxSwipeReviewPage>
             );
           },
         ),
+      ),
+    );
+  }
+
+  Widget _buildPreferenceOfferBanner(
+    BuildContext context,
+    InboxSwipeReviewController ctrl,
+    FilingPreferenceOffer offer,
+    ThemeData theme,
+    ColorScheme colorScheme,
+  ) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.md,
+        vertical: AppSpacing.sm,
+      ),
+      decoration: BoxDecoration(
+        color: colorScheme.primaryContainer.withValues(alpha: 0.45),
+        border: Border(
+          bottom: BorderSide(color: colorScheme.outlineVariant),
+        ),
+      ),
+      child: Wrap(
+        spacing: AppSpacing.md,
+        runSpacing: AppSpacing.xs,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Icon(
+            Icons.lightbulb_outline_rounded,
+            size: 18,
+            color: colorScheme.primary,
+          ),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 560),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  offer.promptText,
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                Text(
+                  'Destination: ${offer.destinationLabel} (${offer.destinationPath})',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          FilledButton.tonal(
+            onPressed: ctrl.isBusy ? null : ctrl.acceptPendingOffer,
+            child: const Text('Remember'),
+          ),
+          TextButton(
+            onPressed: ctrl.isBusy ? null : ctrl.dismissPendingOffer,
+            child: const Text('Not now'),
+          ),
+        ],
       ),
     );
   }
@@ -566,6 +638,15 @@ class _InboxSwipeReviewPageState extends State<InboxSwipeReviewPage>
             ),
           ),
           const SizedBox(height: AppSpacing.md),
+          if (ctrl.currentSuggestion != null) ...[
+            _buildSuggestionBar(
+              ctrl,
+              ctrl.currentSuggestion!,
+              theme,
+              colorScheme,
+            ),
+            const SizedBox(height: AppSpacing.sm),
+          ],
           Wrap(
             spacing: AppSpacing.sm,
             runSpacing: AppSpacing.xs,
@@ -612,6 +693,54 @@ class _InboxSwipeReviewPageState extends State<InboxSwipeReviewPage>
             style: theme.textTheme.bodySmall?.copyWith(
               color: colorScheme.onSurfaceVariant,
             ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSuggestionBar(
+    InboxSwipeReviewController ctrl,
+    FilingDestinationSuggestion suggestion,
+    ThemeData theme,
+    ColorScheme colorScheme,
+  ) {
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.md,
+        vertical: AppSpacing.xs,
+      ),
+      decoration: BoxDecoration(
+        color: colorScheme.secondaryContainer.withValues(alpha: 0.55),
+        borderRadius: BorderRadius.circular(AppSpacing.controlRadius),
+        border: Border.all(color: colorScheme.outlineVariant),
+      ),
+      child: Wrap(
+        spacing: AppSpacing.sm,
+        runSpacing: AppSpacing.xs,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Icon(
+            Icons.auto_awesome_outlined,
+            size: 16,
+            color: colorScheme.primary,
+          ),
+          Text(
+            'Suggested: ${suggestion.destinationLabel}',
+            style: theme.textTheme.labelMedium?.copyWith(
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          Text(
+            '· ${suggestion.reasonLabel}',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: colorScheme.onSurfaceVariant,
+            ),
+          ),
+          FilledButton.tonalIcon(
+            onPressed: ctrl.isBusy ? null : ctrl.confirmSuggestedMove,
+            icon: const Icon(Icons.drive_file_move_outlined, size: 16),
+            label: Text('Move to ${suggestion.destinationLabel}'),
           ),
         ],
       ),

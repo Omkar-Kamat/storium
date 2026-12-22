@@ -7,6 +7,8 @@ import '../../../core/database/models/inbox_item_entry.dart';
 import '../../../core/database/repositories/favourite_folders_repository.dart';
 import '../../../core/database/repositories/inbox_items_repository.dart';
 import '../../../core/database/repositories/reviewed_markers_repository.dart';
+import '../../../core/services/learned_filing_preferences_models.dart';
+import '../../../core/services/learned_filing_preferences_service.dart';
 import '../../../core/services/safe_file_mover.dart';
 import '../../../core/services/settings_service.dart';
 import '../domain/file_inbox_models.dart';
@@ -26,6 +28,7 @@ class LocalInboxSwipeReviewService implements InboxSwipeReviewService {
     required this.reviewedMarkersRepository,
     required this.safeFileMover,
     required this.settingsService,
+    this.learnedFilingPreferencesService,
     DateTime Function()? clock,
   }) : _clock = clock ?? DateTime.now;
 
@@ -77,6 +80,9 @@ class LocalInboxSwipeReviewService implements InboxSwipeReviewService {
 
   /// Settings service for persisting resumable session state.
   final SettingsService settingsService;
+
+  /// Optional learned filing preferences service for recording habits & suggestions.
+  final LearnedFilingPreferencesService? learnedFilingPreferencesService;
 
   final DateTime Function() _clock;
 
@@ -197,7 +203,30 @@ class LocalInboxSwipeReviewService implements InboxSwipeReviewService {
       }
     }
 
-    return InboxFileMoveResult(moved: moved, failures: failures);
+    FilingPreferenceOffer? offer;
+    final learned = learnedFilingPreferencesService;
+    if (learned != null && moved.isNotEmpty) {
+      offer = await learned.recordFilingDecisions(
+        moved
+            .map(
+              (record) => FilingItemMetadata(
+                filePath: record.item.path,
+                fileName: record.item.name,
+                fileType: record.item.kind.storageValue,
+                sourceFolderLabel: record.item.sourceFolderLabel,
+              ),
+            )
+            .toList(growable: false),
+        destinationPath: target.path,
+        destinationLabel: target.label,
+      );
+    }
+
+    return InboxFileMoveResult(
+      moved: moved,
+      failures: failures,
+      preferenceOffer: offer,
+    );
   }
 
   @override
@@ -392,6 +421,34 @@ class LocalInboxSwipeReviewService implements InboxSwipeReviewService {
   @override
   Future<void> openInFolder(String filePath) {
     return fileInboxService.openInFolder(filePath);
+  }
+
+  @override
+  Future<FilingDestinationSuggestion?> suggestDestination(
+    FileInboxItem item,
+  ) async {
+    final learned = learnedFilingPreferencesService;
+    if (learned == null) {
+      return null;
+    }
+    return learned.suggestDestination(
+      FilingItemMetadata(
+        filePath: item.path,
+        fileName: item.name,
+        fileType: item.kind.storageValue,
+        sourceFolderLabel: item.sourceFolderLabel,
+      ),
+    );
+  }
+
+  @override
+  Future<void> acceptPreferenceOffer(FilingPreferenceOffer offer) async {
+    await learnedFilingPreferencesService?.acceptOffer(offer);
+  }
+
+  @override
+  Future<void> dismissPreferenceOffer(FilingPreferenceOffer offer) async {
+    await learnedFilingPreferencesService?.dismissOffer(offer);
   }
 
   String _normalizeDirPath(String path) {

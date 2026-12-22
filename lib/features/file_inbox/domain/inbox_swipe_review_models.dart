@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import '../../../core/services/learned_filing_preferences_models.dart';
 import '../../../core/services/safe_file_mover.dart';
 import 'file_inbox_models.dart';
 
@@ -68,6 +69,7 @@ class InboxFileMoveResult {
   const InboxFileMoveResult({
     this.moved = const <InboxFiledRecord>[],
     this.failures = const <String>[],
+    this.preferenceOffer,
   });
 
   /// Successfully moved item records.
@@ -75,6 +77,9 @@ class InboxFileMoveResult {
 
   /// Human-readable errors for any items that failed to move.
   final List<String> failures;
+
+  /// Optional one-time offer to remember a detected filing destination pattern.
+  final FilingPreferenceOffer? preferenceOffer;
 }
 
 /// Full-size preview payload for [FileInboxItem].

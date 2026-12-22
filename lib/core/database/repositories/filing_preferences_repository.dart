@@ -20,6 +20,9 @@ abstract interface class FilingPreferencesRepository {
   /// Returns all learned filing preferences ordered by `usage_count` descending.
   Future<List<FilingPreferenceEntry>> getAll();
 
+  /// Updates an existing preference's pattern, type, or destination path.
+  Future<FilingPreferenceEntry> update(FilingPreferenceEntry preference);
+
   /// Deletes the preference with [id].
   Future<void> deleteById(int id);
 }
@@ -105,6 +108,45 @@ class SqliteFilingPreferencesRepository implements FilingPreferencesRepository {
       'ORDER BY usage_count DESC, last_used_at DESC',
     );
     return rows.map(_mapRow).toList(growable: false);
+  }
+
+  @override
+  Future<FilingPreferenceEntry> update(
+    FilingPreferenceEntry preference,
+  ) async {
+    final id = preference.id;
+    if (id == null) {
+      throw ArgumentError('Cannot update a FilingPreferenceEntry without an id.');
+    }
+    final statement = _database.raw.prepare(
+      'UPDATE ${AppDatabaseSchema.filingPreferencesTable} '
+      'SET pattern = ?, pattern_type = ?, destination_path = ?, '
+      'usage_count = ?, last_used_at = ? '
+      'WHERE id = ?',
+    );
+    try {
+      statement.execute(<Object?>[
+        preference.pattern,
+        preference.patternType,
+        preference.destinationPath,
+        preference.usageCount,
+        preference.lastUsedAt.toUtc().millisecondsSinceEpoch,
+        id,
+      ]);
+      final rows = _database.raw.select(
+        'SELECT id, pattern, pattern_type, destination_path, usage_count, '
+        'last_used_at, created_at '
+        'FROM ${AppDatabaseSchema.filingPreferencesTable} '
+        'WHERE id = ?',
+        <Object?>[id],
+      );
+      if (rows.isEmpty) {
+        throw StateError('Filing preference $id was not found after update.');
+      }
+      return _mapRow(rows.first);
+    } finally {
+      statement.close();
+    }
   }
 
   @override

@@ -3,6 +3,7 @@ import 'package:storage_keeper/core/services/notification_service.dart';
 import 'package:storage_keeper/core/theme/app_spacing.dart';
 import 'package:storage_keeper/core/widgets/widgets.dart';
 
+import 'learned_preferences_card.dart';
 import 'settings_controller.dart';
 
 /// Settings screen for desktop notifications, system tray, startup behaviour,
@@ -216,6 +217,10 @@ class _SettingsPageState extends State<SettingsPage> {
                   ],
                 ),
               ),
+              if (controller.supportsLearnedPreferences) ...[
+                const SizedBox(height: AppSpacing.lg),
+                LearnedPreferencesCard(controller: controller),
+              ],
               if (widget.onOpenLabs != null) ...[
                 const SizedBox(height: AppSpacing.lg),
                 _buildLabsCard(widget.onOpenLabs!),

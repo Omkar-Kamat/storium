@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import '../../../core/database/models/favourite_folder_entry.dart';
+import '../../../core/services/learned_filing_preferences_models.dart';
 import 'file_inbox_models.dart';
 import 'inbox_swipe_review_models.dart';
 
@@ -75,4 +76,13 @@ abstract interface class InboxSwipeReviewService {
 
   /// Opens the parent folder containing [filePath] in the desktop file manager.
   Future<void> openInFolder(String filePath);
+
+  /// Suggests a destination for [item] from learned filing preferences, if any.
+  Future<FilingDestinationSuggestion?> suggestDestination(FileInboxItem item);
+
+  /// Remembers [offer] in local learned preferences.
+  Future<void> acceptPreferenceOffer(FilingPreferenceOffer offer);
+
+  /// Dismisses [offer] so it is not offered again.
+  Future<void> dismissPreferenceOffer(FilingPreferenceOffer offer);
 }
