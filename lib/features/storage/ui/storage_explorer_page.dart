@@ -911,7 +911,7 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
                       unawaited(controller.selectEntry(entry));
                     }
                   },
-                  contextMenuItems: _buildContextMenuItems(entry),
+                  contextMenuItemsBuilder: () => _buildContextMenuItems(entry),
                 );
               },
             ),
@@ -946,13 +946,13 @@ class _ExplorerRow extends StatelessWidget {
     required this.entry,
     required this.isSelected,
     required this.onTap,
-    required this.contextMenuItems,
+    required this.contextMenuItemsBuilder,
   });
 
   final ExplorerEntry entry;
   final bool isSelected;
   final VoidCallback onTap;
-  final List<AppContextMenuItem> contextMenuItems;
+  final List<AppContextMenuItem> Function() contextMenuItemsBuilder;
 
   @override
   Widget build(BuildContext context) {
@@ -965,7 +965,7 @@ class _ExplorerRow extends StatelessWidget {
     );
 
     return AppContextMenuRegion(
-      itemsBuilder: () => contextMenuItems,
+      itemsBuilder: contextMenuItemsBuilder,
       child: Material(
         color: isSelected
             ? colorScheme.primaryContainer.withValues(alpha: 0.45)

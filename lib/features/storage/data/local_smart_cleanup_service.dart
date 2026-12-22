@@ -415,11 +415,11 @@ class LocalSmartCleanupService implements SmartCleanupService {
     required List<SmartCleanupItem> items,
   }) async {
     const pageSize = 5000;
-    var offset = 0;
+    String? afterPath;
     while (true) {
-      final page = await scanCacheRepository!.getPage(
+      final page = await scanCacheRepository!.getPageAfter(
         limit: pageSize,
-        offset: offset,
+        afterPath: afterPath,
       );
       if (page.isEmpty) {
         break;
@@ -448,7 +448,7 @@ class LocalSmartCleanupService implements SmartCleanupService {
       if (page.length < pageSize) {
         break;
       }
-      offset += pageSize;
+      afterPath = page.last.path;
     }
   }
 
