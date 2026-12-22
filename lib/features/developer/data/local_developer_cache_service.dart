@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
@@ -6,7 +7,9 @@ import 'package:storage_keeper/core/database/models/trash_index_entry.dart';
 import 'package:storage_keeper/core/database/repositories/action_log_repository.dart';
 import 'package:storage_keeper/core/services/safe_trash_models.dart';
 import 'package:storage_keeper/core/services/safe_trash_service.dart';
+import 'package:storage_keeper/core/services/settings_service.dart';
 import 'package:storage_keeper/features/developer/data/artifact_catalog.dart';
+import 'package:storage_keeper/features/developer/data/dependency_command_runner.dart';
 import 'package:storage_keeper/features/developer/data/docker_inspector.dart';
 import 'package:storage_keeper/features/developer/data/project_type_detector.dart';
 import 'package:storage_keeper/features/developer/domain/developer_cache_models.dart';
@@ -21,11 +24,15 @@ class LocalDeveloperCacheService implements DeveloperCacheService {
     required SafeTrashService safeTrashService,
     ActionLogRepository? actionLogRepository,
     DockerInspector? dockerInspector,
+    SettingsService? settingsService,
+    DependencyProcessRunner? processRunner,
     String? homeDirectory,
   }) : this._(
           safeTrashService: safeTrashService,
           actionLogRepository: actionLogRepository,
           dockerInspector: dockerInspector,
+          settingsService: settingsService,
+          processRunner: processRunner,
           homeDirectory: homeDirectory,
         );
 
@@ -33,12 +40,19 @@ class LocalDeveloperCacheService implements DeveloperCacheService {
     required this._safeTrashService,
     this._actionLogRepository,
     DockerInspector? dockerInspector,
+    this._settingsService,
+    DependencyProcessRunner? processRunner,
     this._homeDirectory,
-  }) : _dockerInspector = dockerInspector ?? const DockerInspector();
+  })  : _dockerInspector = dockerInspector ?? const DockerInspector(),
+        _processRunner = processRunner ?? defaultDependencyProcessRunner;
+
+  static const String _hibernatedProjectsKey = 'v2_hibernated_projects';
 
   final SafeTrashService _safeTrashService;
   final ActionLogRepository? _actionLogRepository;
   final DockerInspector _dockerInspector;
+  final SettingsService? _settingsService;
+  final DependencyProcessRunner _processRunner;
   final String? _homeDirectory;
 
   String get _resolvedHome =>
@@ -312,11 +326,312 @@ class LocalDeveloperCacheService implements DeveloperCacheService {
     );
   }
 
+  @override
+  List<HibernationProjectSummary> buildProjectSummaries({
+    required List<GitRepoInfo> repos,
+    required List<ProjectArtifact> artifacts,
+    List<HibernatedProjectRecord> hibernatedRecords =
+        const <HibernatedProjectRecord>[],
+  }) {
+    final artifactsByRepo = <String, List<ProjectArtifact>>{};
+    for (final artifact in artifacts) {
+      artifactsByRepo
+          .putIfAbsent(artifact.repoPath, () => <ProjectArtifact>[])
+          .add(artifact);
+    }
+    final recordByRepo = <String, HibernatedProjectRecord>{
+      for (final record in hibernatedRecords) record.repoPath: record,
+    };
+
+    final summaries = <HibernationProjectSummary>[];
+    for (final repo in repos) {
+      final repoArtifacts =
+          artifactsByRepo[repo.path] ?? const <ProjectArtifact>[];
+      final recoverableBytes = repoArtifacts.fold<int>(
+        0,
+        (sum, item) => sum + item.sizeBytes,
+      );
+      var latestActivity = repo.lastCommitDate;
+      for (final artifact in repoArtifacts) {
+        final activity = artifact.lastActivity;
+        if (activity != null &&
+            (latestActivity == null || activity.isAfter(latestActivity))) {
+          latestActivity = activity;
+        }
+      }
+      final hasUncommitted = repo.hasUncommittedChanges ||
+          repoArtifacts.any((a) => a.containsUntrackedFiles);
+      final warnings = <String>[
+        if (repo.uncommittedCount > 0)
+          '${repo.uncommittedCount} uncommitted '
+              '${repo.uncommittedCount == 1 ? 'change' : 'changes'}',
+        if (repoArtifacts.any((a) => a.containsUntrackedFiles) &&
+            repo.uncommittedCount == 0)
+          'Untracked files inside build/cache folders',
+        if (repo.unpushedCommits > 0)
+          '${repo.unpushedCommits} unpushed '
+              '${repo.unpushedCommits == 1 ? 'commit' : 'commits'}',
+        if (repo.commitsBehind > 0)
+          '${repo.commitsBehind} '
+              '${repo.commitsBehind == 1 ? 'commit' : 'commits'} behind remote',
+      ];
+      final dirNames = repoArtifacts.map((a) => a.dirName).toList();
+      final record = recordByRepo[repo.path];
+      final commands = dirNames.isNotEmpty
+          ? ArtifactCatalog.restorationCommandsForProject(
+              repo.projectType,
+              dirNames,
+            )
+          : (record?.restorationCommands ?? const <RestorationCommand>[]);
+
+      summaries.add(
+        HibernationProjectSummary(
+          repo: repo,
+          artifacts: List<ProjectArtifact>.unmodifiable(repoArtifacts),
+          lastActivity: latestActivity,
+          totalSizeBytes: repo.sizeBytes,
+          recoverableBytes: recoverableBytes,
+          hasUncommittedChanges: hasUncommitted,
+          gitStatusWarnings: List<String>.unmodifiable(warnings),
+          restorationCommands: List<RestorationCommand>.unmodifiable(commands),
+          hibernatedRecord: record,
+        ),
+      );
+    }
+
+    summaries.sort((a, b) {
+      final byRecoverable = b.recoverableBytes.compareTo(a.recoverableBytes);
+      if (byRecoverable != 0) {
+        return byRecoverable;
+      }
+      return b.totalSizeBytes.compareTo(a.totalSizeBytes);
+    });
+    return summaries;
+  }
+
+  @override
+  Future<DeveloperCleanResult> hibernateProjects(
+    List<HibernationProjectSummary> projects, {
+    bool confirmedUncommitted = false,
+  }) async {
+    final retentionDays = await getDevArtifactRetentionDays();
+    final trashed = <TrashIndexEntry>[];
+    final failures = <DeveloperCleanFailure>[];
+    final hibernatedRecords = <HibernatedProjectRecord>[];
+    var freedBytes = 0;
+
+    for (final project in projects) {
+      if (project.hasUncommittedChanges && !confirmedUncommitted) {
+        failures.add(
+          DeveloperCleanFailure(
+            label: project.repo.name,
+            path: project.repo.path,
+            reason:
+                'Blocked: project has uncommitted changes. Explicit confirmation required.',
+          ),
+        );
+        continue;
+      }
+
+      if (project.artifacts.isEmpty) {
+        continue;
+      }
+
+      var projectFreed = 0;
+      final removedDirNames = <String>[];
+      for (final item in project.artifacts) {
+        if (_isProtectedGitOrSourcePath(item.path) ||
+            !ProjectTypeDetector.isRegenerableDirectory(item.dirName)) {
+          failures.add(
+            DeveloperCleanFailure(
+              label: '${item.repoName}/${item.dirName}',
+              path: item.path,
+              reason:
+                  'Refused: only verified regenerable folders can be removed.',
+            ),
+          );
+          continue;
+        }
+        try {
+          final entry = await _safeTrashService.moveToHolding(
+            item.path,
+            retentionDays: retentionDays,
+          );
+          trashed.add(entry);
+          freedBytes += item.sizeBytes;
+          projectFreed += item.sizeBytes;
+          removedDirNames.add(item.dirName);
+        } catch (error) {
+          failures.add(
+            DeveloperCleanFailure(
+              label: '${item.repoName}/${item.dirName}',
+              path: item.path,
+              reason: error.toString(),
+            ),
+          );
+        }
+      }
+
+      if (removedDirNames.isNotEmpty) {
+        final commands = ArtifactCatalog.restorationCommandsForProject(
+          project.repo.projectType,
+          removedDirNames,
+        );
+        hibernatedRecords.add(
+          HibernatedProjectRecord(
+            repoPath: project.repo.path,
+            repoName: project.repo.name,
+            projectType: project.repo.projectType,
+            hibernatedAt: DateTime.now(),
+            freedBytes: projectFreed,
+            removedDirNames: List<String>.unmodifiable(removedDirNames),
+            restorationCommands: List<RestorationCommand>.unmodifiable(commands),
+          ),
+        );
+      }
+    }
+
+    if (hibernatedRecords.isNotEmpty) {
+      await _persistHibernatedRecords(hibernatedRecords);
+    }
+
+    return DeveloperCleanResult(
+      cleanedCount: trashed.length,
+      freedBytes: freedBytes,
+      trashedEntries: trashed,
+      failures: failures,
+      retentionDaysUsed: retentionDays,
+      hibernatedProjects: hibernatedRecords,
+    );
+  }
+
+  @override
+  Future<List<HibernatedProjectRecord>> loadHibernatedProjects() async {
+    final settings = _settingsService;
+    if (settings == null) {
+      return const <HibernatedProjectRecord>[];
+    }
+    final raw = await settings.getString(_hibernatedProjectsKey);
+    if (raw == null || raw.trim().isEmpty) {
+      return const <HibernatedProjectRecord>[];
+    }
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is List<Object?>) {
+        return decoded
+            .whereType<Map<String, Object?>>()
+            .map(HibernatedProjectRecord.fromJson)
+            .where((r) => r.repoPath.isNotEmpty)
+            .toList(growable: false);
+      }
+    } catch (_) {
+      // Ignore corrupted hibernation history.
+    }
+    return const <HibernatedProjectRecord>[];
+  }
+
+  @override
+  Future<void> dismissHibernatedProject(String repoPath) async {
+    final settings = _settingsService;
+    if (settings == null) {
+      return;
+    }
+    final existing = await loadHibernatedProjects();
+    final remaining = existing
+        .where((record) => record.repoPath != repoPath)
+        .map((record) => record.toJson())
+        .toList(growable: false);
+    await settings.setString(_hibernatedProjectsKey, jsonEncode(remaining));
+  }
+
+  @override
+  Future<RestorationRunResult> runRestorationCommand(
+    String projectPath,
+    RestorationCommand command,
+  ) async {
+    final executable = command.executable;
+    if (!command.isSupported || executable == null) {
+      return RestorationRunResult(
+        projectPath: projectPath,
+        command: command,
+        exitCode: -1,
+        stdout: '',
+        stderr:
+            'This restoration step is manual and cannot be run automatically.',
+      );
+    }
+    if (!Directory(projectPath).existsSync()) {
+      return RestorationRunResult(
+        projectPath: projectPath,
+        command: command,
+        exitCode: -1,
+        stdout: '',
+        stderr: 'Project folder does not exist: $projectPath',
+      );
+    }
+
+    final result = await _processRunner(
+      executable,
+      command.args,
+      workingDirectory: projectPath,
+    );
+    return RestorationRunResult(
+      projectPath: projectPath,
+      command: command,
+      exitCode: result.exitCode,
+      stdout: result.stdout,
+      stderr: result.stderr,
+      missingTool: result.missingTool,
+    );
+  }
+
+  Future<void> _persistHibernatedRecords(
+    List<HibernatedProjectRecord> added,
+  ) async {
+    final settings = _settingsService;
+    if (settings == null) {
+      return;
+    }
+    final existing = await loadHibernatedProjects();
+    final byPath = <String, HibernatedProjectRecord>{
+      for (final record in existing) record.repoPath: record,
+      for (final record in added) record.repoPath: record,
+    };
+    final serialized =
+        byPath.values.map((r) => r.toJson()).toList(growable: false);
+    await settings.setString(_hibernatedProjectsKey, jsonEncode(serialized));
+  }
+
+  static const Set<String> _protectedFileNames = <String>{
+    'pubspec.yaml',
+    'pubspec.lock',
+    'package.json',
+    'package-lock.json',
+    'yarn.lock',
+    'pnpm-lock.yaml',
+    'Cargo.toml',
+    'Cargo.lock',
+    'go.mod',
+    'go.sum',
+    'pom.xml',
+    'build.gradle',
+    'build.gradle.kts',
+    'pyproject.toml',
+    'requirements.txt',
+    'poetry.lock',
+    'uv.lock',
+    'Gemfile.lock',
+    '.gitignore',
+    '.gitattributes',
+  };
+
   static bool _isProtectedGitOrSourcePath(String path) {
     final normalized = path.replaceAll('\\', '/');
+    final base = normalized.split('/').last;
     return normalized == '.git' ||
         normalized.endsWith('/.git') ||
-        normalized.contains('/.git/');
+        normalized.contains('/.git/') ||
+        _protectedFileNames.contains(base);
   }
 }
 

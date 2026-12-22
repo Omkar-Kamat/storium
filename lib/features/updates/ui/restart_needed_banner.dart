@@ -24,10 +24,6 @@ class RestartNeededBanner extends StatelessWidget {
     final colorScheme = theme.colorScheme;
 
     return AppCard(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppSpacing.md,
-        vertical: AppSpacing.md,
-      ),
       child: Row(
         children: [
           DecoratedBox(

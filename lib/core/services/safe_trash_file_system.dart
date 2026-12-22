@@ -44,6 +44,9 @@ abstract interface class SafeTrashFileSystem {
   /// Recursively deletes the directory at [path].
   Future<void> deleteDirectory(String path);
 
+  /// Writes UTF-8 [contents] to [path], creating or overwriting the file.
+  Future<void> writeString(String path, String contents);
+
   /// Returns available free bytes on the filesystem containing [directoryPath],
   /// or `null` if free space cannot be determined.
   Future<int?> availableSpaceBytes(String directoryPath);
@@ -201,6 +204,11 @@ class LocalSafeTrashFileSystem implements SafeTrashFileSystem {
   @override
   Future<void> deleteDirectory(String path) async {
     await Directory(path).delete(recursive: true);
+  }
+
+  @override
+  Future<void> writeString(String path, String contents) async {
+    await File(path).writeAsString(contents, flush: true);
   }
 
   static Future<Map<String, int>> _collectRelativeFileSizes(String root) async {

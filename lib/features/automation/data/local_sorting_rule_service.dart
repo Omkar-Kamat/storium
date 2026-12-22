@@ -2,9 +2,12 @@ import 'dart:io';
 
 import '../../../core/database/models/trash_index_entry.dart';
 import '../../../core/database/repositories/action_log_repository.dart';
+import '../../../core/database/repositories/protected_locations_repository.dart';
 import '../../../core/database/repositories/rules_repository.dart';
+import '../../../core/services/protected_location_checker.dart';
 import '../../../core/services/safe_file_mover.dart';
 import '../../../core/services/safe_trash_service.dart';
+import '../../../core/services/settings_service.dart';
 import '../domain/sorting_rule_models.dart';
 import '../domain/sorting_rule_service.dart';
 
@@ -15,6 +18,8 @@ class LocalSortingRuleService implements SortingRuleService {
     required this.rulesRepository,
     required ActionLogRepository actionLogRepository,
     required this.safeTrashService,
+    this.protectedLocationsRepository,
+    this.settingsService,
     SafeFileMover? fileMover,
     DateTime Function()? clock,
   })  : _fileMover =
@@ -26,6 +31,12 @@ class LocalSortingRuleService implements SortingRuleService {
 
   /// Safe Trash service for confirmed delete actions.
   final SafeTrashService safeTrashService;
+
+  /// Optional repository of user-protected locations.
+  final ProtectedLocationsRepository? protectedLocationsRepository;
+
+  /// Optional settings service used to read legacy `never_touch_folders`.
+  final SettingsService? settingsService;
   final SafeFileMover _fileMover;
   final DateTime Function() _clock;
 
@@ -89,6 +100,17 @@ class LocalSortingRuleService implements SortingRuleService {
       return const <RuleMatchCandidate>[];
     }
 
+    final checker = await ProtectedLocationChecker.load(
+      protectedLocationsRepository,
+      settingsService: settingsService,
+    );
+    if (checker.isProtected(
+      folderPath,
+      operation: ProtectedOperation.automation,
+    )) {
+      return const <RuleMatchCandidate>[];
+    }
+
     final activeRules =
         (rules ?? await loadRules(onlyEnabled: true))
             .where((r) => r.isEnabled)
@@ -101,6 +123,12 @@ class LocalSortingRuleService implements SortingRuleService {
     final candidates = <RuleMatchCandidate>[];
     await for (final entity in dir.list(followLinks: false)) {
       if (entity is! File) {
+        continue;
+      }
+      if (checker.isProtected(
+        entity.path,
+        operation: ProtectedOperation.automation,
+      )) {
         continue;
       }
       final name = _basename(entity.path);
@@ -144,8 +172,20 @@ class LocalSortingRuleService implements SortingRuleService {
     final movedRecords = <SafeMoveRecord>[];
     final trashedEntries = <TrashIndexEntry>[];
     final failures = <String>[];
+    final checker = await ProtectedLocationChecker.load(
+      protectedLocationsRepository,
+      settingsService: settingsService,
+    );
 
     for (final candidate in candidates) {
+      final protectedMatch = checker.check(
+        candidate.path,
+        operation: ProtectedOperation.automation,
+      );
+      if (protectedMatch != null) {
+        failures.add('${candidate.name}: ${protectedMatch.reason}');
+        continue;
+      }
       try {
         switch (candidate.rule.actionType) {
           case RuleActionType.moveToFolder:

@@ -199,8 +199,8 @@ class _DeveloperPageState extends State<DeveloperPage> {
                     if (widget.cacheController != null)
                       const ButtonSegment<_DeveloperTab>(
                         value: _DeveloperTab.cacheCleaner,
-                        icon: Icon(Icons.cleaning_services_outlined),
-                        label: Text('Cache & Build Cleaner'),
+                        icon: Icon(Icons.bedtime_outlined),
+                        label: Text('Project Hibernation'),
                       ),
                     if (widget.dependencyController != null)
                       const ButtonSegment<_DeveloperTab>(

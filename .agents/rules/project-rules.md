@@ -16,6 +16,14 @@ Every agent working in this repository must follow these rules without exception
 - **Logged and undoable:** Every destructive action must be recorded in an action log and be undoable.
 - **Local-only analysis:** All file scanning, media analysis, and categorization stay on this computer. Never transmit user files, metadata, or analysis results off-device.
 
+### V2 Product & Design Principles
+- **Fewer screens:** Consolidate overlapping views into focused V2 destinations instead of sprawling tabs.
+- **Recommendations over tools:** Surface clear, actionable recommendations rather than exposing raw technical tools by default.
+- **Plain language:** Use everyday, human-friendly wording across all UI labels, dialogs, and reports (see `docs/GLOSSARY.md`).
+- **Local only:** All scanning, media analysis, and categorization stay on this computer; never send user files, metadata, or results off-device.
+- **Safe by default:** Destructive actions are recoverable, logged, and undoable; moving files to Recovery does not claim freed disk space until purged.
+- **Nothing deleted without approval:** Never delete personal files or empty Recovery automatically; explicit user approval is always required.
+
 ## 2. Architecture
 
 Follow the layered feature structure in `lib/core/` and `lib/features/<feature>/{data,domain,ui}/`:
@@ -40,6 +48,7 @@ A task is not complete until all four checks are satisfied:
 
 ## 5. Process
 
+- **Branching:** Long-lived V2 integration branch is `release/2.0`; all V2 feature branches start from `release/2.0`.
 - **Plan first:** Always produce a short, clear plan before editing files or running implementation commands.
 - **Ask before adding packages:** Never add a new Dart/Flutter dependency to `pubspec.yaml` or install a system package without asking the user first.
 - **Sandbox safety:** Never run destructive commands (e.g., `rm`, `mv`, `chmod`, `dd`, or file-modifying scripts) outside the repository / designated sandbox folder.

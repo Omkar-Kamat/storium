@@ -18,7 +18,7 @@ class LinuxDiskSpaceProvider implements DiskSpaceProvider {
     try {
       final result = await Process.run(
         'df',
-        <String>['-B1', '-P', path],
+        <String>['-B1', '-P', '--', path],
       );
       if (result.exitCode != 0) {
         return DiskVolumeStats(

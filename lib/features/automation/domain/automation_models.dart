@@ -344,6 +344,7 @@ class HeadlessCliOptions {
   const HeadlessCliOptions({
     required this.isHeadless,
     this.taskKind,
+    this.isAutoCareTask = false,
     this.dryRun = false,
     this.showHelp = false,
     this.listTasks = false,
@@ -355,6 +356,9 @@ class HeadlessCliOptions {
 
   /// Named task requested via `--task`.
   final AutomationTaskKind? taskKind;
+
+  /// Whether `--task=auto-care` was requested.
+  final bool isAutoCareTask;
 
   /// Whether `--dry-run` was passed.
   final bool dryRun;

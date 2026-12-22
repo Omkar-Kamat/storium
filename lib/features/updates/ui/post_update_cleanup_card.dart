@@ -48,7 +48,6 @@ class PostUpdateCleanupCard extends StatelessWidget {
         options.where((o) => selectedIds.contains(o.id)).length;
 
     return AppCard(
-      padding: const EdgeInsets.all(AppSpacing.md),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

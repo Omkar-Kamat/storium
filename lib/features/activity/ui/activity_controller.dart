@@ -11,6 +11,7 @@ class ActivityController extends ChangeNotifier {
   final ActivityService _service;
 
   List<ActivityItem> _items = const <ActivityItem>[];
+  List<ActivityItem> _autoCareHistory = const <ActivityItem>[];
   WeeklyReportSummary? _weeklyReport;
   ActivityTypeFilter _typeFilter = ActivityTypeFilter.all;
   ActivityDateFilter _dateFilter = ActivityDateFilter.allTime;
@@ -22,6 +23,9 @@ class ActivityController extends ChangeNotifier {
 
   /// Filtered list of activity items.
   List<ActivityItem> get items => _items;
+
+  /// Short recent Auto Care history (up to 3 most recent runs).
+  List<ActivityItem> get autoCareHistory => _autoCareHistory;
 
   /// 7-day weekly report summary, or `null` before first load.
   WeeklyReportSummary? get weeklyReport => _weeklyReport;
@@ -70,6 +74,21 @@ class ActivityController extends ChangeNotifier {
       ]);
       _items = results[0] as List<ActivityItem>;
       _weeklyReport = results[1] as WeeklyReportSummary;
+      if (_typeFilter == ActivityTypeFilter.all &&
+          _dateFilter == ActivityDateFilter.allTime) {
+        _autoCareHistory = _items
+            .where((item) => item.actionType == 'auto_care_run')
+            .take(3)
+            .toList(growable: false);
+      } else {
+        final autoItems = _items
+            .where((item) => item.actionType == 'auto_care_run')
+            .take(3)
+            .toList(growable: false);
+        if (autoItems.isNotEmpty) {
+          _autoCareHistory = autoItems;
+        }
+      }
       _hasLoaded = true;
     } catch (error) {
       _errorMessage = 'Could not load activity: $error';

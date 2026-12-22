@@ -136,10 +136,11 @@ class LocalActivityService implements ActivityService {
       totalActions++;
 
       final data = _decodeUndoData(entry.undoData);
-      if (entry.actionType == 'trash') {
+      if (entry.actionType == 'purge') {
         final bytes = _intField(data, 'sizeBytes');
         spaceRecovered += bytes;
-        if (_isDeveloperArtifactPath(entry.targetPath, devFolders)) {
+        final originalPath = (data['originalPath'] as String?) ?? entry.targetPath;
+        if (_isDeveloperArtifactPath(originalPath, devFolders)) {
           devSpaceRecovered += bytes;
         }
       } else if (entry.actionType == 'docker_clean') {
@@ -147,7 +148,6 @@ class LocalActivityService implements ActivityService {
         devSpaceRecovered += bytes;
         spaceRecovered += bytes;
       } else if (entry.actionType == 'post_update_cleanup' ||
-          entry.actionType == 'automation_safe-junk-cleanup' ||
           entry.actionType == 'automation_purge-expired-trash') {
         spaceRecovered += _intField(
           data,
@@ -163,6 +163,8 @@ class LocalActivityService implements ActivityService {
       }
     }
 
+    final heldInRecoveryBytes = await _trashIndexRepository.getTotalActiveBytes();
+
     final developerReport = await _buildDeveloperWeeklyReport(
       devSpaceRecoveredBytes: devSpaceRecovered,
     );
@@ -171,6 +173,7 @@ class LocalActivityService implements ActivityService {
       periodStart: periodStart,
       periodEnd: periodEnd,
       spaceRecoveredBytes: spaceRecovered,
+      heldInRecoveryBytes: heldInRecoveryBytes,
       itemsSortedCount: itemsSorted,
       updatesInstalledCount: updatesInstalled,
       totalActionsCount: totalActions,
@@ -494,6 +497,14 @@ class LocalActivityService implements ActivityService {
       category = ActivityCategory.updates;
       title = 'Post-update system cleanup';
       subtitle = entry.targetPath;
+    } else if (entry.actionType == 'auto_care_run') {
+      category = ActivityCategory.automation;
+      title = 'Auto Care run';
+      subtitle = (data['summary'] as String?) ?? 'Completed Auto Care check';
+    } else if (entry.actionType == 'auto_care_migrate_v1') {
+      category = ActivityCategory.automation;
+      title = 'Migrated schedules to Auto Care';
+      subtitle = 'Previous V1 schedule settings were carried over';
     } else if (entry.actionType.startsWith('automation_')) {
       category = ActivityCategory.automation;
       final taskName = entry.actionType.substring('automation_'.length);

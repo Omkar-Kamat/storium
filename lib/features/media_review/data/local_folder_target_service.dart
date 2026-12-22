@@ -5,6 +5,8 @@ import '../../../core/database/models/action_log_entry.dart';
 import '../../../core/database/models/media_index_entry.dart';
 import '../../../core/database/repositories/action_log_repository.dart';
 import '../../../core/database/repositories/media_index_repository.dart';
+import '../../../core/database/repositories/protected_locations_repository.dart';
+import '../../../core/services/protected_location_checker.dart';
 import '../../../core/services/safe_trash_file_system.dart';
 import '../../../core/services/settings_service.dart';
 import '../domain/folder_target_models.dart';
@@ -21,6 +23,7 @@ class LocalFolderTargetService implements FolderTargetService {
     required this.settingsService,
     required this.actionLogRepository,
     required this.mediaIndexRepository,
+    this.protectedLocationsRepository,
     this.mediaIndexService,
     this.folderPicker,
     SafeTrashFileSystem? fileSystem,
@@ -42,6 +45,9 @@ class LocalFolderTargetService implements FolderTargetService {
 
   /// Media index repository kept in sync when files move.
   final MediaIndexRepository mediaIndexRepository;
+
+  /// Optional repository of user-protected locations.
+  final ProtectedLocationsRepository? protectedLocationsRepository;
 
   /// Optional media index service used for native folder picking.
   final MediaIndexService? mediaIndexService;
@@ -151,6 +157,25 @@ class LocalFolderTargetService implements FolderTargetService {
             item: item,
             reason: FolderMoveFailureReason.failed,
             message: '${item.name} is not a regular file and cannot be moved.',
+          ),
+        );
+        continue;
+      }
+
+      final checker = await ProtectedLocationChecker.load(
+        protectedLocationsRepository,
+        settingsService: settingsService,
+      );
+      final protectedMatch = checker.check(
+        item.path,
+        operation: ProtectedOperation.filing,
+      );
+      if (protectedMatch != null) {
+        failures.add(
+          FolderMoveFailure(
+            item: item,
+            reason: FolderMoveFailureReason.failed,
+            message: '${item.name}: ${protectedMatch.reason}',
           ),
         );
         continue;

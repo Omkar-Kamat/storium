@@ -7,11 +7,15 @@ class UpdateHistoryDialog extends StatelessWidget {
   /// Creates an [UpdateHistoryDialog].
   const UpdateHistoryDialog({
     required this.entries,
+    this.title = 'Update & Cleanup History',
     super.key,
   });
 
   /// History entries ordered newest-first.
   final List<UpdateHistoryEntry> entries;
+
+  /// Dialog title.
+  final String title;
 
   @override
   Widget build(BuildContext context) {
@@ -19,7 +23,7 @@ class UpdateHistoryDialog extends StatelessWidget {
     final colorScheme = theme.colorScheme;
 
     return AlertDialog(
-      title: const Text('Update & Cleanup History'),
+      title: Text(title),
       content: SizedBox(
         width: 620,
         height: 440,

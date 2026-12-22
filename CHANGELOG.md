@@ -5,6 +5,32 @@ All notable changes to **Storium** (`storage_keeper`) will be documented in this
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0] - 2026-12-22
+
+See [Migration Notes (V1 to V2)](docs/MIGRATION_V1_TO_V2.md) for a guide to what moved and what is now in Labs.
+
+### Added
+- **Home & Attention Feed:** Plain-language recommendation engine surfacing actionable cards for clutter, files ready to sort, and system updates, with snooze/ignore controls and honest disk-space accounting.
+- **Storage Explorer, Smart Cleanup & Best Copy:** Unified **Storage** destination with instant keyset-paginated startup, **Storage Timeline** history, **Smart Cleanup** suggestions, **Best Copy** side-by-side similar/duplicate photo comparison, and **Project Hibernation** for unused build folders.
+- **File Inbox & Learned Preferences:** Unified **Organise** workflow combining **File Inbox** triage, **Swipe Review**, drag-and-drop **Folder Targets** (`1`–`9`), and local-only learned filing destination suggestions.
+- **Recovery View:** Plain-language replacement for Safe Trash with search, restore, and explicit **Empty Recovery** confirmation (never claiming freed disk space until items are permanently deleted).
+- **Auto Care:** Optional background care with five plain switches, idle/battery awareness, one combined notification, and automatic migration of V1 `automation_jobs_v1` schedules.
+- **Fast Navigation (`Ctrl+K`) & Places:** Universal local command palette and search (`Ctrl+K`), plus **Places** (**Settings → Places**) for managing **Favourite Folders** (`1`–`9`) and **Protected Locations** (system folders, hidden config such as `~/.ssh`/`~/.gnupg`, and source code).
+- **External Drives, File Manager Integration & Settings Portability:** Connected drive detection with safe mid-operation disconnect handling, GNOME Files (Nautilus) **Open in Storage Keeper** integration (`--open-folder`), and versioned JSON Settings Export/Import.
+- **Interrupt-Safe Long Operations:** Persistent operation journal (`v2_long_operations_journal`), crash-safe `SafeFileMover`, pause/resume/cancel for scans and review sessions, and startup recovery banner (`Resume`, `Roll back`, `Discard`).
+- **Safe V1 Database Migration:** Automatic pre-migration SQLite backup, rollback on error, and dedicated recovery screen if migration fails.
+
+### Changed
+- **Clean, Organise, Maintain Navigation:** Consolidated V1 tabs into six focused destinations (**Home**, **Storage**, **Organise**, **Maintain**, **Activity**, **Settings**) with plain-language copy throughout.
+- **Developer Tools Moved to Labs:** Moved Advanced Git Actions, Dependency Manager, Licence Listing, Developer Toolchain Updater, Docker Tools, and Developer Automation Tasks into **Labs** (**Settings → Labs & Experimental Tools** or `Alt+Shift+L`, hidden by default).
+- **Accessibility & 100k-File Performance:** Upgraded dark/light contrast to WCAG AA (`>= 4.5:1`), added Storage Explorer keyboard navigation and screen-reader semantics, and replaced `OFFSET` queries with $O(\log N)$ keyset pagination.
+
+### Removed
+- Retired V1-only screens (`DashboardPage`, `CleanupPage`, `MediaReviewPage`), temporary V1/V2 bridge flags, and the unused `cupertino_icons` dependency.
+
+### Fixed
+- Hardened `ProtectedLocationChecker` guards across Smart Cleanup, File Inbox, Storage Explorer, and Auto Care, added `SafeFileMover` rollback on cross-device source deletion failure, and ensured Home refreshes Recovery space accounting immediately on return.
+
 ## [1.0.0] - 2026-12-22
 
 ### Added

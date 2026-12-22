@@ -1,10 +1,15 @@
-/// Consistent spacing and corner-radius tokens for Storage Keeper.
+import 'package:flutter/animation.dart';
+
+/// Consistent spacing, sizing, corner-radius, and motion tokens for Storium.
 abstract final class AppSpacing {
   /// Extra-small spacing (`4.0`).
   static const double xs = 4;
 
   /// Small spacing (`8.0`).
   static const double sm = 8;
+
+  /// Compact spacing (`12.0`).
+  static const double compact = 12;
 
   /// Medium spacing (`16.0`).
   static const double md = 16;
@@ -15,12 +20,24 @@ abstract final class AppSpacing {
   /// Extra-large spacing (`32.0`).
   static const double xl = 32;
 
-  /// Standard corner radius for cards and containers (`16.0`).
-  static const double cardRadius = 16;
+  /// Standard corner radius for desktop cards and containers (`10.0`).
+  static const double cardRadius = 10;
 
-  /// Standard corner radius for buttons and navigation pills (`12.0`).
-  static const double controlRadius = 12;
+  /// Standard corner radius for buttons, inputs, and navigation items (`8.0`).
+  static const double controlRadius = 8;
 
-  /// Fixed width of the desktop navigation sidebar (`240.0`).
-  static const double sidebarWidth = 240;
+  /// Standard compact corner radius for badges and small chips (`6.0`).
+  static const double badgeRadius = 6;
+
+  /// Fixed width of the desktop navigation sidebar (`224.0`).
+  static const double sidebarWidth = 224;
+
+  /// Standard compact height for desktop file/list rows (`48.0`).
+  static const double listRowHeight = 48;
+
+  /// Standard subtle animation duration (`160ms`).
+  static const Duration animDuration = Duration(milliseconds: 160);
+
+  /// Standard subtle animation curve.
+  static const Curve animCurve = Curves.easeOutCubic;
 }

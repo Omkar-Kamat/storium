@@ -77,7 +77,6 @@ class _UpdateInstallProgressCardState extends State<UpdateInstallProgressCard> {
             : colorScheme.primary;
 
     return AppCard(
-      padding: const EdgeInsets.all(AppSpacing.md),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

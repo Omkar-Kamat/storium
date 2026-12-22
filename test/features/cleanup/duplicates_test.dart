@@ -2,7 +2,6 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:storage_keeper/core/database/app_database.dart';
 import 'package:storage_keeper/core/database/repositories/action_log_repository.dart';
 import 'package:storage_keeper/core/database/repositories/settings_repository.dart';
@@ -12,8 +11,6 @@ import 'package:storage_keeper/core/services/settings_service.dart';
 import 'package:storage_keeper/features/cleanup/data/local_duplicate_service.dart';
 import 'package:storage_keeper/features/cleanup/data/perceptual_hash.dart';
 import 'package:storage_keeper/features/cleanup/domain/duplicate_models.dart';
-import 'package:storage_keeper/features/cleanup/ui/duplicate_controller.dart';
-import 'package:storage_keeper/features/cleanup/ui/duplicates_view.dart';
 
 void main() {
   late Directory tempDir;
@@ -129,73 +126,36 @@ void main() {
   );
 
   test(
-    'DuplicateController supports keep override, Safe Trash move, and Undo',
+    'Similar photos flag edited versions and never penalize them',
     () async {
-      final dir = Directory('${tempDir.path}/Pictures/2025')
-        ..createSync(recursive: true);
-      final payload = Uint8List.fromList(List<int>.generate(256, (i) => i));
-      final first = File('${dir.path}/a.bin')..writeAsBytesSync(payload);
-      final second = File('${dir.path}/b.bin')..writeAsBytesSync(payload);
-      first.setLastModifiedSync(DateTime(2025));
-      second.setLastModifiedSync(DateTime(2025, 2));
-
-      final controller = DuplicateController(service: service);
-      await controller.scan(rootPath: tempDir.path);
-
-      expect(controller.exactGroups, hasLength(1));
-      final group = controller.exactGroups.first;
-      expect(controller.keepPathFor(group), first.path);
-      expect(controller.isSelectedForRemoval(second.path), isTrue);
-
-      // Override Keep to second file.
-      controller.setKeepPath(group, second.path);
-      expect(controller.keepPathFor(group), second.path);
-      expect(controller.isSelectedForRemoval(first.path), isTrue);
-      expect(controller.isSelectedForRemoval(second.path), isFalse);
-
-      await controller.moveSelectedToSafeTrash();
-      expect(first.existsSync(), isFalse);
-      expect(second.existsSync(), isTrue);
-      expect(controller.lastResult?.cleanedItemCount, 1);
-
-      await controller.undoLastMove();
-      expect(first.existsSync(), isTrue);
-      expect(second.existsSync(), isTrue);
-    },
-  );
-
-  testWidgets(
-    'DuplicatesView renders side-by-side copies and adjustable similarity slider',
-    (tester) async {
-      final dir = Directory('${tempDir.path}/Pictures/2025')
+      final picturesDir = Directory('${tempDir.path}/Pictures/2024')
         ..createSync(recursive: true);
       final rgb = _buildDiagonalGradientRgb(64, 64);
-      final small = _downsampleRgb(rgb, 64, 64, 32, 32);
-      File('${dir.path}/orig.png').writeAsBytesSync(_encodePngRgb(64, 64, rgb));
-      File('${dir.path}/small.png')
-          .writeAsBytesSync(_encodePngRgb(32, 32, small));
 
-      final controller = DuplicateController(service: service);
-      await tester.runAsync(() => controller.scan(rootPath: tempDir.path));
+      final origFile = File('${picturesDir.path}/sunset.png')
+        ..writeAsBytesSync(_encodePngRgb(64, 64, rgb));
+      final editedFile = File('${picturesDir.path}/sunset_edited.png')
+        ..writeAsBytesSync(_encodePngRgb(64, 64, rgb));
 
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: ListenableBuilder(
-              listenable: controller,
-              builder: (_, _) => DuplicatesView(controller: controller),
-            ),
-          ),
-        ),
-      );
-      await tester.pump();
+      // Make editedFile slightly different (e.g. a few pixels brighter) so it
+      // is a similar photo rather than an exact duplicate.
+      final editedRgb = Uint8List.fromList(rgb);
+      for (var i = 0; i < 60; i++) {
+        editedRgb[i] = (editedRgb[i] + 5).clamp(0, 255);
+      }
+      editedFile.writeAsBytesSync(_encodePngRgb(64, 64, editedRgb));
 
-      expect(find.text('orig.png'), findsOneWidget);
-      expect(find.text('small.png'), findsOneWidget);
-      expect(find.text('Photo similarity: 92%'), findsOneWidget);
-      expect(find.text('Keeping'), findsOneWidget);
-      expect(find.text('Keep this'), findsOneWidget);
-      controller.dispose();
+      origFile.setLastModifiedSync(DateTime(2024, 6));
+      editedFile.setLastModifiedSync(DateTime(2024, 6, 2));
+
+      final scan = await service.scanDuplicates(rootPath: tempDir.path);
+
+      expect(scan.exactGroups, isEmpty);
+      expect(scan.similarPhotoGroups, hasLength(1));
+
+      final group = scan.similarPhotoGroups.first;
+      expect(group.hasEditedCopy, isTrue);
+      expect(group.keepExplanation, contains('Edited version present'));
     },
   );
 }

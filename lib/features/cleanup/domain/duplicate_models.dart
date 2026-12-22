@@ -96,6 +96,7 @@ class DuplicateItem {
     this.height,
     this.similarityToAnchor = 100,
     this.keepReason = '',
+    this.isEditedHint = false,
   });
 
   /// Absolute file path on disk.
@@ -128,6 +129,9 @@ class DuplicateItem {
   /// Short explanation for why this copy is ranked as best to keep.
   final String keepReason;
 
+  /// Whether the filename or folder suggests this is an edited photo version.
+  final bool isEditedHint;
+
   /// Total pixel count when dimensions are known, otherwise `0`.
   int get pixelCount =>
       (width != null && height != null) ? width! * height! : 0;
@@ -146,6 +150,7 @@ class DuplicateGroup {
     required this.items,
     required this.suggestedKeepPath,
     required this.similarityPercent,
+    this.keepExplanation = '',
   });
 
   /// Deterministic identifier for this group.
@@ -162,6 +167,13 @@ class DuplicateGroup {
 
   /// Overall similarity percentage for this group (`100` for exact duplicates).
   final int similarityPercent;
+
+  /// Plain-language explanation for why [suggestedKeepPath] is recommended,
+  /// or why the user should compare copies manually.
+  final String keepExplanation;
+
+  /// Whether any copy in this group appears to be an edited photo.
+  bool get hasEditedCopy => items.any((item) => item.isEditedHint);
 
   /// Total bytes that would be freed if every copy except [suggestedKeepPath]
   /// were removed.

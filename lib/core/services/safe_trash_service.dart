@@ -76,6 +76,51 @@ abstract interface class SafeTrashService {
 
   /// Returns all currently trashed (unrestored) items, newest-first.
   Future<List<TrashIndexEntry>> listActive();
+
+  /// Restores multiple [items] from Recovery.
+  ///
+  /// When an item's original path is already taken, [conflictStrategy] decides
+  /// whether to auto-rename (`file (restored).ext`), skip, or prompt.
+  Future<TrashBatchRestoreResult> restoreBatch(
+    List<TrashIndexEntry> items, {
+    RestoreConflictStrategy conflictStrategy =
+        RestoreConflictStrategy.autoRename,
+    RestoreDestinationPrompt? onDestinationTaken,
+  });
+
+  /// Permanently removes [items] from Recovery and frees their disk space.
+  ///
+  /// [userConfirmed] must be `true`; otherwise throws
+  /// [SafeTrashException] with [SafeTrashErrorCode.confirmationRequired].
+  Future<TrashPurgeResult> purgeSelected(
+    List<TrashIndexEntry> items, {
+    required bool userConfirmed,
+  });
+
+  /// Permanently removes all active items from Recovery.
+  ///
+  /// [userConfirmed] must be `true`; otherwise throws
+  /// [SafeTrashException] with [SafeTrashErrorCode.confirmationRequired].
+  Future<TrashPurgeResult> emptyRecovery({required bool userConfirmed});
+
+  /// Migrates any active V1 holding-area items into the standard Recovery
+  /// location (Linux Trash + index).
+  Future<RecoveryMigrationResult> migrateV1HoldingItems();
+
+  /// Returns the three honest space numbers for Recovery accounting.
+  Future<RecoverySpaceSummary> getRecoveryStats({
+    int potentialSavingsBytes = 0,
+  });
+
+  /// Returns searchable Recovery history combining active items and past
+  /// `action_log` events (`trash`, `restore`, `purge`, `migrate_recovery`).
+  Future<List<RecoveryHistoryItem>> getRecoveryHistory({
+    String query = '',
+    int limit = 200,
+  });
+
+  /// Returns total bytes actually freed on disk via permanent clearing.
+  Future<int> getActuallyRecoveredBytes();
 }
 
 /// Default implementation of [SafeTrashService] backed by SQLite repositories,
@@ -113,8 +158,13 @@ class DefaultSafeTrashService implements SafeTrashService {
   final AppDataPathResolver _pathResolver;
   final DateTime Function() _clock;
   int _collisionCounter = 0;
+  bool _v1MigrationChecked = false;
 
   static DateTime _defaultUtcClock() => DateTime.now().toUtc();
+
+  bool get _usesStandardLinuxTrash =>
+      _explicitHoldingDirectoryPath == null ||
+      _explicitHoldingDirectoryPath.trim().isEmpty;
 
   @override
   Future<String> get holdingDirectoryPath async {
@@ -122,6 +172,19 @@ class DefaultSafeTrashService implements SafeTrashService {
     if (explicit != null && explicit.trim().isNotEmpty) {
       return explicit;
     }
+    final trashDir = _pathResolver.resolveUserTrashDirectory();
+    return _joinPaths(trashDir.path, 'files');
+  }
+
+  Future<String?> get _trashInfoDirectoryPath async {
+    if (!_usesStandardLinuxTrash) {
+      return null;
+    }
+    final trashDir = _pathResolver.resolveUserTrashDirectory();
+    return _joinPaths(trashDir.path, 'info');
+  }
+
+  String get _legacyV1HoldingDirectoryPath {
     final appDataDir = _pathResolver.resolveAppDataDirectory();
     return _joinPaths(appDataDir.path, 'holding');
   }
@@ -177,7 +240,8 @@ class DefaultSafeTrashService implements SafeTrashService {
   }
 
   @override
-  Future<List<TrashIndexEntry>> listActive() {
+  Future<List<TrashIndexEntry>> listActive() async {
+    await _ensureV1MigratedOnce();
     return trashIndexRepository.getActive();
   }
 
@@ -275,6 +339,12 @@ class DefaultSafeTrashService implements SafeTrashService {
       );
       fileMoved = true;
 
+      await _writeTrashInfoIfNeeded(
+        holdingPath: holdingPath,
+        originalPath: trimmedPath,
+        deletedAt: now,
+      );
+
       final effectiveRetentionDays = retentionDays ?? await getRetentionDays();
       final expiresAt = now.add(Duration(days: effectiveRetentionDays));
 
@@ -305,6 +375,7 @@ class DefaultSafeTrashService implements SafeTrashService {
         }
       }
       if (fileMoved) {
+        await _bestEffortDeleteTrashInfo(holdingPath);
         await _bestEffortRollbackMove(
           fromPath: holdingPath,
           toPath: trimmedPath,
@@ -428,6 +499,7 @@ class DefaultSafeTrashService implements SafeTrashService {
       fileMoved = true;
 
       await trashIndexRepository.markRestored(item.id!, restoredAt: now);
+      await _bestEffortDeleteTrashInfo(item.holdingPath);
       await actionLogRepository.updateStatus(
         pendingLog.id!,
         ActionLogStatus.applied,
@@ -469,12 +541,47 @@ class DefaultSafeTrashService implements SafeTrashService {
   Future<TrashPurgeResult> purgeExpired({DateTime? asOf}) async {
     final cutoff = (asOf ?? _clock()).toUtc();
     final expired = await trashIndexRepository.getExpired(cutoff);
+    return _purgeEntries(expired, timestamp: cutoff);
+  }
 
+  @override
+  Future<TrashPurgeResult> purgeSelected(
+    List<TrashIndexEntry> items, {
+    required bool userConfirmed,
+  }) async {
+    if (!userConfirmed) {
+      throw const SafeTrashException(
+        SafeTrashErrorCode.confirmationRequired,
+        'Permanent clearing requires explicit user approval.',
+      );
+    }
+    return _purgeEntries(items, timestamp: _clock().toUtc());
+  }
+
+  @override
+  Future<TrashPurgeResult> emptyRecovery({required bool userConfirmed}) async {
+    if (!userConfirmed) {
+      throw const SafeTrashException(
+        SafeTrashErrorCode.confirmationRequired,
+        'Emptying Recovery permanently requires explicit user approval.',
+      );
+    }
+    final active = await listActive();
+    return _purgeEntries(active, timestamp: _clock().toUtc());
+  }
+
+  Future<TrashPurgeResult> _purgeEntries(
+    List<TrashIndexEntry> entries, {
+    required DateTime timestamp,
+  }) async {
     final purgedEntries = <TrashIndexEntry>[];
     final failures = <TrashPurgeFailure>[];
     var freedBytes = 0;
 
-    for (final entry in expired) {
+    for (final entry in entries) {
+      if (entry.restoredAt != null) {
+        continue;
+      }
       final pendingLog = await actionLogRepository.insert(
         ActionLogEntry(
           actionType: 'purge',
@@ -486,7 +593,7 @@ class DefaultSafeTrashService implements SafeTrashService {
             'expiredAt': entry.expiresAt.toUtc().toIso8601String(),
           }),
           status: ActionLogStatus.pending,
-          createdAt: cutoff,
+          createdAt: timestamp,
         ),
       );
 
@@ -497,6 +604,7 @@ class DefaultSafeTrashService implements SafeTrashService {
         } else if (holdingType != FileSystemEntityType.notFound) {
           await _fileSystem.deleteFile(entry.holdingPath);
         }
+        await _bestEffortDeleteTrashInfo(entry.holdingPath);
 
         if (entry.id != null) {
           await trashIndexRepository.deleteById(entry.id!);
@@ -519,7 +627,7 @@ class DefaultSafeTrashService implements SafeTrashService {
             entry: entry,
             error: _mapFileSystemException(
               error,
-              fallbackMessage: 'Failed to purge expired holding file.',
+              fallbackMessage: 'Failed to permanently clear item from Recovery.',
               path: entry.holdingPath,
             ),
           ),
@@ -624,6 +732,438 @@ class DefaultSafeTrashService implements SafeTrashService {
           message: 'Action type "${latest.actionType}" cannot be undone.',
         );
     }
+  }
+
+  @override
+  Future<TrashBatchRestoreResult> restoreBatch(
+    List<TrashIndexEntry> items, {
+    RestoreConflictStrategy conflictStrategy =
+        RestoreConflictStrategy.autoRename,
+    RestoreDestinationPrompt? onDestinationTaken,
+  }) async {
+    final restored = <TrashRestoreResult>[];
+    final skipped = <TrashIndexEntry>[];
+    final failures = <TrashBatchRestoreFailure>[];
+    var restoredBytes = 0;
+
+    for (final item in items) {
+      try {
+        String? targetOverride;
+        if (await _fileSystem.exists(item.originalPath)) {
+          switch (conflictStrategy) {
+            case RestoreConflictStrategy.autoRename:
+              targetOverride = await _allocateSafeRestorePath(item.originalPath);
+            case RestoreConflictStrategy.skip:
+              skipped.add(item);
+              continue;
+            case RestoreConflictStrategy.promptOrCancel:
+              break;
+          }
+        }
+
+        final result = await restore(
+          item,
+          destinationPath: targetOverride,
+          onDestinationTaken: onDestinationTaken,
+        );
+        if (result.status == RestoreStatus.restored) {
+          restored.add(result);
+          restoredBytes += item.sizeBytes;
+        } else {
+          skipped.add(item);
+        }
+      } on SafeTrashException catch (error) {
+        failures.add(
+          TrashBatchRestoreFailure(entry: item, error: error.message),
+        );
+      } catch (error) {
+        failures.add(
+          TrashBatchRestoreFailure(entry: item, error: error.toString()),
+        );
+      }
+    }
+
+    return TrashBatchRestoreResult(
+      restored: restored,
+      skipped: skipped,
+      failures: failures,
+      restoredBytes: restoredBytes,
+    );
+  }
+
+  @override
+  Future<RecoveryMigrationResult> migrateV1HoldingItems() async {
+    final legacyDir = _legacyV1HoldingDirectoryPath;
+    final targetDir = await holdingDirectoryPath;
+    if (legacyDir == targetDir) {
+      _v1MigrationChecked = true;
+      return const RecoveryMigrationResult(
+        migratedCount: 0,
+        skippedCount: 0,
+        failedCount: 0,
+        migratedBytes: 0,
+      );
+    }
+
+    final activeEntries = await trashIndexRepository.getActive();
+    final legacyPrefix = legacyDir.endsWith(Platform.pathSeparator)
+        ? legacyDir
+        : '$legacyDir${Platform.pathSeparator}';
+    final v1Items = activeEntries
+        .where((e) => e.holdingPath.startsWith(legacyPrefix))
+        .toList(growable: false);
+
+    if (v1Items.isEmpty) {
+      _v1MigrationChecked = true;
+      return const RecoveryMigrationResult(
+        migratedCount: 0,
+        skippedCount: 0,
+        failedCount: 0,
+        migratedBytes: 0,
+      );
+    }
+
+    try {
+      await _fileSystem.ensureDirectory(targetDir);
+    } on FileSystemException {
+      return RecoveryMigrationResult(
+        migratedCount: 0,
+        skippedCount: 0,
+        failedCount: v1Items.length,
+        migratedBytes: 0,
+      );
+    }
+
+    var migratedCount = 0;
+    var skippedCount = 0;
+    var failedCount = 0;
+    var migratedBytes = 0;
+
+    for (final entry in v1Items) {
+      if (entry.id == null) {
+        skippedCount++;
+        continue;
+      }
+      final entityType = await _fileSystem.entityType(entry.holdingPath);
+      if (entityType == FileSystemEntityType.notFound) {
+        skippedCount++;
+        continue;
+      }
+      final isDirectory = entityType == FileSystemEntityType.directory;
+      final now = _clock().toUtc();
+      final newHoldingPath = await _allocateUniqueHoldingPath(
+        targetDir,
+        _baseName(entry.originalPath),
+        now,
+      );
+
+      final pendingLog = await actionLogRepository.insert(
+        ActionLogEntry(
+          actionType: 'migrate_recovery',
+          targetPath: entry.holdingPath,
+          destinationPath: newHoldingPath,
+          undoData: jsonEncode(<String, Object?>{
+            'trashIndexId': entry.id,
+            'originalPath': entry.originalPath,
+            'legacyHoldingPath': entry.holdingPath,
+            'newHoldingPath': newHoldingPath,
+            'sizeBytes': entry.sizeBytes,
+          }),
+          status: ActionLogStatus.pending,
+          createdAt: now,
+        ),
+      );
+
+      var moved = false;
+      try {
+        await _moveFileSafely(
+          sourcePath: entry.holdingPath,
+          destinationPath: newHoldingPath,
+          destinationDir: targetDir,
+          expectedBytes: entry.sizeBytes,
+          isDirectory: isDirectory,
+        );
+        moved = true;
+        await _writeTrashInfoIfNeeded(
+          holdingPath: newHoldingPath,
+          originalPath: entry.originalPath,
+          deletedAt: entry.deletedAt,
+        );
+        await trashIndexRepository.updateHoldingPath(entry.id!, newHoldingPath);
+        await actionLogRepository.updateStatus(
+          pendingLog.id!,
+          ActionLogStatus.applied,
+        );
+        migratedCount++;
+        migratedBytes += entry.sizeBytes;
+      } catch (_) {
+        if (moved) {
+          await _bestEffortDeleteTrashInfo(newHoldingPath);
+          await _bestEffortRollbackMove(
+            fromPath: newHoldingPath,
+            toPath: entry.holdingPath,
+            destinationDir: _parentDirectory(entry.holdingPath),
+            expectedBytes: entry.sizeBytes,
+            isDirectory: isDirectory,
+          );
+        }
+        await actionLogRepository.updateStatus(
+          pendingLog.id!,
+          ActionLogStatus.failed,
+        );
+        failedCount++;
+      }
+    }
+
+    _v1MigrationChecked = true;
+    return RecoveryMigrationResult(
+      migratedCount: migratedCount,
+      skippedCount: skippedCount,
+      failedCount: failedCount,
+      migratedBytes: migratedBytes,
+    );
+  }
+
+  @override
+  Future<RecoverySpaceSummary> getRecoveryStats({
+    int potentialSavingsBytes = 0,
+  }) async {
+    final active = await listActive();
+    var heldBytes = 0;
+    for (final entry in active) {
+      heldBytes += entry.sizeBytes;
+    }
+    final freedBytes = await getActuallyRecoveredBytes();
+    return RecoverySpaceSummary(
+      potentialSavingsBytes: potentialSavingsBytes,
+      heldInRecoveryBytes: heldBytes,
+      actuallyRecoveredBytes: freedBytes,
+      activeItemCount: active.length,
+    );
+  }
+
+  @override
+  Future<int> getActuallyRecoveredBytes() async {
+    final entries = await actionLogRepository.getRecent(
+      limit: 5000,
+      status: ActionLogStatus.applied,
+    );
+    var freedBytes = 0;
+    for (final entry in entries) {
+      if (!_permanentFreedActionTypes.contains(entry.actionType)) {
+        continue;
+      }
+      final data = _decodeUndoData(entry.undoData);
+      final bytes = _intField(
+        data,
+        'bytesReclaimed',
+        fallback: _intField(data, 'sizeBytes'),
+      );
+      freedBytes += bytes;
+    }
+    return freedBytes;
+  }
+
+  @override
+  Future<List<RecoveryHistoryItem>> getRecoveryHistory({
+    String query = '',
+    int limit = 200,
+  }) async {
+    await _ensureV1MigratedOnce();
+    final active = await trashIndexRepository.getActive();
+    final activeByHolding = <String, TrashIndexEntry>{
+      for (final entry in active) entry.holdingPath: entry,
+    };
+    final activeByLogId = <int, TrashIndexEntry>{
+      for (final entry in active)
+        if (entry.actionLogId != null) entry.actionLogId!: entry,
+    };
+
+    final logs = await actionLogRepository.getRecent(limit: limit * 2);
+    final normalizedQuery = query.trim().toLowerCase();
+    final items = <RecoveryHistoryItem>[];
+
+    for (final log in logs) {
+      if (!_recoveryHistoryActionTypes.contains(log.actionType)) {
+        continue;
+      }
+      final data = _decodeUndoData(log.undoData);
+      final originalPath = (data['originalPath'] as String?) ??
+          (log.actionType == 'restore' ? log.destinationPath : log.targetPath) ??
+          log.targetPath;
+      final sizeBytes = _intField(
+        data,
+        'sizeBytes',
+        fallback: _intField(data, 'bytesReclaimed'),
+      );
+
+      final activeMatch = (log.id != null ? activeByLogId[log.id!] : null) ??
+          (log.destinationPath != null
+              ? activeByHolding[log.destinationPath!]
+              : null);
+
+      final displayAction = switch (log.actionType) {
+        'trash' => 'Moved to Recovery',
+        'restore' => 'Restored',
+        'purge' => 'Permanently cleared',
+        'migrate_recovery' => 'Migrated from V1 holding',
+        'automation_purge-expired-trash' => 'Auto-cleared expired Recovery',
+        _ => log.actionType,
+      };
+
+      if (normalizedQuery.isNotEmpty) {
+        final haystack =
+            '$originalPath ${log.destinationPath ?? ''} $displayAction ${log.status.storageValue}'
+                .toLowerCase();
+        if (!haystack.contains(normalizedQuery)) {
+          continue;
+        }
+      }
+
+      items.add(
+        RecoveryHistoryItem(
+          id: log.id ?? 0,
+          actionType: log.actionType,
+          displayAction: displayAction,
+          originalPath: originalPath,
+          destinationPath: log.destinationPath,
+          sizeBytes: sizeBytes,
+          timestamp: log.createdAt,
+          status: log.status.storageValue,
+          isRestorable:
+              activeMatch != null && log.status == ActionLogStatus.applied,
+          trashEntry: activeMatch,
+        ),
+      );
+      if (items.length >= limit) {
+        break;
+      }
+    }
+
+    return items;
+  }
+
+  static const Set<String> _permanentFreedActionTypes = <String>{
+    'purge',
+    'automation_purge-expired-trash',
+    'docker_clean',
+    'post_update_cleanup',
+  };
+
+  static const Set<String> _recoveryHistoryActionTypes = <String>{
+    'trash',
+    'restore',
+    'purge',
+    'migrate_recovery',
+    'automation_purge-expired-trash',
+  };
+
+  Future<void> _ensureV1MigratedOnce() async {
+    if (_v1MigrationChecked) {
+      return;
+    }
+    _v1MigrationChecked = true;
+    await migrateV1HoldingItems();
+  }
+
+  Future<String> _allocateSafeRestorePath(String originalPath) async {
+    final parent = _parentDirectory(originalPath);
+    final base = _baseName(originalPath);
+    final dotIndex = base.lastIndexOf('.');
+    final hasExtension = dotIndex > 0;
+    final stem = hasExtension ? base.substring(0, dotIndex) : base;
+    final ext = hasExtension ? base.substring(dotIndex) : '';
+
+    var attempt = 1;
+    while (true) {
+      final suffix = attempt == 1 ? ' (restored)' : ' (restored $attempt)';
+      final candidate = _joinPaths(parent, '$stem$suffix$ext');
+      if (!await _fileSystem.exists(candidate)) {
+        return candidate;
+      }
+      attempt++;
+    }
+  }
+
+  Future<void> _writeTrashInfoIfNeeded({
+    required String holdingPath,
+    required String originalPath,
+    required DateTime deletedAt,
+  }) async {
+    final infoDir = await _trashInfoDirectoryPath;
+    if (infoDir == null) {
+      return;
+    }
+    try {
+      await _fileSystem.ensureDirectory(infoDir);
+      final fileName = _baseName(holdingPath);
+      final infoPath = _joinPaths(infoDir, '$fileName.trashinfo');
+      final encodedPath = _encodeTrashInfoPath(originalPath);
+      final formattedDate = _formatTrashInfoDate(deletedAt);
+      final content =
+          '[Trash Info]\nPath=$encodedPath\nDeletionDate=$formattedDate\n';
+      await _fileSystem.writeString(infoPath, content);
+    } catch (_) {
+      // Never fail a safe move because of auxiliary .trashinfo metadata.
+    }
+  }
+
+  Future<void> _bestEffortDeleteTrashInfo(String holdingPath) async {
+    final infoDir = await _trashInfoDirectoryPath;
+    if (infoDir == null) {
+      return;
+    }
+    try {
+      final fileName = _baseName(holdingPath);
+      final infoPath = _joinPaths(infoDir, '$fileName.trashinfo');
+      if (await _fileSystem.exists(infoPath)) {
+        await _fileSystem.deleteFile(infoPath);
+      }
+    } catch (_) {
+      // Best-effort cleanup only.
+    }
+  }
+
+  String _encodeTrashInfoPath(String path) {
+    final segments = path.split('/');
+    return segments.map(Uri.encodeComponent).join('/');
+  }
+
+  String _formatTrashInfoDate(DateTime dt) {
+    final utc = dt.toUtc();
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '${utc.year.toString().padLeft(4, '0')}-'
+        '${two(utc.month)}-${two(utc.day)}'
+        'T${two(utc.hour)}:${two(utc.minute)}:${two(utc.second)}';
+  }
+
+  Map<String, Object?> _decodeUndoData(String raw) {
+    if (raw.trim().isEmpty) {
+      return const <String, Object?>{};
+    }
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, Object?>) {
+        return decoded;
+      }
+      if (decoded is Map) {
+        return decoded.cast<String, Object?>();
+      }
+    } catch (_) {
+      // Ignore malformed JSON.
+    }
+    return const <String, Object?>{};
+  }
+
+  int _intField(Map<String, Object?> map, String key, {int fallback = 0}) {
+    final value = map[key];
+    if (value is int) {
+      return value;
+    }
+    if (value is num) {
+      return value.toInt();
+    }
+    return fallback;
   }
 
   Future<void> _moveFileSafely({

@@ -4,7 +4,7 @@ import 'package:storage_keeper/app/app.dart';
 import 'package:storage_keeper/core/widgets/widgets.dart';
 
 void main() {
-  testWidgets('StorageKeeperApp renders shell and navigates all 8 destinations', (
+  testWidgets('StorageKeeperApp renders shell and navigates all V2 destinations', (
     WidgetTester tester,
   ) async {
     tester.view.physicalSize = const Size(1280, 720);
@@ -15,13 +15,11 @@ void main() {
     await tester.pumpWidget(const StorageKeeperApp());
 
     final expectedDestinations = [
-      ('Dashboard', 'Storage Overview'),
-      ('Cleanup', 'Ready to scan for safe cleanup items'),
-      ('Media Review', 'Media index not configured'),
-      ('Updates', 'Update service not wired'),
-      ('Automation', 'No automation rules active'),
+      ('Home', 'Held in Recovery'),
+      ('Storage', 'Storage Explorer unavailable'),
+      ('Organise', 'File Inbox unavailable'),
+      ('Maintain', 'Update service not wired'),
       ('Activity', 'Activity log unavailable'),
-      ('Developer', 'Developer service unavailable'),
       ('Settings', 'Preferences unavailable'),
     ];
 
@@ -47,8 +45,8 @@ void main() {
     await tester.pumpWidget(const StorageKeeperApp());
     await tester.pumpAndSettle();
 
-    expect(find.text('Dashboard'), findsWidgets);
-    expect(find.text('Storage Overview'), findsOneWidget);
+    expect(find.text('Home'), findsWidgets);
+    expect(find.text('Held in Recovery'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -64,14 +62,14 @@ void main() {
       const StorageKeeperApp(themeMode: ThemeMode.light),
     );
     await tester.pumpAndSettle();
-    var theme = Theme.of(tester.element(find.text('Storage Overview')));
+    var theme = Theme.of(tester.element(find.text('Held in Recovery')));
     expect(theme.brightness, Brightness.light);
 
     await tester.pumpWidget(
       const StorageKeeperApp(themeMode: ThemeMode.dark),
     );
     await tester.pumpAndSettle();
-    theme = Theme.of(tester.element(find.text('Storage Overview')));
+    theme = Theme.of(tester.element(find.text('Held in Recovery')));
     expect(theme.brightness, Brightness.dark);
   });
 

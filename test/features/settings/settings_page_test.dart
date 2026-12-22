@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:storage_keeper/core/database/database.dart';
+import 'package:storage_keeper/core/services/learned_filing_preferences_service.dart';
 import 'package:storage_keeper/core/services/notification_service.dart';
 import 'package:storage_keeper/core/services/settings_service.dart';
 import 'package:storage_keeper/core/services/system_tray_service.dart';
@@ -121,5 +122,73 @@ void main() {
     await tester.pumpAndSettle();
     expect(notificationService.testNotificationCalls, 1);
     expect(find.text('Test notification sent.'), findsOneWidget);
+  });
+
+  testWidgets('views, edits, and deletes learned filing preferences in Settings', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final db = AppDatabase.openInMemory();
+    addTearDown(db.close);
+    final settingsService = DefaultSettingsService(SqliteSettingsRepository(db));
+    final prefsRepo = SqliteFilingPreferencesRepository(db);
+    await prefsRepo.recordUsage(
+      FilingPreferenceEntry(
+        pattern: 'screenshot',
+        destinationPath: '/home/user/Pictures/Screenshots',
+        usageCount: 12,
+        lastUsedAt: DateTime.utc(2026, 12, 22),
+        createdAt: DateTime.utc(2026, 12, 22),
+      ),
+    );
+
+    final learnedService = LocalLearnedFilingPreferencesService(
+      preferencesRepository: prefsRepo,
+      settingsService: settingsService,
+    );
+    final controller = SettingsController(
+      notificationService: _FakeNotificationService(),
+      trayService: NoopSystemTrayService(settingsService: settingsService),
+      learnedPreferencesService: learnedService,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: SettingsPage(controller: controller)),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Learned Filing Preferences'), findsOneWidget);
+    expect(find.text('screenshots'), findsOneWidget);
+    expect(
+      find.text('Suggest: /home/user/Pictures/Screenshots'),
+      findsOneWidget,
+    );
+
+    // Edit preference destination.
+    await tester.scrollUntilVisible(
+      find.byTooltip('Edit preference'),
+      200,
+    );
+    await tester.tap(find.byTooltip('Edit preference'));
+    await tester.pumpAndSettle();
+    expect(find.text('Edit Learned Preference'), findsOneWidget);
+
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Destination folder'),
+      '/home/user/Pictures/Captures',
+    );
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(find.text('Suggest: /home/user/Pictures/Captures'), findsOneWidget);
+
+    // Delete preference.
+    await tester.tap(find.byTooltip('Delete preference'));
+    await tester.pumpAndSettle();
+    expect(find.text('No learned preferences yet'), findsOneWidget);
   });
 }

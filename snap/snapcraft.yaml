@@ -1,12 +1,13 @@
 name: storium
 title: Storium
-version: '1.0.0'
-summary: Recoverable storage cleaner, update manager, and media organizer
+version: '2.0.0'
+summary: Clean, organise, and maintain your Ubuntu storage safely
 description: |
-  Storium (storage_keeper) is a local-first Linux desktop application built for
-  Ubuntu that cleans storage safely using a recoverable Safe Trash holding area,
-  manages APT, Snap, Flatpak, and developer toolchain updates, and sorts photos,
-  videos, audio, and documents using swipe review and drag-and-drop workflows.
+  Storium (storage_keeper) is a local-first Ubuntu desktop application built around
+  three clear workflows: Clean, Organise, and Maintain. It surfaces plain-language
+  recommendations on Home, explores disk usage and removes clutter via recoverable
+  Recovery storage, sorts files and media with File Inbox and Swipe Review, and keeps
+  APT, Snap, and Flatpak packages up to date with optional Auto Care.
 
 base: core24
 grade: stable

@@ -3,6 +3,8 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:storage_keeper/core/database/models/trash_index_entry.dart';
+import 'package:storage_keeper/core/database/repositories/protected_locations_repository.dart';
+import 'package:storage_keeper/core/services/protected_location_checker.dart';
 import 'package:storage_keeper/core/services/safe_trash_service.dart';
 import 'package:storage_keeper/core/services/settings_service.dart';
 
@@ -17,6 +19,7 @@ class LocalDuplicateService implements DuplicateService {
   LocalDuplicateService({
     required this.safeTrashService,
     this.settingsService,
+    this.protectedLocationsRepository,
   });
 
   /// Safe Trash service used for recoverable duplicate removal and undo.
@@ -24,6 +27,9 @@ class LocalDuplicateService implements DuplicateService {
 
   /// Optional settings service used to resolve the configured scan root.
   final SettingsService? settingsService;
+
+  /// Optional repository of user-protected locations.
+  final ProtectedLocationsRepository? protectedLocationsRepository;
 
   static const Set<String> _imageExtensions = <String>{
     '.png',
@@ -43,8 +49,17 @@ class LocalDuplicateService implements DuplicateService {
     int similarityPercent = 92,
   }) async {
     final resolvedRoot = await _resolveRootPath(rootPath);
+    final checker = await ProtectedLocationChecker.load(
+      protectedLocationsRepository,
+      settingsService: settingsService,
+    );
+    final userProtectedPaths = checker.userProtectedPaths;
     return Isolate.run(
-      () => _runScanInIsolate(resolvedRoot, similarityPercent),
+      () => _runScanInIsolate(
+        resolvedRoot,
+        similarityPercent,
+        userProtectedPaths,
+      ),
     );
   }
 
@@ -95,8 +110,21 @@ class LocalDuplicateService implements DuplicateService {
     final movedEntries = <TrashIndexEntry>[];
     final failures = <CleanupFailure>[];
     var recoveredBytes = 0;
+    final checker = await ProtectedLocationChecker.load(
+      protectedLocationsRepository,
+      settingsService: settingsService,
+    );
 
     for (final path in paths) {
+      final protectedMatch = checker.check(
+        path,
+      );
+      if (protectedMatch != null) {
+        failures.add(
+          CleanupFailure(path: path, reason: protectedMatch.reason),
+        );
+        continue;
+      }
       try {
         final entry = await safeTrashService.moveToHolding(path);
         movedEntries.add(entry);
@@ -155,8 +183,10 @@ class LocalDuplicateService implements DuplicateService {
   static Future<DuplicateScanResult> _runScanInIsolate(
     String rootPath,
     int similarityPercent,
+    List<String> userProtectedPaths,
   ) async {
     final stopwatch = Stopwatch()..start();
+    final checker = ProtectedLocationChecker(userProtectedPaths);
     final rootDir = Directory(rootPath);
     if (!await rootDir.exists()) {
       stopwatch.stop();
@@ -180,7 +210,10 @@ class LocalDuplicateService implements DuplicateService {
 
     while (dirQueue.isNotEmpty) {
       final currentDir = dirQueue.removeLast();
-      if (_shouldSkipPath(currentDir.path)) {
+      if (_shouldSkipPath(currentDir.path) ||
+          checker.isProtected(
+            currentDir.path,
+          )) {
         continue;
       }
       List<FileSystemEntity> entities;
@@ -190,7 +223,10 @@ class LocalDuplicateService implements DuplicateService {
         continue;
       }
       for (final entity in entities) {
-        if (_shouldSkipPath(entity.path)) {
+        if (_shouldSkipPath(entity.path) ||
+            checker.isProtected(
+              entity.path,
+            )) {
           continue;
         }
         if (entity is Directory) {
@@ -357,6 +393,7 @@ class LocalDuplicateService implements DuplicateService {
                   sizeBytes: f.sizeBytes,
                   modifiedAt: f.modifiedAt,
                   isImage: f.isImage,
+                  isEditedHint: f.isImage && _isEditedPhotoPath(f.path),
                 ),
               )
               .toList(),
@@ -368,6 +405,7 @@ class LocalDuplicateService implements DuplicateService {
             items: scored,
             suggestedKeepPath: scored.first.path,
             similarityPercent: 100,
+            keepExplanation: scored.first.keepReason,
           ),
         );
       }
@@ -548,9 +586,11 @@ class LocalDuplicateService implements DuplicateService {
                 width: m.photo.width,
                 height: m.photo.height,
                 similarityToAnchor: m.similarity,
+                isEditedHint: _isEditedPhotoPath(m.photo.path),
               ),
             )
             .toList(),
+        kind: DuplicateKind.similarPhoto,
       );
 
       final minSim = ranked
@@ -564,6 +604,7 @@ class LocalDuplicateService implements DuplicateService {
           items: ranked,
           suggestedKeepPath: ranked.first.path,
           similarityPercent: minSim,
+          keepExplanation: ranked.first.keepReason,
         ),
       );
     }
@@ -575,7 +616,12 @@ class LocalDuplicateService implements DuplicateService {
   }
 
   /// Ranks copies by: 1) highest quality, 2) best location, 3) oldest date.
-  static List<DuplicateItem> _rankCopies(List<DuplicateItem> items) {
+  ///
+  /// Never penalizes edited photos relative to originals.
+  static List<DuplicateItem> _rankCopies(
+    List<DuplicateItem> items, {
+    DuplicateKind kind = DuplicateKind.exact,
+  }) {
     final sorted = List<DuplicateItem>.from(items);
     sorted.sort((a, b) {
       final px = b.pixelCount.compareTo(a.pixelCount);
@@ -590,24 +636,32 @@ class LocalDuplicateService implements DuplicateService {
     });
 
     final best = sorted.first;
+    final hasEdited = sorted.any((item) => item.isEditedHint);
     final reasons = <String>[];
     if (best.pixelCount > 0 &&
         sorted.skip(1).any((other) => best.pixelCount > other.pixelCount)) {
       reasons.add('Highest quality (${best.resolutionLabel})');
     } else if (sorted.skip(1).any((other) => best.sizeBytes > other.sizeBytes)) {
-      reasons.add('Largest file');
+      reasons.add('Largest file size');
     }
     final bestLoc = _locationScore(best.path);
     if (sorted.skip(1).any((other) => bestLoc > _locationScore(other.path))) {
-      reasons.add('Best location');
+      reasons.add('Stored in a better folder');
     }
     if (sorted.skip(1).any(
       (other) => best.modifiedAt.isBefore(other.modifiedAt),
     )) {
       reasons.add('Oldest date');
     }
-    final keepReason =
-        reasons.isEmpty ? 'Primary copy' : reasons.join(' • ');
+    if (kind == DuplicateKind.similarPhoto && hasEdited) {
+      reasons.add('Edited version present — compare both before deciding');
+    }
+
+    final keepReason = reasons.isEmpty
+        ? (kind == DuplicateKind.exact
+              ? 'Identical files — either copy is fine to keep'
+              : 'Similar quality — compare side by side')
+        : reasons.join(' • ');
 
     return <DuplicateItem>[
       DuplicateItem(
@@ -621,9 +675,24 @@ class LocalDuplicateService implements DuplicateService {
         height: best.height,
         similarityToAnchor: best.similarityToAnchor,
         keepReason: keepReason,
+        isEditedHint: best.isEditedHint,
       ),
       ...sorted.skip(1),
     ];
+  }
+
+  static bool _isEditedPhotoPath(String path) {
+    final lower = path.toLowerCase();
+    final fileName = _baseName(lower);
+    if (lower.contains('/edited/') ||
+        lower.contains('/lightroom/') ||
+        lower.contains('/darktable/') ||
+        lower.contains('/gimp/')) {
+      return true;
+    }
+    return RegExp(
+      r'([_\-. ]edit(ed)?|crop(ped)?|filter(ed)?|retouch(ed)?|enhanced?)(\.[^.]+)?$',
+    ).hasMatch(fileName);
   }
 
   static int _locationScore(String path) {

@@ -80,6 +80,10 @@ class _FaultInjectingFileSystem implements SafeTrashFileSystem {
   Future<void> deleteDirectory(String path) => _inner.deleteDirectory(path);
 
   @override
+  Future<void> writeString(String path, String contents) =>
+      _inner.writeString(path, contents);
+
+  @override
   Future<void> rename(String sourcePath, String destinationPath) {
     final error = renameError;
     if (error != null && !sourcePath.contains('.staging.')) {
@@ -105,6 +109,13 @@ class _FailingInsertTrashIndexRepository implements TrashIndexRepository {
 
   @override
   Future<void> deleteById(int id) => _inner.deleteById(id);
+
+  @override
+  Future<int> getTotalActiveBytes() => _inner.getTotalActiveBytes();
+
+  @override
+  Future<void> updateHoldingPath(int id, String newHoldingPath) =>
+      _inner.updateHoldingPath(id, newHoldingPath);
 
   @override
   Future<List<TrashIndexEntry>> getActive() => _inner.getActive();

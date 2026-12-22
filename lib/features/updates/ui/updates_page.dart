@@ -19,11 +19,23 @@ class UpdatesPage extends StatefulWidget {
   /// Creates the [UpdatesPage].
   const UpdatesPage({
     this.controller,
+    this.isMaintainMode = false,
+    this.showDeveloperToolchains = false,
     super.key,
   });
 
   /// Optional controller managing update checks and filters.
   final UpdatesController? controller;
+
+  /// Whether to render the simplified V2 Maintain experience (one unified
+  /// list for System, Snap, and Flatpak without developer toolchains or
+  /// admin cleanup clutter).
+  final bool isMaintainMode;
+
+  /// Whether developer toolchain updates (`UpdateSource.developer`) are shown.
+  ///
+  /// Defaults to `false` so developer toolchain updates stay in Labs.
+  final bool showDeveloperToolchains;
 
   @override
   State<UpdatesPage> createState() => _UpdatesPageState();
@@ -69,7 +81,14 @@ class _UpdatesPageState extends State<UpdatesPage> {
         final theme = Theme.of(context);
         final colorScheme = theme.colorScheme;
         final snapshot = controller.snapshot;
-        final filtered = controller.filteredUpdates;
+        final maintain = widget.isMaintainMode;
+        final hideDevToolchains = maintain || !widget.showDeveloperToolchains;
+        final visibleAll = hideDevToolchains
+            ? controller.maintainUpdates
+            : (snapshot?.updates ?? const <PendingUpdate>[]);
+        final filtered = hideDevToolchains
+            ? controller.filteredMaintainUpdates
+            : controller.filteredUpdates;
         final busy = controller.isInstalling || controller.isRunningCleanup;
         final showProgressCard = busy ||
             controller.lastInstallResult != null ||
@@ -89,22 +108,29 @@ class _UpdatesPageState extends State<UpdatesPage> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     _HeaderRow(
+                      isMaintainMode: maintain,
                       lastCheckedAt: controller.lastCheckedAt,
                       isChecking: controller.isChecking,
                       isBackgroundChecking: controller.isBackgroundChecking,
                       isBusy: busy,
-                      pendingCount: snapshot?.totalCount ?? 0,
+                      pendingCount: visibleAll.length,
                       selectedCount: controller.selectedUpdates.length,
                       historyCount: controller.history.length,
                       onCheckNow: () => unawaited(controller.checkNow()),
                       onInstallSelected: () =>
                           unawaited(controller.installSelected()),
-                      onInstallAll: () => unawaited(controller.installAll()),
-                      onOpenCleanup: () =>
-                          unawaited(controller.scanPostUpdateCleanup()),
+                      onInstallAll: () => unawaited(
+                        maintain
+                            ? controller.installAllMaintainUpdates()
+                            : controller.installAll(),
+                      ),
+                      onOpenCleanup: maintain
+                          ? null
+                          : () => unawaited(controller.scanPostUpdateCleanup()),
                       onOpenHistory: () => _showHistoryDialog(
                         context,
                         controller.history,
+                        isMaintainMode: maintain,
                       ),
                     ),
                     if (controller.isChecking) ...[
@@ -125,7 +151,6 @@ class _UpdatesPageState extends State<UpdatesPage> {
                     if (controller.errorMessage != null) ...[
                       const SizedBox(height: AppSpacing.md),
                       AppCard(
-                        padding: const EdgeInsets.all(AppSpacing.md),
                         child: Row(
                           children: [
                             Icon(Icons.error_outline, color: colorScheme.error),
@@ -169,15 +194,28 @@ class _UpdatesPageState extends State<UpdatesPage> {
                       ),
                     ],
                     const SizedBox(height: AppSpacing.lg),
-                    UpdateSummaryStrip(snapshot: snapshot),
+                    UpdateSummaryStrip(
+                      snapshot: snapshot,
+                      includeDeveloper: !maintain,
+                    ),
                     if (snapshot != null) ...[
                       const SizedBox(height: AppSpacing.md),
-                      SourceStatusBanner(snapshot: snapshot),
+                      SourceStatusBanner(
+                        snapshot: snapshot,
+                        includeDeveloper: !maintain,
+                      ),
+                    ],
+                    if (maintain) ...[
+                      const SizedBox(height: AppSpacing.md),
+                      const _HonestRevertNotice(),
                     ],
                     const SizedBox(height: AppSpacing.md),
                     _FilterBar(
                       controller: controller,
                       searchController: _searchController,
+                      isMaintainMode: maintain,
+                      showDeveloperToolchains:
+                          widget.showDeveloperToolchains && !maintain,
                     ),
                     if (filtered.isNotEmpty) ...[
                       const SizedBox(height: AppSpacing.sm),
@@ -204,8 +242,10 @@ class _UpdatesPageState extends State<UpdatesPage> {
                 context,
                 controller,
                 snapshot,
+                visibleAll,
                 filtered,
                 busy,
+                maintain,
               ),
             ),
           ],
@@ -216,11 +256,15 @@ class _UpdatesPageState extends State<UpdatesPage> {
 
   Future<void> _showHistoryDialog(
     BuildContext context,
-    List<UpdateHistoryEntry> entries,
-  ) {
+    List<UpdateHistoryEntry> entries, {
+    bool isMaintainMode = false,
+  }) {
     return showDialog<void>(
       context: context,
-      builder: (_) => UpdateHistoryDialog(entries: entries),
+      builder: (_) => UpdateHistoryDialog(
+        entries: entries,
+        title: isMaintainMode ? 'Update history' : 'Update & Cleanup History',
+      ),
     );
   }
 
@@ -228,8 +272,10 @@ class _UpdatesPageState extends State<UpdatesPage> {
     BuildContext context,
     UpdatesController controller,
     UpdateCheckSnapshot? snapshot,
+    List<PendingUpdate> visibleAll,
     List<PendingUpdate> filtered,
     bool busy,
+    bool maintain,
   ) {
     if (snapshot == null && controller.isChecking) {
       return const SliverToBoxAdapter(
@@ -252,22 +298,23 @@ class _UpdatesPageState extends State<UpdatesPage> {
             title: 'No update check run yet',
             description:
                 'Check for pending System, Snap, and Flatpak updates.',
-            actionLabel: 'Check for Updates',
+            actionLabel: 'Check for updates',
             onAction: () => unawaited(controller.checkNow()),
           ),
         ),
       );
     }
 
-    if (snapshot.updates.isEmpty) {
+    if (visibleAll.isEmpty) {
       return SliverToBoxAdapter(
         child: AppCard(
           child: EmptyState(
             icon: Icons.verified_outlined,
             title: 'Everything is up to date',
-            description:
-                'No pending updates were found across your available package managers.',
-            actionLabel: 'Check Again',
+            description: maintain
+                ? 'No pending updates were found across System (APT), Snap, and Flatpak.'
+                : 'No pending updates were found across your available package managers.',
+            actionLabel: 'Check again',
             onAction: () => unawaited(controller.checkNow()),
           ),
         ),
@@ -281,8 +328,8 @@ class _UpdatesPageState extends State<UpdatesPage> {
             icon: Icons.filter_list_off_outlined,
             title: 'No updates match your filters',
             description:
-                'Try clearing the search query or source/security filters to see all ${snapshot.totalCount} pending updates.',
-            actionLabel: 'Clear Filters',
+                'Try clearing the search query or filters to see all ${visibleAll.length} pending updates.',
+            actionLabel: 'Clear filters',
             onAction: () {
               _searchController.clear();
               controller.clearFilters();
@@ -337,6 +384,7 @@ class _UpdatesPageState extends State<UpdatesPage> {
 
 class _HeaderRow extends StatelessWidget {
   const _HeaderRow({
+    required this.isMaintainMode,
     required this.lastCheckedAt,
     required this.isChecking,
     required this.isBackgroundChecking,
@@ -351,6 +399,7 @@ class _HeaderRow extends StatelessWidget {
     required this.onOpenHistory,
   });
 
+  final bool isMaintainMode;
   final DateTime? lastCheckedAt;
   final bool isChecking;
   final bool isBackgroundChecking;
@@ -361,7 +410,7 @@ class _HeaderRow extends StatelessWidget {
   final VoidCallback onCheckNow;
   final VoidCallback onInstallSelected;
   final VoidCallback onInstallAll;
-  final VoidCallback onOpenCleanup;
+  final VoidCallback? onOpenCleanup;
   final VoidCallback onOpenHistory;
 
   @override
@@ -381,10 +430,15 @@ class _HeaderRow extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('Updates', style: theme.textTheme.headlineMedium),
+              Text(
+                isMaintainMode ? 'Maintain' : 'Updates',
+                style: theme.textTheme.headlineMedium,
+              ),
               const SizedBox(height: AppSpacing.xs),
               Text(
-                'System, Snap, Flatpak & developer toolchains · Last checked: $checkedLabel',
+                isMaintainMode
+                    ? 'System packages, Snap, and Flatpak · Last checked: $checkedLabel'
+                    : 'System, Snap, Flatpak & developer toolchains · Last checked: $checkedLabel',
                 style: theme.textTheme.bodyMedium?.copyWith(
                   color: colorScheme.onSurfaceVariant,
                 ),
@@ -397,11 +451,12 @@ class _HeaderRow extends StatelessWidget {
           runSpacing: AppSpacing.sm,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            OutlinedButton.icon(
-              onPressed: isBusy ? null : onOpenCleanup,
-              icon: const Icon(Icons.cleaning_services_outlined, size: 18),
-              label: const Text('System Cleanup'),
-            ),
+            if (onOpenCleanup != null)
+              OutlinedButton.icon(
+                onPressed: isBusy ? null : onOpenCleanup,
+                icon: const Icon(Icons.cleaning_services_outlined, size: 18),
+                label: const Text('System Cleanup'),
+              ),
             OutlinedButton.icon(
               onPressed: onOpenHistory,
               icon: const Icon(Icons.history, size: 18),
@@ -415,17 +470,23 @@ class _HeaderRow extends StatelessWidget {
               label: Text(
                 isChecking
                     ? (isBackgroundChecking ? 'Refreshing…' : 'Checking…')
-                    : 'Check for Updates',
+                    : (isMaintainMode
+                        ? 'Check for updates'
+                        : 'Check for Updates'),
               ),
             ),
             if (selectedCount > 0)
               FilledButton.tonalIcon(
                 onPressed: isBusy ? null : onInstallSelected,
                 icon: const Icon(Icons.download_done_outlined, size: 18),
-                label: Text('Install Selected ($selectedCount)'),
+                label: Text(
+                  isMaintainMode
+                      ? 'Update selected ($selectedCount)'
+                      : 'Install Selected ($selectedCount)',
+                ),
               ),
             PrimaryButton(
-              label: 'Install All',
+              label: isMaintainMode ? 'Update all' : 'Install All',
               icon: Icons.system_update_alt_outlined,
               isLoading: isBusy,
               onPressed: pendingCount == 0 || isBusy ? null : onInstallAll,
@@ -463,10 +524,14 @@ class _FilterBar extends StatelessWidget {
   const _FilterBar({
     required this.controller,
     required this.searchController,
+    required this.isMaintainMode,
+    required this.showDeveloperToolchains,
   });
 
   final UpdatesController controller;
   final TextEditingController searchController;
+  final bool isMaintainMode;
+  final bool showDeveloperToolchains;
 
   @override
   Widget build(BuildContext context) {
@@ -495,18 +560,20 @@ class _FilterBar extends StatelessWidget {
           selected: controller.sourceFilter == UpdateSource.flatpak,
           onSelected: (_) => controller.setSourceFilter(UpdateSource.flatpak),
         ),
-        ChoiceChip(
-          label: const Text('Dev Toolchains'),
-          selected: controller.sourceFilter == UpdateSource.developer,
-          onSelected: (_) => controller.setSourceFilter(UpdateSource.developer),
-        ),
+        if (showDeveloperToolchains)
+          ChoiceChip(
+            label: const Text('Dev Toolchains'),
+            selected: controller.sourceFilter == UpdateSource.developer,
+            onSelected: (_) =>
+                controller.setSourceFilter(UpdateSource.developer),
+          ),
         FilterChip(
-          label: const Text('Security only'),
+          label: Text(isMaintainMode ? 'Security updates' : 'Security only'),
           selected: controller.securityOnly,
           onSelected: controller.setSecurityOnly,
         ),
         FilterChip(
-          label: const Text('Restart required'),
+          label: Text(isMaintainMode ? 'Restart needed' : 'Restart required'),
           selected: controller.restartOnly,
           onSelected: controller.setRestartOnly,
         ),
@@ -522,6 +589,7 @@ class _FilterBar extends StatelessWidget {
               suffixIcon: controller.searchQuery.isEmpty
                   ? null
                   : IconButton(
+                      tooltip: 'Clear search',
                       icon: const Icon(Icons.clear, size: 16),
                       onPressed: () {
                         searchController.clear();
@@ -578,6 +646,51 @@ class _SelectionBar extends StatelessWidget {
             child: const Text('Clear'),
           ),
       ],
+    );
+  }
+}
+
+class _HonestRevertNotice extends StatelessWidget {
+  const _HonestRevertNotice();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.md,
+        vertical: AppSpacing.sm + 2,
+      ),
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(AppSpacing.controlRadius),
+        border: Border.all(color: colorScheme.outlineVariant),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            Icons.info_outline,
+            size: 18,
+            color: colorScheme.onSurfaceVariant,
+          ),
+          const SizedBox(width: AppSpacing.sm),
+          Expanded(
+            child: Text(
+              'Updates use Ubuntu\'s built-in package tools and standard '
+              'password prompt. Rollback is not automatic: Snap keeps the '
+              'previous version (snap revert <name>), while System (APT) and '
+              'Flatpak updates cannot be reverted automatically.',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

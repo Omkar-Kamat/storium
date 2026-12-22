@@ -85,6 +85,10 @@ class _ActivityPageState extends State<ActivityPage> {
                 DeveloperWeeklyReportCard(report: report.developerReport),
                 const SizedBox(height: AppSpacing.lg),
               ],
+              if (controller.autoCareHistory.isNotEmpty) ...[
+                _AutoCareHistoryCard(items: controller.autoCareHistory),
+                const SizedBox(height: AppSpacing.md),
+              ],
               if (controller.statusMessage != null) ...[
                 _FeedbackBanner(
                   message: controller.statusMessage!,
@@ -333,6 +337,63 @@ class _FeedbackBanner extends StatelessWidget {
             icon: const Icon(Icons.close, size: 18),
             tooltip: 'Dismiss',
           ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AutoCareHistoryCard extends StatelessWidget {
+  const _AutoCareHistoryCard({required this.items});
+
+  final List<ActivityItem> items;
+
+  String _formatDate(DateTime utc) {
+    final local = utc.toLocal();
+    final month = local.month.toString().padLeft(2, '0');
+    final day = local.day.toString().padLeft(2, '0');
+    final hour = local.hour.toString().padLeft(2, '0');
+    final minute = local.minute.toString().padLeft(2, '0');
+    return '${local.year}-$month-$day $hour:$minute';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return AppCard(
+      title: 'Auto Care history',
+      subtitle: 'Recent background checks and safe maintenance runs.',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final item in items)
+            Padding(
+              padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    Icons.auto_awesome_outlined,
+                    size: 16,
+                    color: theme.colorScheme.primary,
+                  ),
+                  const SizedBox(width: AppSpacing.xs),
+                  Expanded(
+                    child: Text(
+                      item.subtitle,
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.sm),
+                  Text(
+                    _formatDate(item.createdAt),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
         ],
       ),
     );

@@ -9,22 +9,37 @@ class UpdateSummaryStrip extends StatelessWidget {
   /// Creates an [UpdateSummaryStrip].
   const UpdateSummaryStrip({
     required this.snapshot,
+    this.includeDeveloper = true,
     super.key,
   });
 
   /// Snapshot used to compute summary counts and download size.
   final UpdateCheckSnapshot? snapshot;
 
+  /// Whether developer toolchain updates are included in the summary counts.
+  final bool includeDeveloper;
+
   @override
   Widget build(BuildContext context) {
     final current = snapshot;
-    final total = current?.totalCount ?? 0;
-    final security = current?.securityCount ?? 0;
-    final restart = current?.restartCount ?? 0;
+    final updates = current == null
+        ? const <PendingUpdate>[]
+        : includeDeveloper
+            ? current.updates
+            : current.updates
+                .where((u) => u.source != UpdateSource.developer)
+                .toList(growable: false);
+    final total = updates.length;
+    final security = updates.where((u) => u.isSecurity).length;
+    final restart = updates.where((u) => u.requiresRestart).length;
+    final knownBytes = updates.fold<int>(
+      0,
+      (sum, u) => sum + (u.sizeBytes ?? 0),
+    );
     final totalSize = current == null
         ? '—'
-        : current.totalKnownSizeBytes > 0
-            ? ByteFormatter.format(current.totalKnownSizeBytes)
+        : knownBytes > 0
+            ? ByteFormatter.format(knownBytes)
             : (total == 0 ? '0 B' : 'Unknown');
 
     return Row(
@@ -33,7 +48,9 @@ class UpdateSummaryStrip extends StatelessWidget {
           child: StatTile(
             label: 'Pending Updates',
             value: current == null ? '—' : '$total',
-            subtitle: 'System, Snap, Flatpak & Dev',
+            subtitle: includeDeveloper
+                ? 'System, Snap, Flatpak & Dev'
+                : 'System, Snap & Flatpak',
             icon: Icons.system_update_alt_outlined,
           ),
         ),

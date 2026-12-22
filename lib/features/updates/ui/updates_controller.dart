@@ -149,8 +149,33 @@ class UpdatesController extends ChangeNotifier {
   /// Updates matching all active filters and search query.
   List<PendingUpdate> get filteredUpdates {
     final all = _snapshot?.updates ?? const <PendingUpdate>[];
+    return _applyFilters(all);
+  }
+
+  /// Pending System (APT), Snap, and Flatpak updates (excludes dev toolchains).
+  List<PendingUpdate> get maintainUpdates {
+    final all = _snapshot?.updates ?? const <PendingUpdate>[];
+    return all
+        .where((update) => update.source != UpdateSource.developer)
+        .toList(growable: false);
+  }
+
+  /// Pending developer toolchain updates (only shown in Labs).
+  List<PendingUpdate> get developerUpdates {
+    final all = _snapshot?.updates ?? const <PendingUpdate>[];
+    return all
+        .where((update) => update.source == UpdateSource.developer)
+        .toList(growable: false);
+  }
+
+  /// Maintain updates matching all active filters and search query.
+  List<PendingUpdate> get filteredMaintainUpdates {
+    return _applyFilters(maintainUpdates);
+  }
+
+  List<PendingUpdate> _applyFilters(List<PendingUpdate> updates) {
     final query = _searchQuery.trim().toLowerCase();
-    return all.where((update) {
+    return updates.where((update) {
       if (_sourceFilter != null && update.source != _sourceFilter) {
         return false;
       }
@@ -364,6 +389,16 @@ class UpdatesController extends ChangeNotifier {
   /// Installs all pending updates in the current snapshot.
   Future<void> installAll() {
     return _install(_snapshot?.updates ?? const <PendingUpdate>[]);
+  }
+
+  /// Installs all pending System, Snap, and Flatpak updates (excludes dev toolchains).
+  Future<void> installAllMaintainUpdates() {
+    return _install(maintainUpdates);
+  }
+
+  /// Installs all pending developer toolchain updates (Labs only).
+  Future<void> installDeveloperToolchains() {
+    return _install(developerUpdates);
   }
 
   /// Retries the most recent failed or cancelled update installation.

@@ -4,7 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:storage_keeper/app/app.dart';
-import 'package:storage_keeper/app/shell/app_destination.dart';
+import 'package:storage_keeper/app/shell/v2_destination.dart';
 import 'package:storage_keeper/core/theme/app_theme.dart';
 
 double _linearize(double channel) {
@@ -68,10 +68,41 @@ void main() {
           greaterThanOrEqualTo(4.5),
           reason: 'onError vs error in ${cs.brightness}',
         );
+        expect(
+          _contrastRatio(cs.primary, cs.surface),
+          greaterThanOrEqualTo(4.5),
+          reason: 'primary vs surface in ${cs.brightness}',
+        );
+        expect(
+          _contrastRatio(cs.error, cs.surface),
+          greaterThanOrEqualTo(4.5),
+          reason: 'error vs surface in ${cs.brightness}',
+        );
+        expect(
+          _contrastRatio(cs.onSurfaceVariant, cs.secondaryContainer),
+          greaterThanOrEqualTo(4.5),
+          reason: 'onSurfaceVariant vs secondaryContainer in ${cs.brightness}',
+        );
+        final warning = cs.brightness == Brightness.light
+            ? AppTheme.warningLight
+            : AppTheme.warningDark;
+        final positive = cs.brightness == Brightness.light
+            ? AppTheme.positiveLight
+            : AppTheme.positiveDark;
+        expect(
+          _contrastRatio(warning, theme.scaffoldBackgroundColor),
+          greaterThanOrEqualTo(4.5),
+          reason: 'warning vs scaffoldBackground in ${cs.brightness}',
+        );
+        expect(
+          _contrastRatio(positive, theme.scaffoldBackgroundColor),
+          greaterThanOrEqualTo(4.5),
+          reason: 'positive vs scaffoldBackground in ${cs.brightness}',
+        );
       }
     });
 
-    testWidgets('supports Alt+1..8 keyboard navigation across destinations', (
+    testWidgets('supports Alt+1..6 keyboard navigation across destinations', (
       tester,
     ) async {
       tester.view.physicalSize = const Size(1280, 800);
@@ -81,23 +112,23 @@ void main() {
       await tester.pumpWidget(const StorageKeeperApp());
       await tester.pumpAndSettle();
 
-      // Press Alt+2 to jump to Cleanup.
+      // Press Alt+2 to jump to Storage.
       await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
       await tester.sendKeyDownEvent(LogicalKeyboardKey.digit2);
       await tester.sendKeyUpEvent(LogicalKeyboardKey.digit2);
       await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
       await tester.pumpAndSettle();
 
-      expect(find.text(AppDestination.cleanup.label), findsWidgets);
+      expect(find.text(V2Destination.storage.label), findsWidgets);
 
-      // Press Alt+8 to jump to Settings.
+      // Press Alt+6 to jump to Settings.
       await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
-      await tester.sendKeyDownEvent(LogicalKeyboardKey.digit8);
-      await tester.sendKeyUpEvent(LogicalKeyboardKey.digit8);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.digit6);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.digit6);
       await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
       await tester.pumpAndSettle();
 
-      expect(find.text(AppDestination.settings.label), findsWidgets);
+      expect(find.text(V2Destination.settings.label), findsWidgets);
     });
 
     testWidgets('renders shell without overflow at 2.0x text scale', (
@@ -116,6 +147,39 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(tester.takeException(), isNull);
+
+      for (final key in [
+        LogicalKeyboardKey.digit2,
+        LogicalKeyboardKey.digit3,
+        LogicalKeyboardKey.digit4,
+        LogicalKeyboardKey.digit5,
+        LogicalKeyboardKey.digit6,
+      ]) {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+        await tester.sendKeyDownEvent(key);
+        await tester.sendKeyUpEvent(key);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      }
+    });
+
+    testWidgets('exposes screen reader semantics on sidebar search trigger', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final semantics = tester.ensureSemantics();
+      await tester.pumpWidget(const StorageKeeperApp());
+      await tester.pumpAndSettle();
+
+      expect(
+        find.bySemanticsLabel('Open command palette and universal search'),
+        findsOneWidget,
+      );
+      semantics.dispose();
     });
   });
 }

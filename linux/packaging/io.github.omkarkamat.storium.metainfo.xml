@@ -2,23 +2,22 @@
 <component type="desktop-application">
   <id>io.github.omkarkamat.storium</id>
   <name>Storium</name>
-  <summary>Recoverable storage cleaner, update manager, and media organizer for Ubuntu</summary>
+  <summary>Clean, organise, and maintain your Ubuntu storage safely</summary>
   <metadata_license>MIT</metadata_license>
   <project_license>MIT</project_license>
   <description>
     <p>
-      Storium is a local-first Linux desktop application built for Ubuntu that helps you reclaim disk space safely, keep system and developer toolchains up to date, and organize photos, videos, audio, and documents.
+      Storium is a local-first Linux desktop application built for Ubuntu around three clear workflows: Clean, Organise, and Maintain.
     </p>
     <p>
-      Every destructive action is recoverable via Safe Trash with configurable retention, logged in a local SQLite action log, and undoable.
+      Every destructive action moves files to Recovery first, is recorded in Recent activity, and supports one-click Undo. Nothing is ever sent off your computer.
     </p>
     <ul>
-      <li>Storage Dashboard with background-isolate scanning and category breakdown</li>
-      <li>Safe Junk Cleaner, Biggest &amp; Forgotten Files finder, and Duplicate &amp; Similar Photo detector</li>
-      <li>Tinder-style Media Swipe Review with video/audio playback and drag-and-drop Folder Targets</li>
-      <li>Unified APT, Snap, Flatpak, and Developer Toolchain update manager with pkexec authentication</li>
-      <li>Developer Repository dashboard, regenerable cache cleaner, Git housekeeping, and dependency manager</li>
-      <li>User-level systemd automation, headless CLI mode, desktop notifications, and system tray</li>
+      <li>Home &amp; Attention Feed surfacing plain-language recommendations for clutter, files to sort, and updates</li>
+      <li>Storage Explorer with instant startup, Storage Timeline, Smart Cleanup, Best Copy photo comparison, and Project Hibernation</li>
+      <li>Organise with File Inbox, Tinder-style Swipe Review, drag-and-drop Folder Targets, and learned filing suggestions</li>
+      <li>Maintain for APT, Snap, and Flatpak updates with pkexec authentication, Recovery management, and optional Auto Care</li>
+      <li>Ctrl+K Fast Navigation, Places (favourite folders &amp; protected locations), external drive support, and hidden Developer Labs</li>
     </ul>
   </description>
   <launchable type="desktop-id">storage_keeper.desktop</launchable>
@@ -32,6 +31,11 @@
   </provides>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="2.0.0" date="2026-12-22">
+      <description>
+        <p>Storium 2.0.0: redesigned around Clean, Organise, and Maintain with Home Attention Feed, Storage Explorer, Smart Cleanup, Best Copy, File Inbox, Recovery, Auto Care, Fast Navigation (Ctrl+K), and hidden Developer Labs.</p>
+      </description>
+    </release>
     <release version="1.0.0" date="2026-12-22">
       <description>
         <p>Initial 1.0.0 release of Storium for Ubuntu desktop.</p>

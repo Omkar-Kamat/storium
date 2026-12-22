@@ -42,6 +42,27 @@ class AppDataPathResolver {
     return Directory(_joinPaths(Directory.current.path, '.$appDirectoryName'));
   }
 
+  /// Returns the user's standard FreeDesktop Trash directory on Linux.
+  ///
+  /// Uses `$XDG_DATA_HOME/Trash` when set and non-empty, otherwise falls back
+  /// to `$HOME/.local/share/Trash`.
+  Directory resolveUserTrashDirectory() {
+    final env = environment ?? Platform.environment;
+    final xdgDataHome = env['XDG_DATA_HOME']?.trim();
+    if (xdgDataHome != null && xdgDataHome.isNotEmpty) {
+      return Directory(_joinPaths(xdgDataHome, 'Trash'));
+    }
+
+    final home = env['HOME']?.trim();
+    if (home != null && home.isNotEmpty) {
+      return Directory(
+        _joinPaths(_joinPaths(_joinPaths(home, '.local'), 'share'), 'Trash'),
+      );
+    }
+
+    return Directory(_joinPaths(Directory.current.path, '.Trash'));
+  }
+
   /// Returns the full path to the SQLite database file, creating the parent
   /// directory if it does not already exist.
   String resolveDatabasePath({bool ensureDirectoryExists = true}) {

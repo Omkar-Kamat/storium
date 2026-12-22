@@ -249,6 +249,7 @@ class DeveloperCleanResult {
     required this.failures,
     this.executedDockerCommands = const <String>[],
     this.retentionDaysUsed,
+    this.hibernatedProjects = const <HibernatedProjectRecord>[],
   });
 
   /// Number of artifacts/caches cleaned.
@@ -268,4 +269,223 @@ class DeveloperCleanResult {
 
   /// Retention days applied to [trashedEntries].
   final int? retentionDaysUsed;
+
+  /// Projects hibernated during this operation, with restoration commands.
+  final List<HibernatedProjectRecord> hibernatedProjects;
+}
+
+/// A command that restores dependencies or build outputs after hibernation.
+class RestorationCommand {
+  /// Creates a [RestorationCommand].
+  const RestorationCommand({
+    required this.id,
+    required this.displayCommand,
+    required this.description,
+    this.executable,
+    this.args = const <String>[],
+  });
+
+  /// Reconstructs a [RestorationCommand] from JSON.
+  factory RestorationCommand.fromJson(Map<String, Object?> json) {
+    final rawArgs = json['args'] as List<Object?>? ?? const <Object?>[];
+    return RestorationCommand(
+      id: json['id'] as String? ?? '',
+      displayCommand: json['displayCommand'] as String? ?? '',
+      description: json['description'] as String? ?? '',
+      executable: json['executable'] as String?,
+      args: rawArgs.whereType<String>().toList(growable: false),
+    );
+  }
+
+  /// Stable identifier for deduplicating commands within a project.
+  final String id;
+
+  /// Human-readable command string (e.g. `flutter pub get`).
+  final String displayCommand;
+
+  /// Plain-language description of what this command restores.
+  final String description;
+
+  /// Executable name when directly runnable by Storium, or `null` for manual
+  /// or multi-step shell instructions.
+  final String? executable;
+
+  /// Arguments passed to [executable].
+  final List<String> args;
+
+  /// Whether Storium can run this command directly with user approval.
+  bool get isSupported => executable != null && executable!.trim().isNotEmpty;
+
+  /// Serializes this command to JSON.
+  Map<String, Object?> toJson() => <String, Object?>{
+        'id': id,
+        'displayCommand': displayCommand,
+        'description': description,
+        'executable': executable,
+        'args': args,
+      };
+}
+
+/// Persisted record of a hibernated project and its restoration commands.
+class HibernatedProjectRecord {
+  /// Creates a [HibernatedProjectRecord].
+  const HibernatedProjectRecord({
+    required this.repoPath,
+    required this.repoName,
+    required this.projectType,
+    required this.hibernatedAt,
+    required this.freedBytes,
+    required this.removedDirNames,
+    required this.restorationCommands,
+  });
+
+  /// Reconstructs a [HibernatedProjectRecord] from JSON.
+  factory HibernatedProjectRecord.fromJson(Map<String, Object?> json) {
+    final typeName = json['projectType'] as String? ?? ProjectType.other.name;
+    final projectType = ProjectType.values.firstWhere(
+      (e) => e.name == typeName,
+      orElse: () => ProjectType.other,
+    );
+    final rawDirs =
+        json['removedDirNames'] as List<Object?>? ?? const <Object?>[];
+    final rawCommands =
+        json['restorationCommands'] as List<Object?>? ?? const <Object?>[];
+    final hibernatedMs = json['hibernatedAtMs'] as int? ?? 0;
+
+    return HibernatedProjectRecord(
+      repoPath: json['repoPath'] as String? ?? '',
+      repoName: json['repoName'] as String? ?? '',
+      projectType: projectType,
+      hibernatedAt: DateTime.fromMillisecondsSinceEpoch(
+        hibernatedMs,
+        isUtc: true,
+      ).toLocal(),
+      freedBytes: json['freedBytes'] as int? ?? 0,
+      removedDirNames: rawDirs.whereType<String>().toList(growable: false),
+      restorationCommands: rawCommands
+          .whereType<Map<String, Object?>>()
+          .map(RestorationCommand.fromJson)
+          .toList(growable: false),
+    );
+  }
+
+  /// Absolute path to the project root.
+  final String repoPath;
+
+  /// Display name of the project.
+  final String repoName;
+
+  /// Detected project ecosystem.
+  final ProjectType projectType;
+
+  /// Timestamp when the project was hibernated.
+  final DateTime hibernatedAt;
+
+  /// Total bytes moved to Recovery during hibernation.
+  final int freedBytes;
+
+  /// Verified regenerable directory names moved to Recovery.
+  final List<String> removedDirNames;
+
+  /// Commands to restore dependencies or build outputs.
+  final List<RestorationCommand> restorationCommands;
+
+  /// Serializes this record to JSON.
+  Map<String, Object?> toJson() => <String, Object?>{
+        'repoPath': repoPath,
+        'repoName': repoName,
+        'projectType': projectType.name,
+        'hibernatedAtMs': hibernatedAt.toUtc().millisecondsSinceEpoch,
+        'freedBytes': freedBytes,
+        'removedDirNames': removedDirNames,
+        'restorationCommands':
+            restorationCommands.map((c) => c.toJson()).toList(growable: false),
+      };
+}
+
+/// Project-level summary for Project Hibernation.
+class HibernationProjectSummary {
+  /// Creates a [HibernationProjectSummary].
+  const HibernationProjectSummary({
+    required this.repo,
+    required this.artifacts,
+    required this.lastActivity,
+    required this.totalSizeBytes,
+    required this.recoverableBytes,
+    required this.hasUncommittedChanges,
+    required this.gitStatusWarnings,
+    required this.restorationCommands,
+    this.hibernatedRecord,
+  });
+
+  /// Owning repository metadata.
+  final GitRepoInfo repo;
+
+  /// Verified regenerable artifacts inside this project.
+  final List<ProjectArtifact> artifacts;
+
+  /// Latest activity timestamp (commit or artifact modification).
+  final DateTime? lastActivity;
+
+  /// Total size of the project on disk in bytes.
+  final int totalSizeBytes;
+
+  /// Total size of verified regenerable items in bytes.
+  final int recoverableBytes;
+
+  /// Whether the project has uncommitted or untracked changes.
+  final bool hasUncommittedChanges;
+
+  /// Basic Git status awareness warnings (uncommitted, unpushed, behind).
+  final List<String> gitStatusWarnings;
+
+  /// Restoration commands for this project's regenerable items.
+  final List<RestorationCommand> restorationCommands;
+
+  /// Latest hibernation record for this project, if previously hibernated.
+  final HibernatedProjectRecord? hibernatedRecord;
+
+  /// Whether this project has been inactive for at least [days].
+  bool isInactive({required int days, DateTime? now}) {
+    final activity = lastActivity;
+    if (activity == null) {
+      return false;
+    }
+    final cutoff = (now ?? DateTime.now()).subtract(Duration(days: days));
+    return activity.isBefore(cutoff);
+  }
+}
+
+/// Result of running a supported restoration command in a hibernated project.
+class RestorationRunResult {
+  /// Creates a [RestorationRunResult].
+  const RestorationRunResult({
+    required this.projectPath,
+    required this.command,
+    required this.exitCode,
+    required this.stdout,
+    required this.stderr,
+    this.missingTool = false,
+  });
+
+  /// Project root directory where the command ran.
+  final String projectPath;
+
+  /// Command that was executed.
+  final RestorationCommand command;
+
+  /// Process exit code (`-1` when the tool was missing or timed out).
+  final int exitCode;
+
+  /// Captured standard output.
+  final String stdout;
+
+  /// Captured standard error.
+  final String stderr;
+
+  /// Whether the required CLI executable could not be found on `PATH`.
+  final bool missingTool;
+
+  /// Whether the command completed successfully.
+  bool get succeeded => exitCode == 0 && !missingTool;
 }

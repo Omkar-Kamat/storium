@@ -349,3 +349,328 @@ lib/
   - Highlighted V1 data-loss risks and all places assuming `SafeTrashService.moveToHolding` frees disk space (`recoveredBytes`, `spaceSavedBytes`, `freedBytes`, `bytesReclaimed`, `spaceRecoveredBytes`, and missing Recovery manual purge UI).
   - Proposed an 8-step V2 execution order with rough effort estimates.
 - **Next:** Prompt 2 (V2 branch, rules and feature flags).
+
+## V2 Entry 2 — 2026-12-22 (V2 Preparation, Feature Flags & Glossary)
+
+- **Status:** Prepared the repository for the Version 2 upgrade on `release/2.0`:
+  - **Git Tag & Long-Lived Branch:** Tagged `develop` (`be91320`) as `v1.0-final` and created long-lived branch `release/2.0` from `main` (`31928e1`, which carries `v1.0.0` and `docs/V2_AUDIT.md`). All V2 feature branches start from `release/2.0`.
+  - **Feature-Flag Service (`lib/core/services/feature_flag_service.dart`):** Added `FeatureFlagService` / `DefaultFeatureFlagService` and `V2FeatureFlag` (`newHome`, `newStorage`, `fileInbox`, `recovery`, `autoCare`, `hibernation`, `labs`) backed by `SettingsService` (all defaulting to `false` so V1 and V2 screens can coexist during migration), with unit tests in `test/core/services/feature_flag_service_test.dart`.
+  - **V2 Principles (`GEMINI.md` & `.agents/rules/project-rules.md`):** Added the V2 product & design principles (fewer screens, recommendations over tools, plain language, local only, safe by default, nothing deleted without approval) and documented `release/2.0` as the base branch for V2 feature branches.
+  - **Plain-Language Glossary (`docs/GLOSSARY.md`):** Added plain wording rules and V1-to-V2 terminology mappings (e.g., *Similar photos* instead of *perceptual hash match*, *Clean unused build files* instead of *purge obsolete artifacts*, *Recovery* vs *Freed on disk*).
+  - **Verification:** `flutter analyze` (0 issues) and `flutter test -j 2` (181 tests passing).
+- **Next:** Prompt 3 (database migration).
+
+## V2 Entry 3 — 2026-12-22 (V2 Database Migration & Recovery)
+
+- **Status:** Extended the local SQLite database to schema version `3` (`AppDatabaseSchema`, `AppDatabase`, `DatabaseBackupManager`, `DatabaseMigrationException`) on branch `feature/v2-database-migration`, preserving all V1 (`v1` and `v2`) records without data loss:
+  - **Versioned Migrations & Pre-Migration Backup:** `AppDatabase.openAtPath` checkpoints WAL and creates a versioned pre-migration backup (`<dbPath>.v<fromVersion>.<timestamp>.bak`) before running transactional `v0 -> v1 -> v2 -> v3` migrations.
+  - **Migration Error Screen & Restore (`DatabaseMigrationErrorApp`, `DatabaseMigrationErrorScreen`):** Wired into `lib/main.dart` so any startup migration failure presents a plain-language recovery screen with one-click **Restore Backup**, **Try Again**, and expandable technical details.
+  - **New V2 Schema Tables (v3) & Repositories (`lib/core/database/models/`, `lib/core/database/repositories/`):**
+    - `recommendations`: `id`, `type`, `title`, `description`, `target_path`, `size_bytes`, `priority`, `status`, `snoozed_until`, `created_at`, `updated_at` (`SqliteRecommendationsRepository`)
+    - `ignored_items`: `id`, `path`, `item_type`, `reason`, `ignored_at` (`SqliteIgnoredItemsRepository`)
+    - `scan_snapshots`: `id`, `folder_path`, `snapshot_date`, `total_bytes`, `file_count`, `category_breakdown_json`, `created_at` (`SqliteScanSnapshotsRepository`, lightweight daily folder totals only)
+    - `inbox_items`: `id`, `path` (unique), `source`, `name`, `media_type`, `size_bytes`, `modified_at`, `detected_at`, `review_status`, `reviewed_at`, `review_action`, `suggested_destination` (`SqliteInboxItemsRepository`)
+    - `reviewed_markers`: `path` (PK), `marker_type`, `decision`, `reviewed_at` (`SqliteReviewedMarkersRepository`)
+    - `filing_preferences`: `id`, `pattern`, `pattern_type`, `destination_path`, `usage_count`, `last_used_at`, `created_at` (`SqliteFilingPreferencesRepository`)
+    - `protected_locations`: `path` (PK), `label`, `reason`, `is_system_default`, `created_at` (`SqliteProtectedLocationsRepository`)
+    - `favourite_folders`: `path` (PK), `label`, `sort_order`, `date_subfolder_mode`, `created_at` (`SqliteFavouriteFoldersRepository`)
+    - `auto_care_settings`: `key` (PK), `is_enabled`, `schedule`, `config_json`, `last_run_at`, `updated_at` (`SqliteAutoCareSettingsRepository`)
+  - **Tests & Verification:** Added `test/core/database/v2_migration_test.dart` (verifying `v1 -> v3` and `v2 -> v3` sample database migrations with zero record loss, pre-migration backup creation, rollback & restore on simulated failure, and CRUD for all 9 V2 repositories) and `test/app/database_migration_error_screen_test.dart`. Verified `flutter analyze` (0 issues) and `flutter test -j 2` (192 tests passing).
+- **Next:** Prompt 4 (navigation).
+
+## V2 Entry 4 — 2026-12-22 (V2 Navigation Shell)
+
+- **Status:** Replaced the V1 navigation with the V2 navigation structure behind `V2FeatureFlag.newNavigation` (`v2_flag_new_navigation`, defaulting to `false` so V1 remains intact) on branch `feature/v2-navigation`:
+  - **V2 Sidebar & Destinations (`V2Destination`, `V2Sidebar`, `AppShell`):** Primary destinations (`Home`, `Storage`, `Organise`, `Maintain`) in the main list and footer destinations (`Activity`, `Settings`) pinned at the bottom, plus a hidden `Labs` area (`LabsPage`) reachable from `Settings` (`Open Labs`), `Alt+Shift+L`, or pinned to the footer when `V2FeatureFlag.labs` is enabled.
+  - **Keyboard Shortcuts & Last Visited Destination:** Added `Alt+1..6` (plus `Alt+7` when `Labs` is pinned and `Alt+Shift+L` anytime) with `Focus(autofocus: true)` in `AppShell`, and persisted/restored the last visited V2 destination via `SettingsService` (`v2_last_destination`), falling back to `Home` if `Labs` is hidden.
+  - **Old Screen to New Destination Mapping:**
+
+| Old V1 Screen | V2 Destination / Area | Temporary Target / Notes |
+| --- | --- | --- |
+| `Dashboard` (`DashboardPage`) | **Home** (Primary) | Points to `DashboardPage` |
+| `Cleanup` (`CleanupPage`) | **Storage** (Primary) | Points to `CleanupPage` |
+| `Media Review` (`MediaReviewPage`) | **Organise** (Primary) | Points to `MediaReviewPage` |
+| `Updates` (`UpdatesPage`) | **Maintain** (Primary) | Points to `UpdatesPage` |
+| `Activity` (`ActivityPage`) | **Activity** (Footer) | Points to `ActivityPage` |
+| `Settings` (`SettingsPage`) | **Settings** (Footer) | Points to `SettingsPage` (with `Open Labs` entry) |
+| `Automation` (`AutomationPage`) | **Labs** (Hidden) | Hosted inside `LabsPage` (`Automation` tab) during transition |
+| `Developer` (`DeveloperPage`) | **Labs** (Hidden) | Hosted inside `LabsPage` (`Developer` tab) during transition |
+
+  - **Verification:** `flutter analyze` (0 issues), `flutter test -j 2` (all 199 tests passing, including `test/app/shell/v2_navigation_test.dart`), and `flutter build linux --debug` verified.
+- **Next:** Prompt 5 (design refresh).
+
+## V2 Entry 5 — 2026-12-22 (V2 Design System Refresh)
+
+- **Status:** Refreshed the design system, shared desktop widgets, and plain-language UI copy on branch `feature/v2-design-refresh`:
+  - **Calm Native Desktop Theme & Tokens (`lib/core/theme/app_theme.dart`, `lib/core/theme/app_spacing.dart`):** Neutral light (`#F6F7F9`) and dark (`#12151A`) surfaces, single calm accent (`#2B6CB0`), muted error/warning tones (`#B03A3A` meeting WCAG AA contrast), tighter desktop radii (`10`/`8`) and row heights (`48`), subtle `160ms` `easeOutCubic` motion tokens, compact typography scale (`headlineMedium` 20px), and native-styled dialog, popup menu, snackbar, checkbox, input, tooltip, and scrollbar themes.
+  - **Shared Desktop Widgets (`lib/core/widgets/`):** Updated `AppCard`, `EmptyState`, and `V2Sidebar`/`_SidebarItem` for compact desktop proportions, and added `RecommendationCard`, `StatRow` (`StatRowItem`), `FileRow`, `SelectableListView`, `AppConfirmDialog` (`showAppConfirmDialog`), `showAppToast` (with Undo), and `AppContextMenuRegion` (`showAppContextMenu`, `AppContextMenuItem`) exported via `widgets.dart`.
+  - **Plain-Language Glossary & Zero Gamification:** Rewrote visible UI copy across Dashboard, Cleanup, Duplicates, Media Review, Activity, and Automation to use `docs/GLOSSARY.md` terms (*Recovery*, *Moved to Recovery (still on disk)*, *Preview only (no changes)*, *Similar photos*, *Clean unused build files*), removed `"disk health"` wording and bright red summary chips, and confirmed zero streaks/rewards/health scores.
+  - **Verification & Previews:** Added `test/core/widgets/v2_widgets_test.dart` and `test/core/widgets/design_refresh_preview_test.dart` (rendering light & dark theme previews in `test/core/widgets/goldens/v2_design_{light,dark}.png`); verified `flutter analyze` (0 issues), `flutter test -j 2` (all 204 tests passing), and `flutter build linux --debug`.
+- **Phase Status:** Phase A is complete.
+- **Next:** Prompt 6 (recommendation engine).
+
+## V2 Entry 6 — 2026-12-22 (Attention Feed Recommendation Engine)
+
+- **Status:** Built the offline, pure-Dart recommendation engine behind the Attention Feed (no UI yet) on branch `feature/v2-recommendation-engine`:
+  - **Domain Contracts & Models (`lib/features/dashboard/domain/recommendation_models.dart`, `recommendation_provider.dart`, `attention_feed_engine.dart`):** Defined `RecommendationProvider` (`source`, `getRecommendations`), `AttentionFeedEngine` (`refresh`, `getActiveFeed`, `decide`), `RecommendationCandidate`, `RecommendationItem`, `RecommendationAction`, `RecommendationUrgency`, `RecommendationStatus`, and `RecommendationDecision` (`review`, `remindLater`, `ignore`).
+  - **Deterministic Offline Ranking (`lib/features/dashboard/data/recommendation_ranker.dart`):** `RecommendationRanker` scores and sorts candidates deterministically using urgency (`critical > high > medium > low`) combined with bounded logarithmic size and item-count benefit and deterministic tie-breaking, without any AI model or network calls.
+  - **Persistent Decisions (`lib/features/dashboard/data/default_attention_feed_engine.dart`):** `DefaultAttentionFeedEngine` persists state in `RecommendationsRepository` and `IgnoredItemsRepository`, isolates provider failures, wakes snoozed (`remindLater`) recommendations once `now >= snoozedUntil`, keeps ignored recommendations hidden across refreshes and restarts unless their `materialSignature` changes, and cleans up resolved stale items.
+  - **Feature Providers (`lib/features/dashboard/data/providers/`):** Added concrete providers for all five feature areas: `CleanupRecommendationProvider`, `DuplicatesRecommendationProvider`, `DownloadsRecommendationProvider`, `UpdatesRecommendationProvider`, and `ProjectsRecommendationProvider`.
+  - **Verification:** Added `test/features/dashboard/recommendation_ranker_test.dart`, `test/features/dashboard/attention_feed_engine_test.dart`, and `test/features/dashboard/feature_recommendation_providers_test.dart`; verified `flutter analyze` (0 issues) and `flutter test -j 2` (all 219 tests passing).
+- **Next:** Prompt 7 (Home screen).
+
+## V2 Entry 7 — 2026-12-22 (V2 Home Screen & Attention Feed)
+
+- **Status:** Built the new V2 Home screen (`HomePage`, `HomeController`) on branch `feature/v2-home-screen`, wired behind `V2FeatureFlag.newHome` in `AppShell`, `StorageKeeperApp`, and `lib/main.dart`:
+  - **Calm Overview & Summary Strip (`HomeController`, `HomePage`, `StatRow`):** Displays a time-appropriate calm greeting (`Good morning` / `Good afternoon` / `Good evening`), **Available storage**, **Potential savings**, and **Updates** status, plus a fixed-size header slot that refreshes in the background without clearing cards or making the screen jump.
+  - **Attention Feed (`RecommendationCard`, `DefaultAttentionFeedEngine`):** Renders up to 4 ranked recommendation cards from the five offline providers (`CleanupRecommendationProvider`, `DuplicatesRecommendationProvider`, `DownloadsRecommendationProvider`, `UpdatesRecommendationProvider`, `ProjectsRecommendationProvider`), each supporting **Review**, **Remind me later**, and **Ignore**.
+  - **Friendly Empty State & Quiet Footer:** Shows `EmptyState` (`Nothing needs your attention`) when the feed is clear, and a quiet footer line (`Auto Care is active · Personal files are protected` / `Auto Care is paused · Personal files are protected`).
+  - **V1 Feature Connections (`AppShell._openRecommendation`):** Connects `Review` actions to existing V1 screens and sub-tabs (`Storage` / `CleanupTab.duplicates`, `Organise` / `MediaReviewSection.downloadsInbox`, `Maintain` / security filter, and `Labs`).
+  - **Verification:** Added `test/features/dashboard/home_controller_test.dart` and `test/features/dashboard/home_page_test.dart`; verified `flutter analyze` (0 issues), `flutter test -j 2` (all 227 tests passing), and `flutter build linux --debug`.
+- **Phase Status:** Phase B is complete.
+- **Next:** Prompt 8 (incremental scanning).
+
+## V2 Entry 8 — 2026-12-22 (Incremental Scanner, Folder Watching & Snapshots)
+
+- **Status:** Upgraded the background storage scanner (`IsolateStorageScanner`, `LocalFolderWatcher`, `ProtectedLocationFilter`, `ScanCheckpoint`, `StreamingSnapshotAccumulator`, `DashboardController`) on branch `feature/v2-incremental-scanner`, wired to `SqliteScanSnapshotsRepository` and `SqliteProtectedLocationsRepository` in `lib/main.dart`:
+  - **Incremental Scanning & Folder Watching:** Scans only changed/new/deleted files using cached file modification timestamps + sizes and `LocalFolderWatcher` (`inotify` per-directory watch tracking dirty directories with automatic overflow fallback to an mtime walk), plus a `forceFullRescan` option on `StorageScanner.startScan`.
+  - **Pause, Resume, Cancel & Mid-Scan Survival:** Added `pause()`, `resume()`, `isPaused`, and `cancel()` on `StorageScanSession` and `DashboardController`, and persisted streaming `ScanCheckpoint` state (`dashboard_scan_checkpoint`) + SQLite batches so interrupted scans resume from where they left off after app restart.
+  - **Lightweight Daily Snapshots:** `StreamingSnapshotAccumulator` computes category and top-level folder totals in O(categories + top-level folders) memory and persists lightweight daily rows to `scan_snapshots` (`ScanSnapshotsRepository`) without ever storing file copies.
+  - **Low Memory & Protected Locations:** Streams worker results in 1,000-record batches, aggregates/loads `scan_cache` in 5,000-row pages (`SqliteScanCacheRepository.getPage`, `deleteByPaths`, `deleteByPrefix`), and skips default Linux system paths (`/proc`, `/sys`, `/dev`, `/run`, `/snap`, `/boot`, `/lost+found`) plus user-configured `ProtectedLocationsRepository` entries.
+  - **100,000-File Sandbox & Suite Verification:** Tested against `~/StorageKeeperSandbox` at 100,000 files (`full=2063ms`, `watchZero=307ms`, `mtimeInc=1404ms` with 10 changed files, `maxRssFull=179.0MB`, `maxRssInc=208.3MB`, `10` lightweight snapshot rows saved; sandbox reset cleanly afterwards). Verified `flutter analyze` (0 issues) and `flutter test -j 2` (all 232 tests passing).
+- **Next:** Prompt 9 (Storage Explorer).
+
+## V2 Entry 9 — 2026-12-22 (Unified Storage Explorer)
+
+- **Status:** Built the unified V2 Storage destination (`StorageExplorerPage`, `StorageExplorerController`, `StorageCategoryOverviewBar`, `ExplorerPreviewPanel`, `QuickLookDialog`, `LocalStorageExplorerService`, `StorageExplorerService`, and `storage_explorer_models.dart`) on branch `feature/v2-storage-explorer`, wired behind `V2FeatureFlag.newStorage` in `AppShell`, `StorageKeeperApp`, and `lib/main.dart`:
+  - **Visual Category Overview & Drill-Down:** Interactive proportional stacked bar (`StorageCategoryOverviewBar`) and clickable category filter chips showing usage across `StorageCategory` values, with smooth drill-down from drive root -> folder -> file and clickable breadcrumb navigation.
+  - **Search, Sort & Fast Virtualization:** Subtree search (`searchQuery`), sorting by `Size`, `Age`, `Type`, and `Name` (ascending/descending), and an in-memory parent/ancestor folder index built from paginated `scan_cache` queries (`5,000`-row pages) paired with a fixed-extent virtualized `ListView.builder`, verified with 20,000+ UI rows and 25,000 service rows.
+  - **Inline Preview & Space Quick Look:** Side inspector (`ExplorerPreviewPanel`) for selected files (image bytes up to 5 MiB and UTF-8 text snippets up to 16 KiB) plus a `Space`-key modal `QuickLookDialog` (`Escape` / `Space` to close).
+  - **Right-Click Context Actions (`AppContextMenuRegion`):** `Show in folder` (`xdg-open --`), `Add to protected locations` / `Remove from protected locations` (persisted via `ProtectedLocationsRepository` and blocking `Move to Recovery`), and confirmation-gated `Move to Recovery` via `SafeTrashService` with `Undo` toast.
+  - **Verification:** Added `test/features/storage/local_storage_explorer_service_test.dart` and `test/features/storage/storage_explorer_page_test.dart`; verified `flutter analyze` (0 issues), `flutter test -j 2` (all 242 tests passing), and `flutter build linux --debug`.
+- **Next:** Prompt 10 (Storage Timeline).
+
+## V2 Entry 10 — 2026-12-22 (Storage Timeline — "Where did my free space go?")
+
+- **Status:** Built the Storage Timeline view (`StorageTimelineView`, `StorageTimelineController`, `LocalStorageTimelineService`, `StorageTimelineService`, and `storage_timeline_models.dart`) on branch `feature/v2-storage-timeline`, integrated into `StorageExplorerPage` (`Where space went` mode) and wired through `AppShell`, `StorageKeeperApp`, and `lib/main.dart`:
+  - **7, 30 & 90-Day Snapshot Comparisons:** Extended `ScanSnapshotsRepository` (`getDistinctDates`, `getInDateRange`) so `LocalStorageTimelineService` compares saved daily snapshots in `scan_snapshots` across 7, 30, and 90 days (handling partial windows clearly when fewer days are recorded), showing net growth or shrinkage and a daily total trend chart.
+  - **Category & Folder Breakdowns Linked to Explorer:** Breaks down net change by `StorageCategory` and by top-level folder with friendly group labels (*Development projects*, *Videos*, *Downloads*, *Photos & images*, *Audio & music*, *Documents*, *Other files*); clicking any folder contributor switches to Explorer navigated directly to that folder (`StorageExplorerController.navigateTo`), and clicking a category filters Explorer to that category.
+  - **Friendly Insufficient-History Handling & Auto-Recording:** When fewer than two snapshot dates exist (`none` or `singleSnapshot`), displays a plain-language empty state (`Not enough history yet` / `Recording started`) and automatically starts recording the first baseline snapshot via `dashboardController.startScan`.
+  - **Verification:** Added `test/features/storage/local_storage_timeline_service_test.dart` and `test/features/storage/storage_timeline_view_test.dart`; verified `flutter analyze` (0 issues), `flutter test -j 2` (all 247 tests passing), and `flutter build linux --debug`.
+- **Next:** Prompt 11 (Smart Cleanup).
+
+## V2 Entry 11 — 2026-12-22 (Smart Cleanup in Storage)
+
+- **Status:** Replaced the separate cleanup, large files, old files, and duplicates tools with one unified **Smart Cleanup** view (`SmartCleanupView`, `SmartCleanupController`, `LocalSmartCleanupService`, `SmartCleanupService`, and `smart_cleanup_models.dart`) inside `StorageExplorerPage` (`StorageViewMode.smartCleanup`) on branch `feature/v2-smart-cleanup`, wired into `AppShell`, `StorageKeeperApp`, and `lib/main.dart`:
+  - **Three Safety Groups (`SmartCleanupGroup`):**
+    - **Regenerable:** Verified user caches (`CleanupService`) and project build outputs (`ArtifactCatalog`), with a one-click **Preview & Clean** flow that shows exact items/sizes before moving to `SafeTrashService` and offering Undo.
+    - **Needs review:** Exact duplicates and similar photos (`DuplicateService`), old downloads, and large files requiring explicit user approval before moving to Recovery.
+    - **Protected:** Source code files, `.git` metadata, user-configured `ProtectedLocationsRepository` folders, and system paths (`ProtectedLocationFilter`), excluded by default and non-selectable.
+  - **Inline Filters & Honest Last-Opened Handling:** Turned `Caches & build output`, `Large files`, `Old files`, `Duplicates`, and `Protected` into inline `FilterChip` filters with search and sorting (`Size`, `Last opened`, `Name`). Uses `FileStat.accessed` where reliably distinct from `modified`, never treats a recently opened file as unused solely because its modified date is old, and displays an explicit **`Unsure when last opened`** badge and note when `atime` is uncertain (`relatime` / cache-only).
+  - **Recommendation Engine Integration (`SmartCleanupRecommendationProvider`):** Feeds `Regenerable` and `Needs review` groups into `DefaultAttentionFeedEngine` with deep links (`AppShell._openRecommendation`) directly to `StorageViewMode.smartCleanup` and the corresponding group/filter, while never recommending `Protected` items.
+  - **Verification:** Added `test/features/storage/local_smart_cleanup_service_test.dart`, `test/features/dashboard/smart_cleanup_recommendation_provider_test.dart`, and `test/features/storage/smart_cleanup_view_test.dart`; verified `flutter analyze` (0 issues), `flutter test -j 2` (all 250 tests passing), and `flutter build linux --debug`.
+- **Next:** Prompt 12 (Recovery).
+
+## V2 Entry 12 — 2026-12-22 (Recovery Center & Honest Space Accounting)
+
+- **Status:** Upgraded V1 Safe Trash into **Recovery** and fixed disk-space accounting across the app on branch `feature/v2-recovery`, wired into `StorageExplorerPage` (`StorageViewMode.recovery` behind `V2FeatureFlag.recovery`), `HomeController`/`HomePage`, `AppShell`, `StorageKeeperApp`, `LocalActivityService`/`WeeklyReportCard`, and `lib/main.dart`:
+  - **Three Separate Space Numbers Everywhere (`RecoverySpaceSummary`):** Clearly separates **Could be recovered** (`potentialSavingsBytes`), **Held in Recovery** (`heldInRecoveryBytes`, still occupying disk space), and **Actually freed** (`actuallyRecoveredBytes`, permanently cleared on disk) across `RecoveryView`, `StorageExplorerPage`, `HomePage`, and `WeeklyReportCard`. Fixed `LocalActivityService.getWeeklyReport` so `trash` and `automation_safe-junk-cleanup` moves never count as freed disk space until permanently cleared (`purge`, `automation_purge-expired-trash`, `docker_clean`, `post_update_cleanup`).
+  - **Standard Linux Trash + Own Index & Log (`DefaultSafeTrashService`, `AppDataPathResolver.resolveUserTrashDirectory`):** Stores trashed items in `$XDG_DATA_HOME/Trash/files` (or `~/.local/share/Trash/files`) with FreeDesktop `.trashinfo` metadata (`Path=` percent-encoded + `DeletionDate=`) while keeping `trash_index` and `action_log` as our authoritative restore index and history, cleaning up `.trashinfo` on restore or purge.
+  - **V1 Holding-Area Migration (`migrateV1HoldingItems`):** Automatically and idempotently migrates active V1 `<appDataDir>/holding` items into standard Linux Trash (`Trash/files` + `.trashinfo`), updates `trash_index.holding_path` (`SqliteTrashIndexRepository.updateHoldingPath`), and logs `migrate_recovery` in `action_log`.
+  - **Batch Restore, Safe Rename, Searchable History & Configurable Retention (`RecoveryController`, `RecoveryView`):** Supports multi-select batch restore (`restoreBatch` with `RestoreConflictStrategy.autoRename` creating `name (restored).ext` when the original name is taken), searchable Recovery history (`getRecoveryHistory`), original-location display, configurable retention (`7`–`90` days), and explicit-confirmation-gated permanent clearing (`purgeSelected(..., userConfirmed: true)` and `emptyRecovery(userConfirmed: true)` throwing `SafeTrashErrorCode.confirmationRequired` otherwise).
+  - **Verification & Safety Audit:** Added `test/core/services/recovery_service_test.dart` and `test/features/storage/recovery_view_test.dart` and updated accounting assertions in `local_activity_service_test.dart`, `developer_weekly_report_test.dart`, and `home_page_test.dart`. Ran **Safety Auditor** (**PASS**), `flutter analyze` (0 issues), `flutter test -j 2 --no-pub` (all 256 tests passing), and `flutter build linux --debug`.
+- **Phase Status:** Phase C is complete.
+- **Next:** Prompt 13 (File Inbox).
+
+## V2 Entry 13 — 2026-12-22 (Unified File Inbox)
+
+- **Status:** Built the unified V2 **File Inbox** (`FileInboxPage`, `FileInboxController`, `FileInboxRow`, `FileInboxAudioPlayer`, `FileInboxFoldersDialog`, `LocalFileInboxService`, `FileInboxService`, and `file_inbox_models.dart`) on branch `feature/v2-file-inbox`, wired behind `V2FeatureFlag.fileInbox` in `AppShell` (`V2Destination.organise`), `StorageKeeperApp`, and `lib/main.dart`:
+  - **Unified Discovery Across Chosen Folders:** Background-isolate scanner (`Isolate.run`) discovers files waiting to be organised across user-selected folders (`file_inbox_watched_folders` in `SettingsService`, migrating from `media_included_folders` or defaulting to `~/Downloads`), classifying photos, videos, audio, documents, archives, and other files while skipping hidden files and `ProtectedLocationFilter` / `ProtectedLocationsRepository` paths.
+  - **Filter Chips, Counts, Sort & Search:** Displays filter chips with live counts (`All`, `Photos`, `Videos`, `Files`), search by name or folder, and sorting by `Newest`, `Largest`, or `Type`.
+  - **Keep-in-Place Reviewed Markers & Re-Review:** Keeping a file where it is marks it reviewed in `inbox_items` (`SqliteInboxItemsRepository`) and `reviewed_markers` (`SqliteReviewedMarkersRepository`) so it does not reappear on rescan unless its size or modification timestamp changes on disk or the user clicks `Review kept (N)` (`requestAnotherReview`). Supports `Undo` and confirmation-gated `Move to Recovery` (`SafeTrashService`).
+  - **Row Details & Retired Audio Screen:** Each row shows file name, source folder label, formatted size, and a small preview (cached photo/video/audio-art thumbnail via `MediaThumbnailGenerator` or category icon). Retired the dedicated audio library screen in V2; audio files appear directly in the inbox with a compact inline `FileInboxAudioPlayer`.
+  - **Verification:** Added `test/features/file_inbox/local_file_inbox_service_test.dart` and `test/features/file_inbox/file_inbox_page_test.dart`; verified `flutter analyze` (0 issues), `flutter test -j 2 --no-pub` (all 261 tests passing), and `flutter build linux --debug`.
+- **Next:** Prompt 14 (Swipe Review 2.0).
+
+## V2 Entry 14 — 2026-12-22 (Desktop Swipe Review 2.0)
+
+- **Status:** Upgraded Swipe Review for desktop reading directly from the unified V2 **File Inbox** (`InboxSwipeReviewPage`, `InboxSwipeReviewController`, `InboxSwipeCardView`, `InboxFolderTargetsPanel`, `InboxReviewTrayPanel`, `InboxFullPreviewDialog`, `InboxMediaPlayerView`, `LocalInboxSwipeReviewService`, `InboxSwipeReviewService`, and `inbox_swipe_review_models.dart`) on branch `feature/v2-swipe-review`, wired into `FileInboxPage`, `AppShell`, `StorageKeeperApp`, and `lib/main.dart`:
+  - **Gestures, Visible Buttons & Full Keyboard Control:** Preserved card drag gestures (left = Remove to tray, right = Keep, down = Later) and added visible desktop action buttons plus keyboard shortcuts (`ArrowLeft` remove, `ArrowRight` keep, `ArrowDown` later, `Z` multi-step undo, `1`–`9` file into favourite folders, `Space` full-size preview, `G` single/grid toggle).
+  - **Favourite Folder Targets & New Folder Option:** Added `InboxFolderTargetsPanel` backed by `FavouriteFoldersRepository` and `SafeFileMover` with `1`–`9` shortcut badges, click-to-file, drag-and-drop filing, and a `New folder` dialog to pick an existing folder or create a new subfolder on disk.
+  - **Resumable Sessions & Multi-Step Undo:** Persists `InboxSwipeSessionState` (`v2_inbox_swipe_session` in `SettingsService`) after decisions, view switches, and tray updates so `FileInboxPage` offers `Resume review (X/Y)` from where the user stopped; replaced single-step undo with an undo stack supporting multi-step reversal across Remove, Keep, Later, and File (single and batch).
+  - **Full-Size Preview & Single/Grid Mode Switch:** Added `InboxFullPreviewDialog` (zoomable `InteractiveViewer` photos, `SwipeMediaPlayer` video/audio, UTF-8/PDF text snippets, and quick Keep/Remove buttons) and a `Single` / `Grid` segmented switch with multi-select batch `Keep selected`, `Remove selected`, and `File selected to…`.
+  - **Review Tray -> Recovery Confirmation:** Removals stage in `InboxReviewTrayPanel` first and move to `SafeTrashService` (Recovery) only after explicit confirmation via `showAppConfirmDialog`.
+  - **Verification:** Added `test/features/file_inbox/local_inbox_swipe_review_service_test.dart` and `test/features/file_inbox/inbox_swipe_review_page_test.dart`; verified `flutter analyze` (0 issues), `flutter test -j 2 --no-pub` (all 268 tests passing), and `flutter build linux --debug`.
+- **Next:** Prompt 15 (Best Copy).
+
+
+## V2 Entry 15 — 2026-12-22 (Best Copy)
+
+- **Status:** Upgraded the duplicate finder into **Best Copy** on branch `feature/v2-best-copy`, integrated across both `SmartCleanupView` (V2 Storage) and `DuplicatesView` (V1 Cleanup):
+  - **Side-by-Side Comparison (`BestCopyGroupCard`, `DuplicateGroupCard`, `SmartCleanupView`):** Groups identical files and similar photos side by side with thumbnails, **Resolution**, **Size**, **Date**, and **Location** (with `Show in folder`), plus a plain-language suggestion explaining why the recommended copy should be kept (`keepExplanation`).
+  - **Edited Photos Protected & Manual Approval Enforced (`LocalDuplicateService`, `DuplicateController`, `SmartCleanupController`):** Never penalizes edited photos (`_isEditedPhotoPath` / `isEditedHint`) relative to originals and flags groups containing edited versions for side-by-side comparison. Similar photos never auto-select any copy for removal and always require explicit manual approval; exact duplicates can be suggested (`Select extra copies` / `Select extra exact copies`) and still require explicit click + Recovery confirmation.
+  - **Recovery Integration:** All removed copies move through `SafeTrashService` (Recovery) with explicit confirmation and Undo support.
+  - **Recommendation Engine Summary (`BestCopySummaryBuilder`, `SmartCleanupRecommendationProvider`, `DuplicatesRecommendationProvider`):** Feeds plain-language summaries such as `"3 versions of one photo"` (or `"3 versions of one photo · N more sets"`) into the Attention Feed.
+  - **Verification:** Added Best Copy unit and widget tests in `test/features/cleanup/duplicates_test.dart`, `test/features/storage/smart_cleanup_view_test.dart`, and `test/features/dashboard/smart_cleanup_recommendation_provider_test.dart`; verified `flutter analyze` (0 issues), `flutter test -j 2 --no-pub` (all 271 tests passing), and `flutter build linux --debug`.
+- **Next:** Prompt 16 (learned filing habits).
+
+## V2 Entry 16 — 2026-12-22 (Learned Filing Preferences)
+
+- **Status:** Replaced the V2 manual rule builder workflow with local **Learned Filing Preferences** (`LocalLearnedFilingPreferencesService`, `LearnedFilingPreferencesService`, `learned_filing_preferences_models.dart`, `LearnedPreferencesCard`, and `SqliteFilingPreferencesRepository.update`) on branch `feature/v2-learned-preferences`, wired into `InboxSwipeReviewPage`, `InboxSwipeReviewController`, `LocalInboxSwipeReviewService`, `SettingsPage`, `SettingsController`, and `lib/main.dart`:
+  - **Local Filing Metadata & Pattern Detection (`LocalLearnedFilingPreferencesService`):** Records each filing decision locally in `SettingsService` (`v2_filing_decision_history`) with file type, extension, source folder, name pattern, and chosen destination—with zero AI models and zero network calls.
+  - **One-Time Pattern Offer (`FilingPreferenceOffer`):** When a clear consistent pattern emerges (e.g., repeated screenshots moved to one folder), surfaces a one-time banner in Swipe Review (`Remember this destination for future screenshots?` with **Remember** and **Not now**); dismissing via **Not now** records the offer key in `v2_filing_prompt_dismissed` so it is never re-offered.
+  - **Confirmation-Gated Suggestions in Swipe Review (`InboxSwipeReviewController`, `InboxSwipeReviewPage`):** Matches incoming items against remembered preferences in `filing_preferences` (keyword > extension > source folder > file type) and displays a suggestion bar (`Suggested: <Folder>`) with an explicit **`Move to <Folder>`** confirmation button—never auto-moving files.
+  - **Settings Management (`LearnedPreferencesCard`, `SettingsPage`, `SettingsController`):** Added a **Learned Filing Preferences** section in Settings to view, edit (match type, pattern, destination folder), and delete remembered preferences.
+  - **Verification:** Added `test/core/services/learned_filing_preferences_service_test.dart` and widget tests in `test/features/file_inbox/inbox_swipe_review_page_test.dart` and `test/features/settings/settings_page_test.dart`; verified `flutter analyze` (0 issues), `flutter test -j 2 --no-pub` (all 276 tests passing), and `flutter build linux --debug`.
+- **Phase Status:** Phase D is complete.
+- **Next:** Prompt 17 (system updates).
+
+## V2 Entry 17 — 2026-12-22 (Simplified Maintain Screen for System Updates)
+
+- **Status:** Simplified the V2 **Maintain** screen (`UpdatesPage` with `isMaintainMode: true`, `UpdatesController`, `UpdateSummaryStrip`, `SourceStatusBanner`, `UpdateHistoryDialog`) on branch `feature/v2-system-updates`, wired into `AppShell` (`V2Destination.maintain`) and `UpdatesRecommendationProvider`:
+  - **One Unified List & Update All:** Combines System packages (APT), Snap, and Flatpak into one unified list (excluding developer toolchains and admin cleanup clutter from Maintain), marks security updates clearly (`Security` badge), and provides an **Update all** primary button (`UpdatesController.installAllMaintainUpdates`).
+  - **Native Package Tools & Standard Ubuntu Auth:** Uses native package tools (`apt-get`, `snap`, `flatpak`) via `pkexec` (standard Ubuntu PolicyKit authentication prompt) with no separate update engine and the app never running as root.
+  - **Progress, Readable Errors, Restart Notice & Update History:** Retains live progress (`UpdateInstallProgressCard`), readable error classification (`UpdateErrorClassifier`), restart-needed banner (`RestartNeededBanner`), and persisted `Update history` (`UpdateHistoryDialog`).
+  - **Honest Revert Description:** Never promises automatic rollback; clearly explains in `_HonestRevertNotice` that Snap keeps the previous version (`snap revert <name>`), while System (APT) and Flatpak updates cannot be reverted automatically.
+  - **Attention Feed Integration (`UpdatesRecommendationProvider`, `AppShell._openRecommendation`):** Excludes `UpdateSource.developer` from `UpdatesRecommendationProvider` so Attention Feed counts and sizes match Maintain, and clears any stale `securityOnly` filter when opening non-security update recommendations.
+  - **Verification:** Added widget and unit tests in `test/features/updates/updates_page_test.dart` and `test/features/dashboard/feature_recommendation_providers_test.dart`; verified `flutter analyze` (0 issues), `flutter test -j 2 --no-pub` (all 278 tests passing), and `flutter build linux --debug`.
+- **Next:** Prompt 18 (Project Hibernation).
+
+## V2 Entry 18 — 2026-12-22 (Project Hibernation)
+
+- **Status:** Upgraded the developer cache cleaner into **Project Hibernation** (`ProjectHibernationView`, `DeveloperCacheController`, `LocalDeveloperCacheService`, `DeveloperCacheService`, `ArtifactCatalog`, and `developer_cache_models.dart`) on branch `feature/v2-project-hibernation`, surfaced as an optional module in V2 Storage (`StorageExplorerPage` -> `StorageViewMode.hibernation`) when the user chooses development folders in Settings (`SettingsPage._DevelopmentFoldersCard`) or enables `V2FeatureFlag.hibernation`, and as the upgraded `Project Hibernation` tab in `DeveloperPage`:
+  - **Project-Level Summaries (`HibernationProjectSummary`):** Lists each project with **type**, **total size**, **last activity**, **recoverable space**, and **basic Git status awareness warnings** (uncommitted changes, unpushed commits, commits behind remote).
+  - **Safe Regenerable Cleanup Only:** For projects inactive for a chosen period (`30`, `60`, `90`, `180` days) or hibernated individually, moves only verified regenerable directories (`ProjectTypeDetector.isRegenerableDirectory`) to Recovery (`SafeTrashService`) with Undo support while preserving source code, `.git` history, configuration, manifests, lock files (`_protectedFileNames`), and user-created files.
+  - **Uncommitted-Changes Block:** Blocks hibernation at the UI, controller, and service (`hibernateProjects`) layers when a project has uncommitted or untracked changes unless the user explicitly confirms.
+  - **Post-Hibernation Restoration Commands & Plain-Language Notice (`HibernatedProjectRecord`, `RestorationCommand`):** Persists hibernated project records (`v2_hibernated_projects`), displays restoration commands after hibernating, runs supported single-tool commands (`runRestorationCommand`) only with explicit user approval, and states plainly that restoring may need network access, compatible tools, and available packages, and that hibernation is not a backup.
+  - **Verification & Safety Audit:** Updated `test/features/developer/developer_cache_view_test.dart` and added `test/features/developer/project_hibernation_test.dart`. Ran **Safety Auditor** (**PASS**), `flutter analyze --no-pub` (0 issues), `flutter test -j 2 --no-pub` (all 281 tests passing), and `flutter build linux --debug`.
+- **Next:** Prompt 19 (developer labs).
+
+## V2 Entry 19 — 2026-12-22 (Developer Labs)
+
+- **Status:** Moved advanced developer features out of the main product without deleting any code or tests on branch `feature/v2-developer-labs`:
+  - **Labs Consolidation (`LabsPage`, `DeveloperToolchainsView`, `AppShell`):** Added `LabsTab.toolchains` (`DeveloperToolchainsView`) to the hidden `LabsPage` (opened from **Settings -> Labs & Experimental Tools -> Open Labs**, off by default in navigation via `V2FeatureFlag.labs = false`) alongside `Developer` (advanced Git branch cleanup, bulk fetch and fast-forward pull, dependency manager, licence listing, and Docker tools), `Automation` (`showDeveloperTasks: true`), and `Feature Flags`.
+  - **Main Product & Navigation Cleanup (`UpdatesPage`, `V2Sidebar`):** Kept `V2Sidebar` free of `Developer` and `Labs` by default, and added `showDeveloperToolchains = false` to `UpdatesPage` so `UpdateSource.developer` is excluded from main `Maintain` / `Updates` views.
+  - **Removed from Attention Feed & Auto Care (`lib/main.dart`, `AutomationPage`, `ScheduledAutomationSection`):** Removed `ProjectsRecommendationProvider` from `DefaultAttentionFeedEngine` in `lib/main.dart` (`UpdatesRecommendationProvider` already excludes `UpdateSource.developer`) and defaulted `showDeveloperTasks: false` on `AutomationPage` / `ScheduledAutomationSection` so developer background tasks no longer appear in main Auto Care.
+  - **Documentation (`docs/LABS.md`):** Documented all features moved to Labs, how they are gated, and the promotion criteria/process for graduating any Labs feature later.
+  - **Verification:** Added `test/features/labs/labs_page_test.dart`; verified `flutter analyze --no-pub` (0 issues), `flutter test -j 2 --no-pub` (all 285 tests passing), and `flutter build linux --debug`.
+- **Next:** Prompt 20 (Auto Care).
+
+## V2 Entry 20 — 2026-12-22 (Auto Care)
+
+- **Status:** Replaced the Automation screen with the optional **Auto Care** feature (`AutoCarePage`, `AutoCareCard`, `AutoCareController`, `LocalAutoCareService`, `AutoCareService`, `LinuxPowerIdleStateProvider`, and `auto_care_models.dart`) on branch `feature/v2-auto-care`, wired into `AppShell` (`AppDestination.automation` -> `Auto Care`), `SettingsPage`, `ActivityPage`, `HeadlessCliParser`/`HeadlessTaskRunner` (`--task=auto-care`), `StorageKeeperApp`, and `lib/main.dart`:
+  - **Five Plain Switches & Sensible Defaults (`AutoCareSwitchKind`, `AutoCareCard`):** Replaced the schedule builder with an optional `Enable Auto Care` toggle and five plain switches with one-line descriptions: `Scan for clutter` (weekly recommendations, default on), `Check for updates` (default on), `Clean verified temporary files` (approved low-risk categories only, default off), `Prepare the File Inbox` (default on), and `Install security updates` (native mechanisms, default off).
+  - **Idle/Battery Awareness & One Combined Notification (`LinuxPowerIdleStateProvider`, `LocalAutoCareService`):** Runs light work when idle, skips heavy work (`scanForClutter`, `cleanTempFiles`, `installSecurityUpdates`) when on battery, never removes personal files or source code automatically (approved low-risk caches move to Recovery via `SafeTrashService` with `ProtectedLocationFilter` and source-extension guards), and dispatches one combined notification only when something needs attention.
+  - **Short Auto Care History in Activity (`LocalActivityService`, `ActivityController`, `ActivityPage`):** Logs `auto_care_run` entries to `action_log` and displays a compact **Auto Care history** card in `ActivityPage`.
+  - **V1 Schedule Migration (`LocalAutoCareService._migrateV1SchedulesIfNeeded`):** Idempotently migrates V1 `automation_jobs_v1` settings into `auto_care_settings`, disables legacy V1 systemd timers, syncs the single idle `storage-keeper-auto-care` timer, and logs `auto_care_migrate_v1`.
+  - **Verification:** Added `test/features/auto_care/local_auto_care_service_test.dart` and `test/features/auto_care/auto_care_page_test.dart` and updated shell/navigation tests; verified `flutter analyze --no-pub` (0 issues), `flutter test -j 2 --no-pub` (all 294 tests passing), and `flutter build linux --debug`.
+- **Phase Status:** Phase E is complete.
+- **Next:** Prompt 21 (search and command palette).
+
+## V2 Entry 21 — 2026-12-22 (Fast Navigation — Command Palette & Universal Search)
+
+- **Status:** Added keyboard-friendly, local-only **Fast Navigation** (`CommandPaletteDialog`, `LocalFastNavigationService`, `FastNavigationService`, and `fast_navigation_models.dart`) on branch `feature/v2-fast-navigation`, wired into `AppShell`, `AppSidebar`/`V2Sidebar`, `SettingsPage`, `StorageKeeperApp`, and `lib/main.dart`:
+  - **`Ctrl+K` Command Palette (`CommandPaletteDialog`, `AppShell`):** Bound `Ctrl+K` globally in `AppShell` (plus a `Search or jump… Ctrl+K` trigger in `V2Sidebar` and `AppSidebar`) to run common actions (`Clean now`, `Start quick review`, `Check updates`, `Scan storage now`, `Open Recovery`, `Where space went`, `Configure Auto Care`) and jump directly to V2/V1 screens and Settings sections (`SettingsPage.initialSection` auto-scroll).
+  - **Universal Local Search (`LocalFastNavigationService`, `SqliteScanCacheRepository.searchByPath`):** Searches actions, screens, settings, active Attention Feed recommendations, local folders, and local files from one box using SQLite `LIKE` queries with escaped wildcards and zero network calls.
+  - **Keyboard Navigation:** Auto-focused search input, `ArrowUp`/`ArrowDown`/`Home`/`End` selection, `Enter` activation, `Escape` dismissal, and category filter chips (`All`, `Actions`, `Screens`, `Settings`, `Recommendations`, `Folders`, `Files`).
+  - **Verification:** Added `test/features/fast_navigation/local_fast_navigation_service_test.dart` and `test/features/fast_navigation/command_palette_test.dart`; verified `flutter analyze --no-pub` (0 issues), `flutter test -j 2 --no-pub` (all 301 tests passing), and `flutter build linux --debug`.
+- **Next:** Prompt 22 (favourites and protected locations).
+
+## V2 Entry 22 — 2026-12-22 (Places — Favourite Folders & Protected Locations)
+
+- **Status:** Gave users full control over **Places** on branch `feature/v2-places`, wired across cleanup, filing, automation, Settings, and the `Ctrl+K` command palette:
+  - **Shared Protection Check & Sensible Defaults (`ProtectedLocationChecker`, `ProtectedLocationFilter`):** Added `lib/core/services/protected_location_checker.dart` with `ProtectedOperation` (`scan`, `cleanup`, `filing`, `automation`) and sensible default protections for **System folders** (`/proc`, `/sys`, `/dev`, `/run`, `/snap`, `/boot`, `/lost+found`, `/bin`, `/sbin`, `/lib`, `/lib64`, `/usr`, `/etc`), **Hidden configuration** (`~/.config`, `~/.ssh`, `~/.gnupg`, `~/.pki`, `~/.kube`, `~/.aws`, `~/.docker`, `~/.local/share/keyrings`, and sensitive dotfiles like `.env` / `.gitconfig`), and **Source code** (`.git` repositories, project manifests/locks, and source code files during cleanup and automation), merged with user-protected locations and legacy `never_touch_folders`. Wired the shared check into all cleanup (`LocalCleanupService`, `LocalDuplicateService`, `LocalFileFinderService`, `LocalSmartCleanupService`, `LocalStorageExplorerService`), filing (`LocalInboxSwipeReviewService`, `LocalFileInboxService`, `LocalFolderTargetService`), and automation (`LocalAutoCareService`, `LocalSortingRuleService`) services, plus `lib/main.dart`.
+  - **Favourite Folders in Palette & Filing Targets (`LocalFastNavigationService`, `CommandPaletteDialog`, `AppShell`):** Added `FastNavigationCategory.favourite` with `1`–`9` numbered shortcut badges and `Alt+1`–`Alt+9` / `Ctrl+1`–`Ctrl+9` quick activation in `CommandPaletteDialog`, matching the `1`–`9` filing target shortcuts in `InboxFolderTargetsPanel`.
+  - **Friendly Places Screen (`PlacesPage`, `PlacesController`, `LocalPlacesService`, `SettingsPage`):** Added `lib/features/places/` to manage both lists from one friendly screen (add, create, reorder up/down for `1`–`9` shortcuts, rename, and remove favourite folders without touching disk; add/remove custom protected folders alongside plain-language summaries of active default protections), reachable from **Settings -> Places -> Manage places** and `Ctrl+K` (`Places`).
+  - **Verification:** Added `test/core/services/protected_location_checker_test.dart` and `test/features/places/places_page_test.dart`, and extended `test/features/fast_navigation/local_fast_navigation_service_test.dart` and `test/features/fast_navigation/command_palette_test.dart`; verified `flutter analyze --no-pub` (0 issues), `flutter test -j 2 --no-pub` (all 308 tests passing), and `flutter build linux --debug`.
+- **Next:** Prompt 23 (external drives and integration).
+
+
+## V2 Entry 23 — 2026-12-22 (External Drives, File Manager Integration & Settings Export/Import)
+
+- **Status:** Added three desktop & portability integrations on branch `feature/v2-integrations`, wired through `StorageExplorerPage`, `FileInboxController`, `SettingsPage`, `AppShell`, `StorageKeeperApp`, and `lib/main.dart`:
+  - **External Drives (`LinuxExternalDriveService`, `ExternalDriveService`, `ExternalDrivesController`, `ExternalDrivesStrip`):** Detects connected external/removable drives from `/proc/mounts` and `lsblk -J` (with `df -B1` fallback), filters out system/virtual mounts, surfaces connected drives in `StorageExplorerPage` with **Analyse** (`StorageExplorerController.browseRoot`) and **Organise** (`FileInboxController.addWatchedFolder`) actions, watches for connect/disconnect changes, and guards operations in `StorageExplorerController` and `FileInboxController` so mid-operation disconnects pause safely with a clear warning banner and a **Return to Home** action.
+  - **Ubuntu File Manager Integration (`LocalFileManagerIntegrationService`, `FileManagerIntegrationService`, `HeadlessCliParser.parseOpenFolder`):** Adds user-level **Open in Storage Keeper** integration for GNOME Files (Nautilus) via `~/.local/share/nautilus/scripts/Open in Storage Keeper` and `~/.local/share/applications/storage-keeper-folder.desktop` (`MimeType=inode/directory;`), launches directly into `StorageExplorerPage` at the requested folder via `--open-folder=<path>`, and exposes install/remove controls in `SettingsPage`.
+  - **Settings Export & Import (`LocalSettingsBundleService`, `SettingsBundleService`, `SettingsBundleSummary`):** Exports and restores protected locations, favourite folders, learned filing preferences, and Auto Care choices in a single versioned JSON file (`schemaVersion: 1`) from `SettingsPage` using native desktop file dialogs (`zenity`/`kdialog`), validating JSON structure and reporting missing-folder warnings on a new machine without failing import.
+  - **Verification:** Added `test/features/external_drives/linux_external_drive_service_test.dart`, `test/features/external_drives/external_drives_strip_test.dart`, `test/core/services/file_manager_integration_service_test.dart`, and `test/features/settings/local_settings_bundle_service_test.dart`; verified `flutter analyze --no-pub` (0 issues), `flutter test -j 2 --no-pub` (all 316 tests passing), and `flutter build linux --debug`.
+- **Next:** Prompt 24 (pause and resume).
+
+
+
+## V2 Entry 24 — 2026-12-22 (Interrupt-Safe Long Operations: Pause, Resume & Rollback)
+
+- **Status:** Made scans, large moves, and review sessions safe to interrupt on branch `feature/v2-pause-resume`, wired through `AppShell`, `StorageKeeperApp`, `InboxSwipeReviewController`/`InboxSwipeReviewPage`, `DashboardController`, and `lib/main.dart`:
+  - **Persistent Operation Journal & Startup Recovery (`OperationJournalService`, `SettingsOperationJournalService`, `operation_recovery_models.dart`):** Tracks batch move/Recovery/restore operations in `v2_long_operations_journal`, detects interrupted batch operations, orphaned `pending` `action_log` entries, interrupted storage scans (`dashboard_scan_checkpoint`), and unfinished review sessions (`v2_inbox_swipe_session`) on startup, and cleans up orphaned `.staging.*` temp files.
+  - **Interruptible Batch Move Runner (`ResumableBatchMoveRunner`, `ResumableBatchMoveSession`):** Supports `pause()`, `resume()`, and `cancel()` cleanly across app restarts, detects laptop sleep/wake clock jumps to re-verify destination accessibility, and pauses cleanly on disk-full (`ENOSPC`), permission changes (`EACCES`/`EPERM`/`EROFS`), or files modified mid-operation while skipping files that disappeared.
+  - **Crash-Safe `SafeFileMover` (`SafeFileMover`, `SafeMoveFailureReason`):** Records `ActionLogStatus.pending` before mutating the filesystem and transitions to `applied` (or `failed`) afterward, checks free space before cross-device copies, verifies expected file size/mtime, and provides `cleanupOrphanedStagingFiles`.
+  - **Scans & Review Sessions (`DashboardController`, `InboxSwipeReviewController`, `InboxSwipeReviewPage`):** Preserves paused scan checkpoints on dispose, adds explicit **Pause** (saves session for later) and **Cancel** (clears staging tray without deleting files) actions in `InboxSwipeReviewPage`, and surfaces `UnfinishedOperationBanner` in `AppShell` on startup to **Resume**, **Roll back** (reversing completed actions via `action_log`), or **Discard**.
+  - **Verification:** Added `test/core/services/operation_journal_and_batch_runner_test.dart` and `test/app/unfinished_operation_banner_test.dart`; verified `flutter analyze --no-pub` (0 issues), `flutter test -j 2 --no-pub` (all 327 tests passing), and `flutter build linux --debug`.
+- **Next:** Prompt 25 (retire old code).
+
+## V2 Entry 25 — 2026-12-22 (Retire Old V1 Screens, Bridges & Feature Flags)
+
+- **Status:** Cleaned up the codebase after the V2 migration on branch `feature/v2-retire-old-code` while keeping all Labs code intact:
+  - **Removed V1 Screens, Controllers & Temporary Bridges:** Deleted V1 `DashboardPage` (and `BiggestFoldersCard`, `CategoryBreakdownChart`, `DashboardActionsRow`), V1 `CleanupPage` (and `CleanupController`, `CleanupCategoryCard`, `CleanupPreviewCard`, `CleanupResultCard`, `FileFinderController`, `FileFinderView`, `FilePreviewPanel`, `DuplicateController`, `DuplicatesView`, `DuplicateGroupCard`), V1 `MediaReviewPage` / `SwipeReviewPage` / `AudioOrganizerView` / `DocumentsOrganizerView` / `DownloadsInboxView` (and their V1-only controllers/dialogs/panels, while preserving `SwipeMediaPlayer`, `MediaThumbnailGenerator`, `MediaMetadataExtractor`, `MediaModels`, and `LocalDownloadsInboxService` used by V2), `AppDestination`, `AppSidebar`, and the unused V1 recommendation providers (`CleanupRecommendationProvider`, `DuplicatesRecommendationProvider`, `ProjectsRecommendationProvider`), plus `StorageExplorerPage.onOpenCleanupTools`.
+  - **Removed Completed Rollout Feature Flags & V1 Routing Branches:** Removed `newNavigation`, `newHome`, `newStorage`, `fileInbox`, `recovery`, `autoCare`, and `hibernation` from `V2FeatureFlag` (retaining `V2FeatureFlag.labs` for optional Labs sidebar pinning in `LabsPage`), and simplified `AppShell`, `StorageKeeperApp`, `main.dart`, `FastNavigationService`/`LocalFastNavigationService`, and `CommandPaletteDialog` to target V2 directly.
+  - **Removed Unused Packages:** Removed `cupertino_icons` from `pubspec.yaml` (no unused assets or V2 settings remained).
+  - **Kept Labs Intact:** `LabsPage` (`DeveloperPage`, `DeveloperToolchainsView`, `AutomationPage`, and `Feature Flags` for `V2FeatureFlag.labs`) remains intact and accessible from Settings, `Ctrl+K`, and `Alt+Shift+L`.
+  - **Verification:** Updated shell, navigation, accessibility, recommendation, and duplicate tests and removed V1-only screen/controller tests; verified `flutter analyze --no-pub` (0 issues) and `flutter test -j 2 --no-pub` (all 296 tests passing).
+- **Next:** Prompt 26 (accessibility and performance).
+
+## V2 Entry 26 — 2026-12-22 (Accessibility & 100,000-File Performance)
+
+- **Status:** Completed quality, accessibility, and 100,000-file performance hardening without adding features across two separate branches (`fix/v2-accessibility` and `fix/v2-performance-100k`) merged into `feature/v2-accessibility-performance`:
+  - **Accessibility (`fix/v2-accessibility`):**
+    - **Contrast (`AppTheme`):** Updated dark-theme `primary` (`#2B6CB0 -> #68A4E6`, `onPrimary #0D1B2A`), dark-theme `error` (`#B03A3A -> #E57373`, `onError #2B0B0B`), and light-theme `warningLight` (`#9C6B16 -> #855A0E`) so all foreground/background pairs meet WCAG AA (>= 4.5:1) in both light and dark themes; updated `test/core/widgets/goldens/v2_design_dark.png`.
+    - **Keyboard Navigation (`StorageExplorerPage`):** Added `ArrowUp`/`ArrowDown` list selection, `Enter` to open folders or toggle Quick Look, and `Backspace` to navigate up one folder.
+    - **Scalable Text (`CommandPaletteDialog`, `StorageExplorerPage`):** Scaled `CommandPaletteDialog` row height (`_scaledRowExtent`) with `MediaQuery.textScalerOf` and replaced fixed `height: 38` on the Storage Explorer search field with `ConstrainedBox(minHeight: 38)`.
+    - **Screen Reader Labels (`V2Sidebar`, `FileRow`, `StorageCategoryOverviewBar`, `UpdatesPage`, `StorageExplorerPage`):** Added `Semantics` labels/buttons/selected states on the sidebar search trigger, `FileRow`, and category overview bar segments, plus `tooltip: 'Clear search'` on `UpdatesPage` and `'Sort ascending'`/`'Sort descending'` on `StorageExplorerPage`.
+  - **100,000-File Performance (`fix/v2-performance-100k`):**
+    - Benchmarked `~/StorageKeeperSandbox/perf_100k` (100,000 files across 100 folders) and recorded before/after numbers in [`docs/PERFORMANCE.md`](PERFORMANCE.md).
+    - Replaced $O(N^2)$ `OFFSET` pagination in `ScanCacheRepository`, `IsolateStorageScanner`, `LocalStorageExplorerService`, and `LocalSmartCleanupService` with $O(\log N)$ keyset pagination (`getPageAfter`), switched `_mapRow` to positional `row.columnAt(i)`, avoided redundant `ScanCacheEntry` allocations in `_rebuildIndex`, and switched `StorageExplorerPage._ExplorerRow` to lazy `contextMenuItemsBuilder`.
+    - Results on 100,000 files: full scan `2,981 ms -> 2,630 ms` (-11.8%), startup cache load `327 ms -> 247 ms` (-24.5%), explorer root index `409 ms -> 328 ms` (-19.8%), peak RSS `232.3 MiB`.
+  - **Verification:** Extended [`test/accessibility_test.dart`](../test/accessibility_test.dart); verified `flutter analyze --no-pub` (0 issues) and `flutter test -j 2 --no-pub` (all 297 tests passing).
+- **Next:** Prompt 27 (safety and failure audit).
+
+## V2 Entry 27 — 2026-12-22 (Pre-Release Safety & Failure Audit)
+
+- **Status:** Completed pre-release Safety Auditor & Tester audit (no new features added) and documented all traced paths, fixes, and open risks in [`docs/SAFETY_AUDIT_V2.md`](SAFETY_AUDIT_V2.md):
+  - **Serious Findings Fixed:**
+    - Added `ProtectedLocationChecker` re-validation in `LocalSmartCleanupService.moveToRecovery` (`ProtectedOperation.cleanup`) and `LocalFileInboxService.moveToRecovery` (`ProtectedOperation.filing`).
+    - Upgraded `LocalStorageExplorerService._isProtectedPath` / `_isSystemProtectedPath` to use `ProtectedLocationChecker.load(..., settingsService: _settingsService)` so `hiddenConfig` (`~/.ssh`, `~/.gnupg`, `~/.config`, `.env`), `.git`, and `never_touch_folders` are always protected.
+    - Updated `LocalAutoCareService._cleanVerifiedTempFiles` to pass `settingsService: settingsService` to `ProtectedLocationFilter.load` and `ProtectedOperation.automation` to `isProtected`.
+    - Added `destinationPath` rollback in `SafeFileMover._executeMove` if `File(sourcePath).delete()` fails after a cross-device rename.
+    - Added `--` end-of-options delimiters before path arguments in `df` (`SafeFileMover`, `LinuxDiskSpaceProvider`, `LinuxExternalDriveService`) and `xdg-open` (`LocalFileInboxService`).
+    - Triggered `HomeController.refreshInBackground()` when navigating back to `V2Destination.home` in `AppShell._selectV2Destination` so Recovery space accounting stays current after clearing Recovery.
+  - **Open Risks:**
+    - `SafeTrashService.getActuallyRecoveredBytes` sums over the most recent 5,000 `applied` `action_log` rows; long-lived installs with >5,000 actions could age out older `purge` totals.
+    - `LocalSafeTrashFileSystem.copyDirectory` skips symlinks during cross-device directory moves before deleting the source directory.
+    - Legacy Labs-only `AutomationTaskKind.purgeExpiredTrash` (`V2FeatureFlag.labs = false` by default) calls `purgeExpired` without an interactive dialog if explicitly enabled in Labs.
+  - **Verification:** Added [`test/safety_audit_v2_test.dart`](../test/safety_audit_v2_test.dart) covering protection guards, real V1 SQLite DB upgrade + Recovery space accounting, interrupted batch rollback, full disk (`ENOSPC`), removed external drives, and unusual file names; verified `flutter analyze --no-pub` (0 issues) and `flutter test -j 2 --no-pub` (all 305 tests passing).
+- **Next:** Prompt 28 (packaging and release).
+
+## V2 Entry 28 — 2026-12-22 (Release 2.0.0)
+
+- **Status:** Shipped **Storium 2.0.0** (`Clean, Organise, Maintain`) on `release/2.0`, merged into `main`, and tagged `v2.0.0`.
+- **What Shipped in 2.0.0:**
+  - **V2 Shell & Plain-Language Design:** Six focused destinations (`Home`, `Storage`, `Organise`, `Maintain`, `Activity`, `Settings`) with WCAG AA contrast in light/dark themes, `Ctrl+K` Fast Navigation command palette & universal local search, and plain-language copy aligned with [`docs/GLOSSARY.md`](GLOSSARY.md).
+  - **Home & Attention Feed:** Ranked local recommendation engine surfacing clutter, unsorted files, and updates with snooze/ignore controls and honest disk-space accounting.
+  - **Clean (`Storage`):** Instant-startup Storage Explorer (keyset-paginated for 100k+ files), Storage Timeline, Smart Cleanup, Best Copy similar/duplicate photo comparison, Project Hibernation, and Recovery (replacing Safe Trash with explicit **Empty Recovery** confirmation).
+  - **Organise (`File Inbox` & `Swipe Review`):** Unified File Inbox, full-screen Swipe Review (`media_kit` video/audio playback), drag-and-drop Folder Targets (`1`–`9`), and local-only learned filing destination suggestions.
+  - **Maintain (`Updates` & `Auto Care`):** Streamlined System (APT), Snap, and Flatpak updates with `pkexec` authentication and reboot detection, plus optional Auto Care (five plain switches, idle/battery awareness, one combined notification, and automatic migration of V1 `automation_jobs_v1` schedules).
+  - **Safety, Integrations & Migration:** Shared `ProtectedLocationChecker` (system folders, hidden config, source code, and user Places), external drive disconnect protection, GNOME Files (`Open in Storage Keeper`) integration, JSON Settings Export/Import, interrupt-safe pause/resume/rollback operation journal, and automatic V1-to-V2 SQLite migration with pre-migration backup.
+  - **Developer Labs:** Advanced Git actions, Dependency Manager & Licence Listing, Developer Toolchain Updater, Docker Tools, and developer automation preserved and tested in hidden **Labs** (`Settings -> Labs & Experimental Tools` or `Alt+Shift+L`).
+  - **Release Assets & Docs:** Updated `pubspec.yaml` (`2.0.0+2`), `snap/snapcraft.yaml`, `packaging/deb/build_deb.sh` (adding `libgles2` and `libegl1` runtime dependencies discovered during clean-container testing), `.desktop`, AppStream metainfo, `CHANGELOG.md`, `README.md`, [`docs/MIGRATION_V1_TO_V2.md`](MIGRATION_V1_TO_V2.md), and four fresh `1280x800` V2 screenshots in `docs/screenshots/`.
+- **Verification:**
+  - `flutter analyze --no-pub`: 0 issues.
+  - `flutter test -j 2 --no-pub`: all 305 tests passing.
+  - `desktop-file-validate` & `appstreamcli validate --no-net`: passed.
+  - `flutter build linux --release --build-name=2.0.0 --build-number=2` & `./packaging/deb/build_deb.sh 2.0.0`: built `dist/storium_2.0.0_amd64.deb`.
+  - Clean `ubuntu:24.04` Docker container tests: verified fresh `2.0.0` `.deb` install (`--help`, `--list-tasks`, `--task=auto-care --dry-run` under `xvfb-run`) and V1 (`1.0.0`) to V2 (`2.0.0`) upgrade with existing SQLite DB (`user_version=3`, pre-migration `.bak` created, `trash_index`/`rules`/`action_log` and `holding/old_note.txt` preserved).
+- **What Is Deferred:**
+  - Local Snap package build/test (`snapcraft` is not installed on this workstation; Snap build and GitHub Release publishing are handled by `.github/workflows/release.yml` on `v2.0.0` tag push).
+  - Three low-severity open items documented in [`docs/SAFETY_AUDIT_V2.md`](SAFETY_AUDIT_V2.md): `getActuallyRecoveredBytes` 5,000-row cap, cross-device `copyDirectory` symlink skipping, and Labs-only `purgeExpiredTrash` unattended task.
+- **Suggested Roadmap for 2.1:**
+  - **2.1.0 — Snap Store & Automatic Updates:** Publish the Snap package to the Snap Store (`stable` channel) and add Snap confinement portal testing on clean Ubuntu 24.04/26.04 VMs.
+  - **2.1.1 — Recovery & Storage Polish:** Remove the 5,000-row cap on `getActuallyRecoveredBytes` via a dedicated SQLite `SUM` query, add per-folder Storage Timeline drill-down, and support incremental background media thumbnailing.
+  - **2.1.2 — Wayland & Labs Graduations:** Native XDG Desktop Portal file-picker refinements on Wayland and evaluate graduating high-demand Labs tools (e.g., selective Dependency Security Advisories) using the [`docs/LABS.md`](LABS.md) promotion checklist.

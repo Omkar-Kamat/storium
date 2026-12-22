@@ -2,8 +2,11 @@ import 'dart:io';
 import 'dart:isolate';
 
 import '../../../core/database/models/trash_index_entry.dart';
+import '../../../core/database/repositories/protected_locations_repository.dart';
+import '../../../core/services/protected_location_checker.dart';
 import '../../../core/services/safe_trash_models.dart';
 import '../../../core/services/safe_trash_service.dart';
+import '../../../core/services/settings_service.dart';
 import '../domain/cleanup_models.dart';
 import '../domain/cleanup_service.dart';
 
@@ -14,6 +17,8 @@ class LocalCleanupService implements CleanupService {
   /// Creates a [LocalCleanupService].
   LocalCleanupService({
     required this.safeTrashService,
+    this.protectedLocationsRepository,
+    this.settingsService,
     String? homeDirectoryPath,
     this.oldLogsPath = '/var/log',
     this.packageDownloadsPath = '/var/cache/apt/archives',
@@ -37,6 +42,12 @@ class LocalCleanupService implements CleanupService {
 
   /// Service used to move home-directory files to recoverable holding and undo.
   final SafeTrashService safeTrashService;
+
+  /// Optional repository of user-protected locations.
+  final ProtectedLocationsRepository? protectedLocationsRepository;
+
+  /// Optional settings service used to read legacy `never_touch_folders`.
+  final SettingsService? settingsService;
 
   /// Directory scanned for old system log archives.
   final String oldLogsPath;
@@ -76,8 +87,36 @@ class LocalCleanupService implements CleanupService {
     );
 
     final categories = await Isolate.run(() => _scanInIsolate(config));
+    final checker = await ProtectedLocationChecker.load(
+      protectedLocationsRepository,
+      settingsService: settingsService,
+      homeDirectoryPath: homePath,
+    );
+    final filteredCategories = categories.map((category) {
+      if (category.requiresAdmin) {
+        return category;
+      }
+      final allowedItems = checker.filterAllowed(
+        category.items,
+        (item) => item.path,
+      );
+      final totalBytes = allowedItems.fold<int>(
+        0,
+        (sum, item) => sum + item.sizeBytes,
+      );
+      return CleanupCategory(
+        id: category.id,
+        title: category.title,
+        explanation: category.explanation,
+        requiresAdmin: category.requiresAdmin,
+        adminNotice: category.adminNotice,
+        accessRestricted: category.accessRestricted,
+        items: allowedItems,
+        totalBytes: totalBytes,
+      );
+    }).toList(growable: false);
     return CleanupScanResult(
-      categories: categories,
+      categories: filteredCategories,
       scannedAt: _clock().toUtc(),
     );
   }
@@ -117,8 +156,22 @@ class LocalCleanupService implements CleanupService {
     final movedEntries = <TrashIndexEntry>[];
     final failures = <CleanupFailure>[];
     var recoveredBytes = 0;
+    final checker = await ProtectedLocationChecker.load(
+      protectedLocationsRepository,
+      settingsService: settingsService,
+      homeDirectoryPath: _resolveHomePath(),
+    );
 
     for (final item in itemsToClean) {
+      final protectedMatch = checker.check(
+        item.path,
+      );
+      if (protectedMatch != null) {
+        failures.add(
+          CleanupFailure(path: item.path, reason: protectedMatch.reason),
+        );
+        continue;
+      }
       try {
         final entry = await safeTrashService.moveToHolding(item.path);
         movedEntries.add(entry);
