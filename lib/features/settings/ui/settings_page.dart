@@ -5,6 +5,7 @@ import 'package:storage_keeper/core/widgets/widgets.dart';
 import 'package:storage_keeper/features/auto_care/ui/auto_care_card.dart';
 import 'package:storage_keeper/features/auto_care/ui/auto_care_controller.dart';
 import 'package:storage_keeper/features/developer/ui/developer_controller.dart';
+import 'package:storage_keeper/features/fast_navigation/domain/fast_navigation_models.dart';
 
 import 'learned_preferences_card.dart';
 import 'settings_controller.dart';
@@ -18,6 +19,7 @@ class SettingsPage extends StatefulWidget {
     this.autoCareController,
     this.developerController,
     this.onOpenLabs,
+    this.initialSection,
     super.key,
   });
 
@@ -33,6 +35,9 @@ class SettingsPage extends StatefulWidget {
   /// Optional callback to open the hidden Labs area.
   final VoidCallback? onOpenLabs;
 
+  /// Optional section to scroll into view when opened via fast navigation.
+  final SettingsSection? initialSection;
+
   @override
   State<SettingsPage> createState() => _SettingsPageState();
 }
@@ -40,12 +45,47 @@ class SettingsPage extends StatefulWidget {
 class _SettingsPageState extends State<SettingsPage> {
   static const List<int> _retentionOptions = <int>[7, 14, 30, 60, 90];
 
+  final Map<SettingsSection, GlobalKey> _sectionKeys =
+      <SettingsSection, GlobalKey>{
+        for (final section in SettingsSection.values) section: GlobalKey(),
+      };
+
   @override
   void initState() {
     super.initState();
     widget.controller?.initialize();
     widget.autoCareController?.initialize();
     widget.developerController?.initialize();
+    _scheduleScrollToSection(widget.initialSection);
+  }
+
+  @override
+  void didUpdateWidget(covariant SettingsPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.initialSection != null &&
+        widget.initialSection != oldWidget.initialSection) {
+      _scheduleScrollToSection(widget.initialSection);
+    }
+  }
+
+  void _scheduleScrollToSection(SettingsSection? section) {
+    if (section == null) {
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) {
+        return;
+      }
+      final targetContext = _sectionKeys[section]?.currentContext;
+      if (targetContext != null) {
+        Scrollable.ensureVisible(
+          targetContext,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+          alignment: 0.1,
+        );
+      }
+    });
   }
 
   @override
@@ -114,8 +154,10 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
                 const SizedBox(height: AppSpacing.lg),
               ],
-              AppCard(
-                title: 'Desktop Notifications',
+              KeyedSubtree(
+                key: _sectionKeys[SettingsSection.notifications],
+                child: AppCard(
+                  title: 'Desktop Notifications',
                 subtitle:
                     'Choose which quiet-companion alerts Storage Keeper sends.',
                 trailing: OutlinedButton.icon(
@@ -138,10 +180,13 @@ class _SettingsPageState extends State<SettingsPage> {
                       ),
                   ],
                 ),
+                ),
               ),
               const SizedBox(height: AppSpacing.lg),
-              AppCard(
-                title: 'System Tray & Startup',
+              KeyedSubtree(
+                key: _sectionKeys[SettingsSection.trayAndStartup],
+                child: AppCard(
+                  title: 'System Tray & Startup',
                 subtitle:
                     'Keep Storage Keeper quietly accessible in the desktop tray.',
                 child: Column(
@@ -168,10 +213,13 @@ class _SettingsPageState extends State<SettingsPage> {
                     ),
                   ],
                 ),
+                ),
               ),
               const SizedBox(height: AppSpacing.lg),
-              AppCard(
-                title: 'Safe Trash Retention',
+              KeyedSubtree(
+                key: _sectionKeys[SettingsSection.recoveryRetention],
+                child: AppCard(
+                  title: 'Safe Trash Retention',
                 subtitle:
                     'Trashed files are held locally for recovery before automatic expiry.',
                 child: Column(
@@ -229,29 +277,42 @@ class _SettingsPageState extends State<SettingsPage> {
                     ),
                   ],
                 ),
+                ),
               ),
               if (widget.autoCareController != null) ...[
                 const SizedBox(height: AppSpacing.lg),
-                ListenableBuilder(
-                  listenable: widget.autoCareController!,
-                  builder: (context, _) => AutoCareCard(
-                    controller: widget.autoCareController!,
+                KeyedSubtree(
+                  key: _sectionKeys[SettingsSection.autoCare],
+                  child: ListenableBuilder(
+                    listenable: widget.autoCareController!,
+                    builder: (context, _) => AutoCareCard(
+                      controller: widget.autoCareController!,
+                    ),
                   ),
                 ),
               ],
               if (controller.supportsLearnedPreferences) ...[
                 const SizedBox(height: AppSpacing.lg),
-                LearnedPreferencesCard(controller: controller),
+                KeyedSubtree(
+                  key: _sectionKeys[SettingsSection.learnedPreferences],
+                  child: LearnedPreferencesCard(controller: controller),
+                ),
               ],
               if (widget.developerController != null) ...[
                 const SizedBox(height: AppSpacing.lg),
-                _DevelopmentFoldersCard(
-                  controller: widget.developerController!,
+                KeyedSubtree(
+                  key: _sectionKeys[SettingsSection.developmentFolders],
+                  child: _DevelopmentFoldersCard(
+                    controller: widget.developerController!,
+                  ),
                 ),
               ],
               if (widget.onOpenLabs != null) ...[
                 const SizedBox(height: AppSpacing.lg),
-                _buildLabsCard(widget.onOpenLabs!),
+                KeyedSubtree(
+                  key: _sectionKeys[SettingsSection.labs],
+                  child: _buildLabsCard(widget.onOpenLabs!),
+                ),
               ],
             ],
           ),

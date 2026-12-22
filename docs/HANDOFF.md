@@ -566,3 +566,12 @@ lib/
   - **Verification:** Added `test/features/auto_care/local_auto_care_service_test.dart` and `test/features/auto_care/auto_care_page_test.dart` and updated shell/navigation tests; verified `flutter analyze --no-pub` (0 issues), `flutter test -j 2 --no-pub` (all 294 tests passing), and `flutter build linux --debug`.
 - **Phase Status:** Phase E is complete.
 - **Next:** Prompt 21 (search and command palette).
+
+## V2 Entry 21 — 2026-12-22 (Fast Navigation — Command Palette & Universal Search)
+
+- **Status:** Added keyboard-friendly, local-only **Fast Navigation** (`CommandPaletteDialog`, `LocalFastNavigationService`, `FastNavigationService`, and `fast_navigation_models.dart`) on branch `feature/v2-fast-navigation`, wired into `AppShell`, `AppSidebar`/`V2Sidebar`, `SettingsPage`, `StorageKeeperApp`, and `lib/main.dart`:
+  - **`Ctrl+K` Command Palette (`CommandPaletteDialog`, `AppShell`):** Bound `Ctrl+K` globally in `AppShell` (plus a `Search or jump… Ctrl+K` trigger in `V2Sidebar` and `AppSidebar`) to run common actions (`Clean now`, `Start quick review`, `Check updates`, `Scan storage now`, `Open Recovery`, `Where space went`, `Configure Auto Care`) and jump directly to V2/V1 screens and Settings sections (`SettingsPage.initialSection` auto-scroll).
+  - **Universal Local Search (`LocalFastNavigationService`, `SqliteScanCacheRepository.searchByPath`):** Searches actions, screens, settings, active Attention Feed recommendations, local folders, and local files from one box using SQLite `LIKE` queries with escaped wildcards and zero network calls.
+  - **Keyboard Navigation:** Auto-focused search input, `ArrowUp`/`ArrowDown`/`Home`/`End` selection, `Enter` activation, `Escape` dismissal, and category filter chips (`All`, `Actions`, `Screens`, `Settings`, `Recommendations`, `Folders`, `Files`).
+  - **Verification:** Added `test/features/fast_navigation/local_fast_navigation_service_test.dart` and `test/features/fast_navigation/command_palette_test.dart`; verified `flutter analyze --no-pub` (0 issues), `flutter test -j 2 --no-pub` (all 301 tests passing), and `flutter build linux --debug`.
+- **Next:** Prompt 22 (favourites and protected locations).

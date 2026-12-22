@@ -9,6 +9,7 @@ class AppSidebar extends StatelessWidget {
   const AppSidebar({
     required this.selectedDestination,
     required this.onDestinationSelected,
+    this.onOpenSearch,
     super.key,
   });
 
@@ -18,9 +19,13 @@ class AppSidebar extends StatelessWidget {
   /// Callback invoked when the user selects a destination.
   final ValueChanged<AppDestination> onDestinationSelected;
 
+  /// Optional callback to open the universal search & command palette.
+  final VoidCallback? onOpenSearch;
+
   @override
   Widget build(BuildContext context) {
     return _SidebarContainer(
+      onOpenSearch: onOpenSearch,
       primaryList: ListView.separated(
         padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
         itemCount: AppDestination.values.length,
@@ -52,6 +57,7 @@ class V2Sidebar extends StatelessWidget {
     required this.selectedDestination,
     required this.onDestinationSelected,
     this.showLabs = false,
+    this.onOpenSearch,
     super.key,
   });
 
@@ -64,6 +70,9 @@ class V2Sidebar extends StatelessWidget {
   /// Whether the hidden `Labs` destination is pinned to the footer.
   final bool showLabs;
 
+  /// Optional callback to open the universal search & command palette.
+  final VoidCallback? onOpenSearch;
+
   @override
   Widget build(BuildContext context) {
     final primary = V2Destination.primaryValues;
@@ -73,6 +82,7 @@ class V2Sidebar extends StatelessWidget {
     ];
 
     return _SidebarContainer(
+      onOpenSearch: onOpenSearch,
       primaryList: ListView.separated(
         padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
         itemCount: primary.length,
@@ -119,10 +129,12 @@ class _SidebarContainer extends StatelessWidget {
   const _SidebarContainer({
     required this.primaryList,
     this.footerSection,
+    this.onOpenSearch,
   });
 
   final Widget primaryList;
   final Widget? footerSection;
+  final VoidCallback? onOpenSearch;
 
   @override
   Widget build(BuildContext context) {
@@ -185,6 +197,67 @@ class _SidebarContainer extends StatelessWidget {
                 ],
               ),
             ),
+            if (onOpenSearch != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.md,
+                  0,
+                  AppSpacing.md,
+                  AppSpacing.sm,
+                ),
+                child: Tooltip(
+                  message: 'Open command palette & universal search (Ctrl+K)',
+                  child: InkWell(
+                    onTap: onOpenSearch,
+                    borderRadius: BorderRadius.circular(
+                      AppSpacing.controlRadius,
+                    ),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.md,
+                        vertical: AppSpacing.sm,
+                      ),
+                      decoration: BoxDecoration(
+                        color: colorScheme.surfaceContainerHighest.withValues(
+                          alpha: 0.6,
+                        ),
+                        borderRadius: BorderRadius.circular(
+                          AppSpacing.controlRadius,
+                        ),
+                        border: Border.all(
+                          color: colorScheme.outlineVariant,
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.search,
+                            size: 16,
+                            color: colorScheme.onSurfaceVariant,
+                          ),
+                          const SizedBox(width: AppSpacing.sm),
+                          Expanded(
+                            child: Text(
+                              'Search or jump…',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                          Text(
+                            'Ctrl+K',
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             const Divider(height: 1),
             const SizedBox(height: AppSpacing.md),
             Expanded(child: primaryList),

@@ -1,0 +1,194 @@
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:storage_keeper/app/shell/app_shell.dart';
+import 'package:storage_keeper/app/shell/v2_destination.dart';
+import 'package:storage_keeper/features/fast_navigation/data/local_fast_navigation_service.dart';
+import 'package:storage_keeper/features/fast_navigation/domain/fast_navigation_models.dart';
+import 'package:storage_keeper/features/fast_navigation/ui/command_palette_dialog.dart';
+import 'package:storage_keeper/features/updates/domain/update_models.dart';
+import 'package:storage_keeper/features/updates/domain/update_service.dart';
+import 'package:storage_keeper/features/updates/ui/updates_controller.dart';
+
+class _FakeUpdateService implements UpdateService {
+  int checkCount = 0;
+
+  @override
+  Future<UpdateCheckSnapshot?> loadCachedSnapshot() async =>
+      UpdateCheckSnapshot(
+        checkedAt: DateTime.utc(2026, 12, 22),
+        updates: const <PendingUpdate>[],
+        sourceStatuses: const <SourceCheckStatus>[],
+      );
+
+  @override
+  Future<DateTime?> getLastCheckedAt() async => null;
+
+  @override
+  Future<UpdateCheckSnapshot> checkForUpdates() async {
+    checkCount++;
+    return UpdateCheckSnapshot(
+      checkedAt: DateTime.utc(2026, 12, 22),
+      updates: const <PendingUpdate>[],
+      sourceStatuses: const <SourceCheckStatus>[],
+    );
+  }
+
+  @override
+  Future<UpdateInstallResult> installUpdates(
+    List<PendingUpdate> updates, {
+    void Function(UpdateInstallProgress progress)? onProgress,
+  }) async {
+    return UpdateInstallResult(
+      outcome: UpdateHistoryOutcome.success,
+      targetedUpdates: updates,
+      succeededIds: const <String>[],
+      failedIds: const <String>[],
+      logs: const <String>[],
+      completedAt: DateTime.utc(2026, 12, 22),
+    );
+  }
+
+  @override
+  Future<List<PostUpdateCleanupOption>> scanPostUpdateCleanup() async =>
+      const <PostUpdateCleanupOption>[];
+
+  @override
+  Future<PostUpdateCleanupResult> runPostUpdateCleanup(
+    List<PostUpdateCleanupOption> options, {
+    void Function(UpdateInstallProgress progress)? onProgress,
+  }) async {
+    return PostUpdateCleanupResult(
+      outcome: UpdateHistoryOutcome.success,
+      completedKinds: const <PostUpdateCleanupKind>[],
+      failedKinds: const <PostUpdateCleanupKind>[],
+      reclaimedBytesEstimate: 0,
+      logs: const <String>[],
+      completedAt: DateTime.utc(2026, 12, 22),
+    );
+  }
+
+  @override
+  Future<List<UpdateHistoryEntry>> loadHistory() async =>
+      const <UpdateHistoryEntry>[];
+
+  @override
+  Future<void> requestSystemRestart() async {}
+}
+
+void main() {
+  group('CommandPaletteDialog & AppShell Ctrl+K', () {
+    testWidgets('supports ArrowDown, ArrowUp, Enter, and Escape', (tester) async {
+      final service = LocalFastNavigationService();
+      FastNavigationItem? result;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => ElevatedButton(
+                onPressed: () async {
+                  result = await showCommandPaletteDialog(
+                    context: context,
+                    service: service,
+                    isV2Navigation: true,
+                    includeLabs: false,
+                    includeHibernation: false,
+                  );
+                },
+                child: const Text('Open'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Clean now'), findsOneWidget);
+      expect(find.text('Start quick review'), findsOneWidget);
+      expect(find.text('Check updates'), findsOneWidget);
+
+      // Move down to "Start quick review" and press Enter.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+
+      expect(result?.actionKind, FastNavigationActionKind.startQuickReview);
+
+      // Re-open and close with Escape.
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(result, isNull);
+    });
+
+    testWidgets('Ctrl+K opens palette in AppShell and runs Check updates', (
+      tester,
+    ) async {
+      final updateService = _FakeUpdateService();
+      final updatesController = UpdatesController(
+        service: updateService,
+        enablePeriodicBackgroundChecks: false,
+      );
+      addTearDown(updatesController.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AppShell(
+            initialV2NavigationEnabled: true,
+            initialV2Destination: V2Destination.home,
+            updatesController: updatesController,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Open command palette with Ctrl+K.
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(CommandPaletteDialog), findsOneWidget);
+
+      // Filter to "Check updates" and press Enter.
+      await tester.enterText(find.byType(TextField), 'check updates');
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+
+      expect(updateService.checkCount, greaterThanOrEqualTo(1));
+      expect(find.text('Maintain'), findsWidgets);
+    });
+
+    testWidgets('Ctrl+K jumps to Settings section from universal search', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: AppShell(
+            initialV2NavigationEnabled: true,
+            initialV2Destination: V2Destination.home,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), 'tray');
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Settings'), findsWidgets);
+    });
+  });
+}

@@ -30,6 +30,12 @@ abstract interface class ScanCacheRepository {
     required int offset,
   });
 
+  /// Searches cached entries whose [path] contains [query] (case-insensitive).
+  Future<List<ScanCacheEntry>> searchByPath(
+    String query, {
+    int limit = 25,
+  });
+
   /// Returns the total number of cached file entries.
   Future<int> countAll();
 
@@ -150,6 +156,30 @@ class SqliteScanCacheRepository implements ScanCacheRepository {
       'FROM ${AppDatabaseSchema.scanCacheTable} '
       'ORDER BY path ASC LIMIT ? OFFSET ?',
       <Object?>[limit, offset],
+    );
+    return rows.map(_mapRow).toList(growable: false);
+  }
+
+  @override
+  Future<List<ScanCacheEntry>> searchByPath(
+    String query, {
+    int limit = 25,
+  }) async {
+    final trimmed = query.trim().toLowerCase();
+    if (trimmed.isEmpty || limit <= 0) {
+      return const <ScanCacheEntry>[];
+    }
+    final escaped = trimmed
+        .replaceAll(r'\', r'\\')
+        .replaceAll('%', r'\%')
+        .replaceAll('_', r'\_');
+    final pattern = '%$escaped%';
+    final rows = _database.raw.select(
+      'SELECT path, size_bytes, modified_at, category, sha256, scanned_at '
+      'FROM ${AppDatabaseSchema.scanCacheTable} '
+      r"WHERE LOWER(path) LIKE ? ESCAPE '\' "
+      'ORDER BY size_bytes DESC, path ASC LIMIT ?',
+      <Object?>[pattern, limit],
     );
     return rows.map(_mapRow).toList(growable: false);
   }

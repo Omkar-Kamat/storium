@@ -16,6 +16,7 @@ import 'package:storage_keeper/features/dashboard/ui/home_controller.dart';
 import 'package:storage_keeper/features/developer/ui/dependency_manager_controller.dart';
 import 'package:storage_keeper/features/developer/ui/developer_cache_controller.dart';
 import 'package:storage_keeper/features/developer/ui/developer_controller.dart';
+import 'package:storage_keeper/features/fast_navigation/domain/fast_navigation_service.dart';
 import 'package:storage_keeper/features/file_inbox/domain/inbox_swipe_review_service.dart';
 import 'package:storage_keeper/features/file_inbox/ui/file_inbox_controller.dart';
 import 'package:storage_keeper/features/media_review/domain/swipe_review_service.dart';
@@ -73,6 +74,7 @@ class StorageKeeperApp extends StatelessWidget {
     this.dependencyManagerController,
     this.settingsController,
     this.trayService,
+    this.fastNavigationService,
     super.key,
   });
 
@@ -187,6 +189,9 @@ class StorageKeeperApp extends StatelessWidget {
   /// Optional desktop system tray & window bridge.
   final SystemTrayService? trayService;
 
+  /// Optional fast navigation & universal search service (`Ctrl+K`).
+  final FastNavigationService? fastNavigationService;
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
@@ -232,6 +237,7 @@ class StorageKeeperApp extends StatelessWidget {
         dependencyManagerController: dependencyManagerController,
         settingsController: settingsController,
         trayService: trayService,
+        fastNavigationService: fastNavigationService,
       ),
     );
   }

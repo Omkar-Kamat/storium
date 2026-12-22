@@ -46,6 +46,7 @@ import 'package:storage_keeper/features/developer/data/local_git_maintenance_ser
 import 'package:storage_keeper/features/developer/ui/dependency_manager_controller.dart';
 import 'package:storage_keeper/features/developer/ui/developer_cache_controller.dart';
 import 'package:storage_keeper/features/developer/ui/developer_controller.dart';
+import 'package:storage_keeper/features/fast_navigation/data/local_fast_navigation_service.dart';
 import 'package:storage_keeper/features/file_inbox/data/local_file_inbox_service.dart';
 import 'package:storage_keeper/features/file_inbox/data/local_inbox_swipe_review_service.dart';
 import 'package:storage_keeper/features/file_inbox/ui/file_inbox_controller.dart';
@@ -481,6 +482,14 @@ Future<void> _bootApp() async {
     initialV2Destination = V2Destination.home;
   }
 
+  final fastNavigationService = LocalFastNavigationService(
+    scanCacheRepository: scanCacheRepository,
+    attentionFeedEngine: attentionFeedEngine,
+    recommendationsLoader: () async => homeController.feedItems.isNotEmpty
+        ? homeController.feedItems
+        : await attentionFeedEngine.getActiveFeed(),
+  );
+
   runApp(
     StorageKeeperApp(
       featureFlagService: featureFlagService,
@@ -519,6 +528,7 @@ Future<void> _bootApp() async {
       dependencyManagerController: dependencyManagerController,
       settingsController: settingsController,
       trayService: trayService,
+      fastNavigationService: fastNavigationService,
     ),
   );
 }

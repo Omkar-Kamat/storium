@@ -27,9 +27,15 @@ import 'package:storage_keeper/features/developer/ui/dependency_manager_controll
 import 'package:storage_keeper/features/developer/ui/developer_cache_controller.dart';
 import 'package:storage_keeper/features/developer/ui/developer_controller.dart';
 import 'package:storage_keeper/features/developer/ui/developer_page.dart';
+import 'package:storage_keeper/features/fast_navigation/data/local_fast_navigation_service.dart';
+import 'package:storage_keeper/features/fast_navigation/domain/fast_navigation_models.dart';
+import 'package:storage_keeper/features/fast_navigation/domain/fast_navigation_service.dart';
+import 'package:storage_keeper/features/fast_navigation/ui/command_palette_dialog.dart';
 import 'package:storage_keeper/features/file_inbox/domain/inbox_swipe_review_service.dart';
 import 'package:storage_keeper/features/file_inbox/ui/file_inbox_controller.dart';
 import 'package:storage_keeper/features/file_inbox/ui/file_inbox_page.dart';
+import 'package:storage_keeper/features/file_inbox/ui/inbox_swipe_review_controller.dart';
+import 'package:storage_keeper/features/file_inbox/ui/inbox_swipe_review_page.dart';
 import 'package:storage_keeper/features/labs/ui/labs_page.dart';
 import 'package:storage_keeper/features/media_review/domain/swipe_review_service.dart';
 import 'package:storage_keeper/features/media_review/ui/audio_organizer_controller.dart';
@@ -91,6 +97,7 @@ class AppShell extends StatefulWidget {
     this.dependencyManagerController,
     this.settingsController,
     this.trayService,
+    this.fastNavigationService,
     super.key,
   });
 
@@ -208,6 +215,9 @@ class AppShell extends StatefulWidget {
   /// Optional desktop system tray & window bridge.
   final SystemTrayService? trayService;
 
+  /// Optional fast navigation & universal search service (`Ctrl+K`).
+  final FastNavigationService? fastNavigationService;
+
   @override
   State<AppShell> createState() => _AppShellState();
 }
@@ -235,6 +245,8 @@ class _AppShellState extends State<AppShell> {
   late bool _isLabsEnabled;
   MediaReviewSection? _pendingMediaSection;
   StorageViewMode? _pendingStorageViewMode;
+  SettingsSection? _pendingSettingsSection;
+  bool _isCommandPaletteOpen = false;
   bool _hasUserNavigated = false;
 
   @override
@@ -435,6 +447,7 @@ class _AppShellState extends State<AppShell> {
         key: const ValueKey(AppDestination.settings),
         controller: widget.settingsController,
         autoCareController: widget.autoCareController,
+        initialSection: _pendingSettingsSection,
       ),
     };
   }
@@ -576,6 +589,7 @@ class _AppShellState extends State<AppShell> {
         autoCareController: widget.autoCareController,
         developerController: widget.developerController,
         onOpenLabs: () => _selectV2Destination(V2Destination.labs),
+        initialSection: _pendingSettingsSection,
       ),
       V2Destination.labs => LabsPage(
         key: const ValueKey(V2Destination.labs),
@@ -598,6 +612,8 @@ class _AppShellState extends State<AppShell> {
         if (_isLabsEnabled) V2Destination.labs,
       ];
       return <ShortcutActivator, VoidCallback>{
+        const SingleActivator(LogicalKeyboardKey.keyK, control: true):
+            _openCommandPalette,
         for (var i = 0; i < ordered.length && i < _numberKeys.length; i++)
           SingleActivator(_numberKeys[i], alt: true): () =>
               _selectV2Destination(ordered[i]),
@@ -607,6 +623,8 @@ class _AppShellState extends State<AppShell> {
     }
 
     return <ShortcutActivator, VoidCallback>{
+      const SingleActivator(LogicalKeyboardKey.keyK, control: true):
+          _openCommandPalette,
       for (
         var i = 0;
         i < AppDestination.values.length && i < _numberKeys.length;
@@ -617,6 +635,251 @@ class _AppShellState extends State<AppShell> {
     };
   }
 
+  FastNavigationService get _resolvedFastNavigationService =>
+      widget.fastNavigationService ??
+      LocalFastNavigationService(
+        recommendationsLoader: widget.homeController == null
+            ? null
+            : () async => widget.homeController!.feedItems,
+      );
+
+  Future<void> _openCommandPalette() async {
+    if (_isCommandPaletteOpen || !mounted) {
+      return;
+    }
+    _isCommandPaletteOpen = true;
+    try {
+      final selected = await showCommandPaletteDialog(
+        context: context,
+        service: _resolvedFastNavigationService,
+        isV2Navigation: _isV2Navigation,
+        includeLabs: _isLabsEnabled,
+        includeHibernation: _isV2HibernationEnabled ||
+            (widget.developerController?.scanFolders.isNotEmpty ?? false),
+      );
+      if (selected != null && mounted) {
+        await _handleFastNavigationItem(selected);
+      }
+    } finally {
+      _isCommandPaletteOpen = false;
+    }
+  }
+
+  Future<void> _handleFastNavigationItem(FastNavigationItem item) async {
+    switch (item.category) {
+      case FastNavigationCategory.action:
+        await _executeFastAction(item.actionKind);
+      case FastNavigationCategory.screen:
+        _navigateToScreenTarget(item.screenTarget);
+      case FastNavigationCategory.setting:
+        _pendingSettingsSection = item.settingsSection;
+        if (_isV2Navigation) {
+          _selectV2Destination(V2Destination.settings);
+        } else {
+          _selectDestination(AppDestination.settings);
+        }
+      case FastNavigationCategory.recommendation:
+        if (item.recommendationAction != null) {
+          _openRecommendation(item.recommendationAction!);
+        }
+      case FastNavigationCategory.folder:
+        if (item.path != null &&
+            _isV2Navigation &&
+            _isV2StorageEnabled &&
+            widget.storageExplorerController != null) {
+          _pendingStorageViewMode = StorageViewMode.explorer;
+          _selectV2Destination(V2Destination.storage);
+          await widget.storageExplorerController!.navigateTo(item.path!);
+        } else if (_isV2Navigation) {
+          _pendingStorageViewMode = StorageViewMode.explorer;
+          _selectV2Destination(V2Destination.storage);
+        } else {
+          _selectDestination(AppDestination.cleanup);
+        }
+      case FastNavigationCategory.file:
+        if (item.path != null &&
+            _isV2Navigation &&
+            _isV2StorageEnabled &&
+            widget.storageExplorerController != null) {
+          _pendingStorageViewMode = StorageViewMode.explorer;
+          _selectV2Destination(V2Destination.storage);
+          final folder = item.parentFolderPath;
+          if (folder != null && folder.isNotEmpty) {
+            await widget.storageExplorerController!.navigateTo(folder);
+          } else {
+            await widget.storageExplorerController!.load();
+          }
+          final entries =
+              widget.storageExplorerController!.snapshot?.entries;
+          if (entries != null) {
+            for (final entry in entries) {
+              if (entry.path == item.path) {
+                await widget.storageExplorerController!.selectEntry(entry);
+                break;
+              }
+            }
+          }
+        } else if (_isV2Navigation) {
+          _pendingStorageViewMode = StorageViewMode.explorer;
+          _selectV2Destination(V2Destination.storage);
+        } else {
+          _selectDestination(AppDestination.cleanup);
+        }
+    }
+  }
+
+  Future<void> _executeFastAction(FastNavigationActionKind? action) async {
+    switch (action) {
+      case FastNavigationActionKind.cleanNow:
+        if (_isV2Navigation) {
+          if (_isV2StorageEnabled && widget.smartCleanupController != null) {
+            _pendingStorageViewMode = StorageViewMode.smartCleanup;
+            unawaited(widget.smartCleanupController!.load());
+          }
+          _selectV2Destination(V2Destination.storage);
+        } else {
+          if (widget.fileFinderController != null) {
+            unawaited(
+              widget.fileFinderController!.setActiveTab(CleanupTab.junk),
+            );
+          }
+          _selectDestination(AppDestination.cleanup);
+        }
+      case FastNavigationActionKind.startQuickReview:
+        if (_isV2Navigation) {
+          _selectV2Destination(V2Destination.organise);
+          final swipeService = widget.inboxSwipeReviewService;
+          final inboxController = widget.fileInboxController;
+          if (_isV2FileInboxEnabled &&
+              swipeService != null &&
+              inboxController != null &&
+              mounted) {
+            if (inboxController.allItems.isEmpty) {
+              await inboxController.refresh();
+            }
+            if (!mounted) {
+              return;
+            }
+            final reviewController = InboxSwipeReviewController(
+              service: swipeService,
+              availableItems: inboxController.visibleItems.isNotEmpty
+                  ? inboxController.visibleItems
+                  : inboxController.allItems,
+            );
+            await Navigator.of(context).push<void>(
+              MaterialPageRoute<void>(
+                builder: (_) => InboxSwipeReviewPage(
+                  controller: reviewController,
+                ),
+              ),
+            );
+            reviewController.dispose();
+            if (mounted) {
+              await inboxController.refresh();
+            }
+          }
+        } else {
+          _selectDestination(AppDestination.mediaReview);
+        }
+      case FastNavigationActionKind.checkUpdates:
+        if (_isV2Navigation) {
+          _selectV2Destination(V2Destination.maintain);
+        }
+        if (widget.updatesController != null) {
+          unawaited(widget.updatesController!.checkNow());
+        }
+      case FastNavigationActionKind.scanStorage:
+        if (_isV2Navigation) {
+          _selectV2Destination(V2Destination.home);
+        } else {
+          _selectDestination(AppDestination.dashboard);
+        }
+        unawaited(widget.dashboardController?.startScan(forceFullRescan: true));
+      case FastNavigationActionKind.openRecovery:
+        _pendingStorageViewMode = StorageViewMode.recovery;
+        _selectV2Destination(V2Destination.storage);
+      case FastNavigationActionKind.openTimeline:
+        _pendingStorageViewMode = StorageViewMode.timeline;
+        _selectV2Destination(V2Destination.storage);
+      case FastNavigationActionKind.openAutoCare:
+        if (_isV2Navigation) {
+          _pendingSettingsSection = SettingsSection.autoCare;
+          _selectV2Destination(V2Destination.settings);
+        } else {
+          _selectDestination(AppDestination.automation);
+        }
+      case null:
+        break;
+    }
+  }
+
+  void _navigateToScreenTarget(FastNavigationScreenTarget? target) {
+    if (target == null) {
+      return;
+    }
+    if (!_isV2Navigation) {
+      switch (target) {
+        case FastNavigationScreenTarget.home:
+          _selectDestination(AppDestination.dashboard);
+        case FastNavigationScreenTarget.storage:
+        case FastNavigationScreenTarget.smartCleanup:
+        case FastNavigationScreenTarget.timeline:
+        case FastNavigationScreenTarget.recovery:
+          _selectDestination(AppDestination.cleanup);
+        case FastNavigationScreenTarget.hibernation:
+          _selectDestination(AppDestination.developer);
+        case FastNavigationScreenTarget.organise:
+          _selectDestination(AppDestination.mediaReview);
+        case FastNavigationScreenTarget.maintain:
+          _selectV2Destination(V2Destination.maintain);
+        case FastNavigationScreenTarget.activity:
+          _selectDestination(AppDestination.activity);
+        case FastNavigationScreenTarget.settings:
+          _pendingSettingsSection = null;
+          _selectDestination(AppDestination.settings);
+        case FastNavigationScreenTarget.autoCare:
+          _selectDestination(AppDestination.automation);
+        case FastNavigationScreenTarget.labs:
+          _selectV2Destination(V2Destination.labs);
+      }
+      return;
+    }
+
+    switch (target) {
+      case FastNavigationScreenTarget.home:
+        _selectV2Destination(V2Destination.home);
+      case FastNavigationScreenTarget.storage:
+        _pendingStorageViewMode = StorageViewMode.explorer;
+        _selectV2Destination(V2Destination.storage);
+      case FastNavigationScreenTarget.smartCleanup:
+        _pendingStorageViewMode = StorageViewMode.smartCleanup;
+        _selectV2Destination(V2Destination.storage);
+      case FastNavigationScreenTarget.timeline:
+        _pendingStorageViewMode = StorageViewMode.timeline;
+        _selectV2Destination(V2Destination.storage);
+      case FastNavigationScreenTarget.recovery:
+        _pendingStorageViewMode = StorageViewMode.recovery;
+        _selectV2Destination(V2Destination.storage);
+      case FastNavigationScreenTarget.hibernation:
+        _pendingStorageViewMode = StorageViewMode.hibernation;
+        _selectV2Destination(V2Destination.storage);
+      case FastNavigationScreenTarget.organise:
+        _selectV2Destination(V2Destination.organise);
+      case FastNavigationScreenTarget.maintain:
+        _selectV2Destination(V2Destination.maintain);
+      case FastNavigationScreenTarget.activity:
+        _selectV2Destination(V2Destination.activity);
+      case FastNavigationScreenTarget.settings:
+        _pendingSettingsSection = null;
+        _selectV2Destination(V2Destination.settings);
+      case FastNavigationScreenTarget.autoCare:
+        _pendingSettingsSection = SettingsSection.autoCare;
+        _selectV2Destination(V2Destination.settings);
+      case FastNavigationScreenTarget.labs:
+        _selectV2Destination(V2Destination.labs);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final sidebar = _isV2Navigation
@@ -624,10 +887,12 @@ class _AppShellState extends State<AppShell> {
             selectedDestination: _selectedV2Destination,
             onDestinationSelected: _selectV2Destination,
             showLabs: _isLabsEnabled,
+            onOpenSearch: _openCommandPalette,
           )
         : AppSidebar(
             selectedDestination: _selectedDestination,
             onDestinationSelected: _selectDestination,
+            onOpenSearch: _openCommandPalette,
           );
 
     final activePage = _isV2Navigation
