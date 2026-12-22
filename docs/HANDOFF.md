@@ -408,3 +408,13 @@ lib/
   - **Verification & Previews:** Added `test/core/widgets/v2_widgets_test.dart` and `test/core/widgets/design_refresh_preview_test.dart` (rendering light & dark theme previews in `test/core/widgets/goldens/v2_design_{light,dark}.png`); verified `flutter analyze` (0 issues), `flutter test -j 2` (all 204 tests passing), and `flutter build linux --debug`.
 - **Phase Status:** Phase A is complete.
 - **Next:** Prompt 6 (recommendation engine).
+
+## V2 Entry 6 — 2026-12-22 (Attention Feed Recommendation Engine)
+
+- **Status:** Built the offline, pure-Dart recommendation engine behind the Attention Feed (no UI yet) on branch `feature/v2-recommendation-engine`:
+  - **Domain Contracts & Models (`lib/features/dashboard/domain/recommendation_models.dart`, `recommendation_provider.dart`, `attention_feed_engine.dart`):** Defined `RecommendationProvider` (`source`, `getRecommendations`), `AttentionFeedEngine` (`refresh`, `getActiveFeed`, `decide`), `RecommendationCandidate`, `RecommendationItem`, `RecommendationAction`, `RecommendationUrgency`, `RecommendationStatus`, and `RecommendationDecision` (`review`, `remindLater`, `ignore`).
+  - **Deterministic Offline Ranking (`lib/features/dashboard/data/recommendation_ranker.dart`):** `RecommendationRanker` scores and sorts candidates deterministically using urgency (`critical > high > medium > low`) combined with bounded logarithmic size and item-count benefit and deterministic tie-breaking, without any AI model or network calls.
+  - **Persistent Decisions (`lib/features/dashboard/data/default_attention_feed_engine.dart`):** `DefaultAttentionFeedEngine` persists state in `RecommendationsRepository` and `IgnoredItemsRepository`, isolates provider failures, wakes snoozed (`remindLater`) recommendations once `now >= snoozedUntil`, keeps ignored recommendations hidden across refreshes and restarts unless their `materialSignature` changes, and cleans up resolved stale items.
+  - **Feature Providers (`lib/features/dashboard/data/providers/`):** Added concrete providers for all five feature areas: `CleanupRecommendationProvider`, `DuplicatesRecommendationProvider`, `DownloadsRecommendationProvider`, `UpdatesRecommendationProvider`, and `ProjectsRecommendationProvider`.
+  - **Verification:** Added `test/features/dashboard/recommendation_ranker_test.dart`, `test/features/dashboard/attention_feed_engine_test.dart`, and `test/features/dashboard/feature_recommendation_providers_test.dart`; verified `flutter analyze` (0 issues) and `flutter test -j 2` (all 219 tests passing).
+- **Next:** Prompt 7 (Home screen).
