@@ -1,50 +1,6 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:storage_keeper/app/shell/app_destination.dart';
 import 'package:storage_keeper/app/shell/v2_destination.dart';
 import 'package:storage_keeper/core/theme/app_spacing.dart';
-
-/// Persistent desktop side navigation for switching between V1 destinations.
-class AppSidebar extends StatelessWidget {
-  /// Creates an [AppSidebar].
-  const AppSidebar({
-    required this.selectedDestination,
-    required this.onDestinationSelected,
-    this.onOpenSearch,
-    super.key,
-  });
-
-  /// Currently active destination.
-  final AppDestination selectedDestination;
-
-  /// Callback invoked when the user selects a destination.
-  final ValueChanged<AppDestination> onDestinationSelected;
-
-  /// Optional callback to open the universal search & command palette.
-  final VoidCallback? onOpenSearch;
-
-  @override
-  Widget build(BuildContext context) {
-    return _SidebarContainer(
-      onOpenSearch: onOpenSearch,
-      primaryList: ListView.separated(
-        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
-        itemCount: AppDestination.values.length,
-        separatorBuilder: (_, _) => const SizedBox(height: AppSpacing.xs),
-        itemBuilder: (context, index) {
-          final destination = AppDestination.values[index];
-          return _SidebarItem(
-            label: destination.label,
-            icon: destination.icon,
-            selectedIcon: destination.selectedIcon,
-            shortcutHint: 'Alt+${index + 1}',
-            isSelected: destination == selectedDestination,
-            onTap: () => onDestinationSelected(destination),
-          );
-        },
-      ),
-    );
-  }
-}
 
 /// Persistent desktop side navigation for the Version 2 shell.
 ///

@@ -30,10 +30,6 @@ import 'package:storage_keeper/features/automation/data/systemd_scheduler_servic
 import 'package:storage_keeper/features/automation/ui/automation_controller.dart';
 import 'package:storage_keeper/features/cleanup/data/local_cleanup_service.dart';
 import 'package:storage_keeper/features/cleanup/data/local_duplicate_service.dart';
-import 'package:storage_keeper/features/cleanup/data/local_file_finder_service.dart';
-import 'package:storage_keeper/features/cleanup/ui/cleanup_controller.dart';
-import 'package:storage_keeper/features/cleanup/ui/duplicate_controller.dart';
-import 'package:storage_keeper/features/cleanup/ui/file_finder_controller.dart';
 import 'package:storage_keeper/features/dashboard/data/default_attention_feed_engine.dart';
 import 'package:storage_keeper/features/dashboard/data/isolate_storage_scanner.dart';
 import 'package:storage_keeper/features/dashboard/data/providers/downloads_recommendation_provider.dart';
@@ -55,19 +51,7 @@ import 'package:storage_keeper/features/fast_navigation/data/local_fast_navigati
 import 'package:storage_keeper/features/file_inbox/data/local_file_inbox_service.dart';
 import 'package:storage_keeper/features/file_inbox/data/local_inbox_swipe_review_service.dart';
 import 'package:storage_keeper/features/file_inbox/ui/file_inbox_controller.dart';
-import 'package:storage_keeper/features/media_review/data/local_audio_organizer_service.dart';
-import 'package:storage_keeper/features/media_review/data/local_document_organizer_service.dart';
 import 'package:storage_keeper/features/media_review/data/local_downloads_inbox_service.dart';
-import 'package:storage_keeper/features/media_review/data/local_folder_target_service.dart';
-import 'package:storage_keeper/features/media_review/data/local_media_index_service.dart';
-import 'package:storage_keeper/features/media_review/data/local_smart_session_service.dart';
-import 'package:storage_keeper/features/media_review/data/local_swipe_review_service.dart';
-import 'package:storage_keeper/features/media_review/ui/audio_organizer_controller.dart';
-import 'package:storage_keeper/features/media_review/ui/documents_organizer_controller.dart';
-import 'package:storage_keeper/features/media_review/ui/downloads_inbox_controller.dart';
-import 'package:storage_keeper/features/media_review/ui/folder_targets_controller.dart';
-import 'package:storage_keeper/features/media_review/ui/media_library_controller.dart';
-import 'package:storage_keeper/features/media_review/ui/smart_sessions_controller.dart';
 import 'package:storage_keeper/features/places/data/local_places_service.dart';
 import 'package:storage_keeper/features/places/ui/places_controller.dart';
 import 'package:storage_keeper/features/settings/data/local_settings_bundle_service.dart';
@@ -191,7 +175,6 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
     protectedLocationsRepository: protectedLocationsRepository,
     settingsService: settingsService,
   );
-  final cleanupController = CleanupController(cleanupService: cleanupService);
 
   final updateService = LocalUpdateService(
     settingsService: settingsService,
@@ -239,49 +222,10 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
     notificationService: notificationService,
   );
 
-  final fileFinderService = LocalFileFinderService(
-    safeTrashService: safeTrashService,
-    settingsService: settingsService,
-    protectedLocationsRepository: protectedLocationsRepository,
-  );
-  final fileFinderController = FileFinderController(
-    service: fileFinderService,
-  );
-
   final duplicateService = LocalDuplicateService(
     safeTrashService: safeTrashService,
     settingsService: settingsService,
     protectedLocationsRepository: protectedLocationsRepository,
-  );
-  final duplicateController = DuplicateController(
-    service: duplicateService,
-  );
-
-  final mediaIndexService = LocalMediaIndexService(
-    repository: mediaIndexRepository,
-    settingsService: settingsService,
-  );
-  final mediaLibraryController = MediaLibraryController(
-    service: mediaIndexService,
-  );
-  final swipeReviewService = LocalSwipeReviewService(
-    mediaIndexService: mediaIndexService,
-    mediaIndexRepository: mediaIndexRepository,
-    safeTrashService: safeTrashService,
-  );
-  final folderTargetService = LocalFolderTargetService(
-    settingsService: settingsService,
-    actionLogRepository: actionLogRepository,
-    mediaIndexRepository: mediaIndexRepository,
-    protectedLocationsRepository: protectedLocationsRepository,
-    mediaIndexService: mediaIndexService,
-  );
-  final folderTargetsController = FolderTargetsController(
-    service: folderTargetService,
-  );
-  final smartSessionService = LocalSmartSessionService();
-  final smartSessionsController = SmartSessionsController(
-    service: smartSessionService,
   );
 
   final rulesRepository = SqliteRulesRepository(database);
@@ -300,36 +244,12 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
     automationService: automationService,
   );
 
-  final audioOrganizerService = LocalAudioOrganizerService(
-    safeTrashService: safeTrashService,
-    actionLogRepository: actionLogRepository,
-    mediaIndexService: mediaIndexService,
-    mediaIndexRepository: mediaIndexRepository,
-    fileMover: fileMover,
-  );
-  final audioOrganizerController = AudioOrganizerController(
-    service: audioOrganizerService,
-  );
-
-  final documentOrganizerService = LocalDocumentOrganizerService(
-    safeTrashService: safeTrashService,
-    actionLogRepository: actionLogRepository,
-    mediaIndexService: mediaIndexService,
-    fileMover: fileMover,
-  );
-  final documentsOrganizerController = DocumentsOrganizerController(
-    service: documentOrganizerService,
-  );
-
   final downloadsInboxService = LocalDownloadsInboxService(
     safeTrashService: safeTrashService,
     settingsService: settingsService,
     actionLogRepository: actionLogRepository,
     sortingRuleService: sortingRuleService,
     fileMover: fileMover,
-  );
-  final downloadsInboxController = DownloadsInboxController(
-    service: downloadsInboxService,
   );
 
   final activityService = LocalActivityService(
@@ -496,21 +416,6 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
   );
 
   final featureFlagService = DefaultFeatureFlagService(settingsService);
-  final initialV2NavigationEnabled = await featureFlagService.isEnabled(
-    V2FeatureFlag.newNavigation,
-  );
-  final initialV2HomeEnabled = await featureFlagService.isEnabled(
-    V2FeatureFlag.newHome,
-  );
-  final initialV2StorageEnabled = await featureFlagService.isEnabled(
-    V2FeatureFlag.newStorage,
-  );
-  final initialV2FileInboxEnabled = await featureFlagService.isEnabled(
-    V2FeatureFlag.fileInbox,
-  );
-  final initialV2RecoveryEnabled = await featureFlagService.isEnabled(
-    V2FeatureFlag.recovery,
-  );
   final initialLabsEnabled = await featureFlagService.isEnabled(
     V2FeatureFlag.labs,
   );
@@ -546,11 +451,6 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
     StorageKeeperApp(
       featureFlagService: featureFlagService,
       settingsService: settingsService,
-      initialV2NavigationEnabled: initialV2NavigationEnabled,
-      initialV2HomeEnabled: initialV2HomeEnabled,
-      initialV2StorageEnabled: initialV2StorageEnabled,
-      initialV2FileInboxEnabled: initialV2FileInboxEnabled,
-      initialV2RecoveryEnabled: initialV2RecoveryEnabled,
       initialLabsEnabled: initialLabsEnabled,
       initialV2Destination: initialV2Destination,
       homeController: homeController,
@@ -561,16 +461,6 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
       fileInboxController: fileInboxController,
       inboxSwipeReviewService: inboxSwipeReviewService,
       dashboardController: dashboardController,
-      cleanupController: cleanupController,
-      fileFinderController: fileFinderController,
-      duplicateController: duplicateController,
-      mediaLibraryController: mediaLibraryController,
-      swipeReviewService: swipeReviewService,
-      folderTargetsController: folderTargetsController,
-      smartSessionsController: smartSessionsController,
-      audioOrganizerController: audioOrganizerController,
-      documentsOrganizerController: documentsOrganizerController,
-      downloadsInboxController: downloadsInboxController,
       autoCareController: autoCareController,
       automationController: automationController,
       updatesController: updatesController,

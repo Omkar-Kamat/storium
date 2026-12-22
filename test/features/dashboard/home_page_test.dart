@@ -11,7 +11,6 @@ import 'package:storage_keeper/core/database/repositories/ignored_items_reposito
 import 'package:storage_keeper/core/database/repositories/recommendations_repository.dart';
 import 'package:storage_keeper/core/theme/app_theme.dart';
 import 'package:storage_keeper/core/widgets/widgets.dart';
-import 'package:storage_keeper/features/cleanup/ui/cleanup_page.dart';
 import 'package:storage_keeper/features/dashboard/data/default_attention_feed_engine.dart';
 import 'package:storage_keeper/features/dashboard/domain/recommendation_models.dart';
 import 'package:storage_keeper/features/dashboard/domain/recommendation_provider.dart';
@@ -379,8 +378,6 @@ void main() {
 
       await tester.pumpWidget(
         StorageKeeperApp(
-          initialV2NavigationEnabled: true,
-          initialV2HomeEnabled: true,
           initialV2Destination: V2Destination.home,
           homeController: homeController,
         ),
@@ -391,7 +388,7 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, 'Review'));
       await tester.pumpAndSettle();
 
-      expect(find.byType(CleanupPage), findsOneWidget);
+      expect(find.text('Storage Explorer unavailable'), findsOneWidget);
 
       homeController.dispose();
     },

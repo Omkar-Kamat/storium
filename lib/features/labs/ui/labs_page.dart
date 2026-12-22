@@ -236,28 +236,12 @@ class _LabsPageState extends State<LabsPage> {
 
   String _flagTitle(V2FeatureFlag flag) {
     return switch (flag) {
-      V2FeatureFlag.newNavigation => 'V2 Navigation Shell',
-      V2FeatureFlag.newHome => 'V2 Home Screen',
-      V2FeatureFlag.newStorage => 'V2 Storage & Best Copy',
-      V2FeatureFlag.fileInbox => 'V2 File Inbox',
-      V2FeatureFlag.recovery => 'V2 Recovery Center',
-      V2FeatureFlag.autoCare => 'V2 Auto Care',
-      V2FeatureFlag.hibernation => 'V2 Project Hibernation',
       V2FeatureFlag.labs => 'Show Labs in Sidebar',
     };
   }
 
   String _flagDescription(V2FeatureFlag flag) {
     return switch (flag) {
-      V2FeatureFlag.newNavigation =>
-        'Use the 4 primary + 2 footer V2 navigation layout.',
-      V2FeatureFlag.newHome => 'Enable the unified V2 Home recommendations view.',
-      V2FeatureFlag.newStorage => 'Enable the V2 Storage and Best Copy view.',
-      V2FeatureFlag.fileInbox => 'Enable the V2 File Inbox triage workflow.',
-      V2FeatureFlag.recovery => 'Enable the V2 Recovery center.',
-      V2FeatureFlag.autoCare => 'Enable V2 Auto Care scheduling.',
-      V2FeatureFlag.hibernation =>
-        'Enable V2 Project Hibernation for stale repositories.',
       V2FeatureFlag.labs =>
         'Pin the Labs entry to the sidebar footer for quick access.',
     };

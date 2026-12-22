@@ -1,31 +1,7 @@
 import 'settings_service.dart';
 
-/// Feature flags for gradually rolling out Version 2 screens and areas.
-///
-/// Each flag defaults to `false` so existing V1 screens remain active until
-/// the corresponding V2 experience is ready and enabled in settings.
+/// Feature flags for optional or experimental Version 2 experiences.
 enum V2FeatureFlag {
-  /// New V2 navigation shell (Home, Storage, Organise, Maintain + Activity, Settings).
-  newNavigation('v2_flag_new_navigation'),
-
-  /// New unified V2 Home screen.
-  newHome('v2_flag_new_home'),
-
-  /// New V2 Storage overview and Best Copy experience.
-  newStorage('v2_flag_new_storage'),
-
-  /// New V2 File Inbox triage workflow.
-  fileInbox('v2_flag_file_inbox'),
-
-  /// New V2 Recovery center for restoring or purging staged files.
-  recovery('v2_flag_recovery'),
-
-  /// New V2 Auto Care scheduled health and update experience.
-  autoCare('v2_flag_auto_care'),
-
-  /// New V2 Project Hibernation workflow for stale developer projects.
-  hibernation('v2_flag_hibernation'),
-
   /// Experimental V2 Labs area for gated/advanced developer tools.
   labs('v2_flag_labs');
 

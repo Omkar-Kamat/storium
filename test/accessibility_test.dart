@@ -4,7 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:storage_keeper/app/app.dart';
-import 'package:storage_keeper/app/shell/app_destination.dart';
+import 'package:storage_keeper/app/shell/v2_destination.dart';
 import 'package:storage_keeper/core/theme/app_theme.dart';
 
 double _linearize(double channel) {
@@ -71,7 +71,7 @@ void main() {
       }
     });
 
-    testWidgets('supports Alt+1..8 keyboard navigation across destinations', (
+    testWidgets('supports Alt+1..6 keyboard navigation across destinations', (
       tester,
     ) async {
       tester.view.physicalSize = const Size(1280, 800);
@@ -81,23 +81,23 @@ void main() {
       await tester.pumpWidget(const StorageKeeperApp());
       await tester.pumpAndSettle();
 
-      // Press Alt+2 to jump to Cleanup.
+      // Press Alt+2 to jump to Storage.
       await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
       await tester.sendKeyDownEvent(LogicalKeyboardKey.digit2);
       await tester.sendKeyUpEvent(LogicalKeyboardKey.digit2);
       await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
       await tester.pumpAndSettle();
 
-      expect(find.text(AppDestination.cleanup.label), findsWidgets);
+      expect(find.text(V2Destination.storage.label), findsWidgets);
 
-      // Press Alt+8 to jump to Settings.
+      // Press Alt+6 to jump to Settings.
       await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
-      await tester.sendKeyDownEvent(LogicalKeyboardKey.digit8);
-      await tester.sendKeyUpEvent(LogicalKeyboardKey.digit8);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.digit6);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.digit6);
       await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
       await tester.pumpAndSettle();
 
-      expect(find.text(AppDestination.settings.label), findsWidgets);
+      expect(find.text(V2Destination.settings.label), findsWidgets);
     });
 
     testWidgets('renders shell without overflow at 2.0x text scale', (

@@ -10,7 +10,6 @@ import 'package:storage_keeper/features/fast_navigation/domain/fast_navigation_s
 Future<FastNavigationItem?> showCommandPaletteDialog({
   required BuildContext context,
   required FastNavigationService service,
-  required bool isV2Navigation,
   required bool includeLabs,
   required bool includeHibernation,
 }) {
@@ -18,7 +17,6 @@ Future<FastNavigationItem?> showCommandPaletteDialog({
     context: context,
     builder: (dialogContext) => CommandPaletteDialog(
       service: service,
-      isV2Navigation: isV2Navigation,
       includeLabs: includeLabs,
       includeHibernation: includeHibernation,
     ),
@@ -33,7 +31,6 @@ class CommandPaletteDialog extends StatefulWidget {
   /// Creates a [CommandPaletteDialog].
   const CommandPaletteDialog({
     required this.service,
-    this.isV2Navigation = true,
     this.includeLabs = false,
     this.includeHibernation = false,
     super.key,
@@ -41,9 +38,6 @@ class CommandPaletteDialog extends StatefulWidget {
 
   /// Local search and command service.
   final FastNavigationService service;
-
-  /// Whether V2 navigation destinations are active.
-  final bool isV2Navigation;
 
   /// Whether Labs is enabled.
   final bool includeLabs;
@@ -87,7 +81,6 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
     final generation = ++_searchGeneration;
     final results = await widget.service.search(
       _queryController.text,
-      isV2Navigation: widget.isV2Navigation,
       includeLabs: widget.includeLabs,
       includeHibernation: widget.includeHibernation,
       categoryFilter: _categoryFilter,

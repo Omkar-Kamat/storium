@@ -64,7 +64,6 @@ class StorageExplorerPage extends StatefulWidget {
     this.onManageDevFolders,
     this.initialViewMode = StorageViewMode.explorer,
     this.onRefreshStorage,
-    this.onOpenCleanupTools,
     super.key,
   });
 
@@ -103,9 +102,6 @@ class StorageExplorerPage extends StatefulWidget {
 
   /// Optional callback to trigger a background storage rescan.
   final Future<void> Function()? onRefreshStorage;
-
-  /// Optional callback to open legacy cleanup/duplicate tools when needed.
-  final VoidCallback? onOpenCleanupTools;
 
   @override
   State<StorageExplorerPage> createState() => _StorageExplorerPageState();
@@ -645,14 +641,6 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
                 _setViewMode(selection.first);
               }
             },
-          ),
-          const SizedBox(width: AppSpacing.sm),
-        ],
-        if (widget.onOpenCleanupTools != null) ...[
-          OutlinedButton.icon(
-            onPressed: widget.onOpenCleanupTools,
-            icon: const Icon(Icons.cleaning_services_outlined, size: 16),
-            label: const Text('Cleanup tools'),
           ),
           const SizedBox(width: AppSpacing.sm),
         ],

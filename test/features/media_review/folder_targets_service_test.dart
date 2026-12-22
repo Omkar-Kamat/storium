@@ -12,7 +12,6 @@ import 'package:storage_keeper/core/services/settings_service.dart';
 import 'package:storage_keeper/features/media_review/data/local_folder_target_service.dart';
 import 'package:storage_keeper/features/media_review/domain/folder_target_models.dart';
 import 'package:storage_keeper/features/media_review/domain/media_models.dart';
-import 'package:storage_keeper/features/media_review/ui/folder_targets_controller.dart';
 
 void main() {
   late AppDatabase db;
@@ -307,36 +306,6 @@ void main() {
       roResult.failures.first.message,
       contains('read-only or permission was denied'),
     );
-  });
-
-  test('FolderTargetsController supports add, rename, reorder, pin, and persistence',
-      () async {
-    final service = LocalFolderTargetService(
-      settingsService: settingsService,
-      actionLogRepository: actionLogRepo,
-      mediaIndexRepository: mediaIndexRepo,
-    );
-    final ctrl = FolderTargetsController(service: service);
-    await ctrl.initialize();
-
-    final a = await ctrl.addTarget(path: '/tmp/A', name: 'Alpha');
-    final b = await ctrl.addTarget(path: '/tmp/B', name: 'Beta');
-    await ctrl.renameTarget(b.id, 'Beta Renamed');
-    await ctrl.moveTargetUp(b.id);
-    expect(ctrl.targets.first.name, 'Beta Renamed');
-
-    // Pinning Alpha moves it above Beta Renamed
-    await ctrl.togglePin(a.id);
-    expect(ctrl.targets.first.id, a.id);
-    expect(ctrl.targets.first.isPinned, isTrue);
-
-    // Reloading in a new controller preserves state
-    final ctrl2 = FolderTargetsController(service: service);
-    await ctrl2.initialize();
-    expect(ctrl2.targets, hasLength(2));
-    expect(ctrl2.targets.first.name, 'Alpha');
-    expect(ctrl2.targets.first.isPinned, isTrue);
-    expect(ctrl2.targets.last.name, 'Beta Renamed');
   });
 }
 

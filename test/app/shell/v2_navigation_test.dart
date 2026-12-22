@@ -28,7 +28,6 @@ void main() {
     Future<void> pumpApp(
       WidgetTester tester, {
       Size size = const Size(1280, 800),
-      bool initialV2NavigationEnabled = false,
       bool initialLabsEnabled = false,
     }) async {
       tester.view.physicalSize = size;
@@ -39,39 +38,21 @@ void main() {
         StorageKeeperApp(
           featureFlagService: flagService,
           settingsService: settingsService,
-          initialV2NavigationEnabled: initialV2NavigationEnabled,
           initialLabsEnabled: initialLabsEnabled,
         ),
       );
       await tester.pumpAndSettle();
     }
 
-    testWidgets('keeps V1 eight-destination navigation when flag is false', (
-      tester,
-    ) async {
-      await pumpApp(tester);
-
-      expect(find.text('Dashboard'), findsWidgets);
-      expect(find.text('Cleanup'), findsWidgets);
-      expect(find.text('Media Review'), findsWidgets);
-      expect(find.text('Updates'), findsWidgets);
-      expect(find.text('Auto Care'), findsWidgets);
-      expect(find.text('Activity'), findsWidgets);
-      expect(find.text('Developer'), findsWidgets);
-      expect(find.text('Settings'), findsWidgets);
-      expect(find.text('Organise'), findsNothing);
-    });
-
     testWidgets(
-      'renders V2 primary & footer destinations and temporarily maps to old screens',
+      'renders V2 primary & footer destinations',
       (tester) async {
-        await flagService.setEnabled(V2FeatureFlag.newNavigation, enabled: true);
         await pumpApp(tester);
 
         final expectedDestinations = [
-          ('Home', 'Storage Overview'),
-          ('Storage', 'Ready to scan for safe cleanup items'),
-          ('Organise', 'Media index not configured'),
+          ('Home', 'Held in Recovery'),
+          ('Storage', 'Storage Explorer unavailable'),
+          ('Organise', 'File Inbox unavailable'),
           ('Maintain', 'Update service not wired'),
           ('Activity', 'Activity log unavailable'),
           ('Settings', 'Preferences unavailable'),
@@ -112,7 +93,6 @@ void main() {
     testWidgets(
       'exposes Developer, Automation, and Feature Flags in hidden Labs area',
       (tester) async {
-        await flagService.setEnabled(V2FeatureFlag.newNavigation, enabled: true);
         await pumpApp(tester);
 
         await tester.tap(find.text('Settings').first);
@@ -142,7 +122,6 @@ void main() {
     testWidgets('supports Alt+1..6 and Alt+Shift+L keyboard shortcuts', (
       tester,
     ) async {
-      await flagService.setEnabled(V2FeatureFlag.newNavigation, enabled: true);
       await pumpApp(tester);
 
       Future<void> pressAltDigit(LogicalKeyboardKey digit) async {
@@ -154,13 +133,10 @@ void main() {
       }
 
       await pressAltDigit(LogicalKeyboardKey.digit2);
-      expect(
-        find.text('Ready to scan for safe cleanup items'),
-        findsOneWidget,
-      );
+      expect(find.text('Storage Explorer unavailable'), findsOneWidget);
 
       await pressAltDigit(LogicalKeyboardKey.digit3);
-      expect(find.text('Media index not configured'), findsOneWidget);
+      expect(find.text('File Inbox unavailable'), findsOneWidget);
 
       await pressAltDigit(LogicalKeyboardKey.digit4);
       expect(find.text('Update service not wired'), findsOneWidget);
@@ -172,7 +148,7 @@ void main() {
       expect(find.text('Preferences unavailable'), findsOneWidget);
 
       await pressAltDigit(LogicalKeyboardKey.digit1);
-      expect(find.text('Storage Overview'), findsOneWidget);
+      expect(find.text('Held in Recovery'), findsOneWidget);
 
       await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
       await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
@@ -187,7 +163,6 @@ void main() {
     testWidgets('remembers and restores the last visited V2 destination', (
       tester,
     ) async {
-      await flagService.setEnabled(V2FeatureFlag.newNavigation, enabled: true);
       await pumpApp(tester);
 
       await tester.tap(find.text('Organise').first);
@@ -203,26 +178,24 @@ void main() {
       await tester.pumpAndSettle();
       await pumpApp(tester);
 
-      expect(find.text('Media index not configured'), findsOneWidget);
+      expect(find.text('File Inbox unavailable'), findsOneWidget);
     });
 
     testWidgets('falls back to Home if last visited was Labs while hidden', (
       tester,
     ) async {
-      await flagService.setEnabled(V2FeatureFlag.newNavigation, enabled: true);
       await settingsService.setString(
         AppShell.lastVisitedV2DestinationKey,
         'labs',
       );
       await pumpApp(tester);
 
-      expect(find.text('Storage Overview'), findsOneWidget);
+      expect(find.text('Held in Recovery'), findsOneWidget);
     });
 
     testWidgets('renders V2 shell without overflow at 2.0x text scale', (
       tester,
     ) async {
-      await flagService.setEnabled(V2FeatureFlag.newNavigation, enabled: true);
       tester.view.physicalSize = const Size(1280, 800);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
@@ -233,7 +206,6 @@ void main() {
           child: StorageKeeperApp(
             featureFlagService: flagService,
             settingsService: settingsService,
-            initialV2NavigationEnabled: true,
           ),
         ),
       );

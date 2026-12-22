@@ -92,7 +92,6 @@ void main() {
                   result = await showCommandPaletteDialog(
                     context: context,
                     service: service,
-                    isV2Navigation: true,
                     includeLabs: false,
                     includeHibernation: false,
                   );
@@ -140,7 +139,6 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: AppShell(
-            initialV2NavigationEnabled: true,
             initialV2Destination: V2Destination.home,
             updatesController: updatesController,
           ),
@@ -172,7 +170,6 @@ void main() {
       await tester.pumpWidget(
         const MaterialApp(
           home: AppShell(
-            initialV2NavigationEnabled: true,
             initialV2Destination: V2Destination.home,
           ),
         ),
@@ -228,7 +225,6 @@ void main() {
                   selected = await showCommandPaletteDialog(
                     context: context,
                     service: service,
-                    isV2Navigation: true,
                     includeLabs: false,
                     includeHibernation: false,
                   );

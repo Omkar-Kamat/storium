@@ -9,7 +9,6 @@ abstract interface class FastNavigationService {
   /// active recommendations without running a broad disk query.
   Future<FastNavigationSearchResults> search(
     String query, {
-    bool isV2Navigation = true,
     bool includeLabs = false,
     bool includeHibernation = false,
     FastNavigationCategory? categoryFilter,

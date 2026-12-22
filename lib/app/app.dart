@@ -10,9 +10,6 @@ import 'package:storage_keeper/core/theme/app_theme.dart';
 import 'package:storage_keeper/features/activity/ui/activity_controller.dart';
 import 'package:storage_keeper/features/auto_care/ui/auto_care_controller.dart';
 import 'package:storage_keeper/features/automation/ui/automation_controller.dart';
-import 'package:storage_keeper/features/cleanup/ui/cleanup_controller.dart';
-import 'package:storage_keeper/features/cleanup/ui/duplicate_controller.dart';
-import 'package:storage_keeper/features/cleanup/ui/file_finder_controller.dart';
 import 'package:storage_keeper/features/dashboard/ui/dashboard_controller.dart';
 import 'package:storage_keeper/features/dashboard/ui/home_controller.dart';
 import 'package:storage_keeper/features/developer/ui/dependency_manager_controller.dart';
@@ -22,13 +19,6 @@ import 'package:storage_keeper/features/external_drives/ui/external_drives_contr
 import 'package:storage_keeper/features/fast_navigation/domain/fast_navigation_service.dart';
 import 'package:storage_keeper/features/file_inbox/domain/inbox_swipe_review_service.dart';
 import 'package:storage_keeper/features/file_inbox/ui/file_inbox_controller.dart';
-import 'package:storage_keeper/features/media_review/domain/swipe_review_service.dart';
-import 'package:storage_keeper/features/media_review/ui/audio_organizer_controller.dart';
-import 'package:storage_keeper/features/media_review/ui/documents_organizer_controller.dart';
-import 'package:storage_keeper/features/media_review/ui/downloads_inbox_controller.dart';
-import 'package:storage_keeper/features/media_review/ui/folder_targets_controller.dart';
-import 'package:storage_keeper/features/media_review/ui/media_library_controller.dart';
-import 'package:storage_keeper/features/media_review/ui/smart_sessions_controller.dart';
 import 'package:storage_keeper/features/places/ui/places_controller.dart';
 import 'package:storage_keeper/features/settings/ui/settings_controller.dart';
 import 'package:storage_keeper/features/storage/ui/recovery_controller.dart';
@@ -44,11 +34,6 @@ class StorageKeeperApp extends StatelessWidget {
     this.themeMode = ThemeMode.system,
     this.featureFlagService,
     this.settingsService,
-    this.initialV2NavigationEnabled = false,
-    this.initialV2HomeEnabled = false,
-    this.initialV2StorageEnabled = false,
-    this.initialV2FileInboxEnabled = false,
-    this.initialV2RecoveryEnabled = false,
     this.initialLabsEnabled = false,
     this.initialV2Destination,
     this.homeController,
@@ -59,16 +44,6 @@ class StorageKeeperApp extends StatelessWidget {
     this.fileInboxController,
     this.inboxSwipeReviewService,
     this.dashboardController,
-    this.cleanupController,
-    this.fileFinderController,
-    this.duplicateController,
-    this.mediaLibraryController,
-    this.swipeReviewService,
-    this.folderTargetsController,
-    this.smartSessionsController,
-    this.audioOrganizerController,
-    this.documentsOrganizerController,
-    this.downloadsInboxController,
     this.autoCareController,
     this.automationController,
     this.updatesController,
@@ -96,25 +71,10 @@ class StorageKeeperApp extends StatelessWidget {
   /// Optional settings service used to persist the last visited destination.
   final SettingsService? settingsService;
 
-  /// Initial state for [V2FeatureFlag.newNavigation] before async load finishes.
-  final bool initialV2NavigationEnabled;
-
-  /// Initial state for [V2FeatureFlag.newHome] before async load finishes.
-  final bool initialV2HomeEnabled;
-
-  /// Initial state for [V2FeatureFlag.newStorage] before async load finishes.
-  final bool initialV2StorageEnabled;
-
-  /// Initial state for [V2FeatureFlag.fileInbox] before async load finishes.
-  final bool initialV2FileInboxEnabled;
-
-  /// Initial state for [V2FeatureFlag.recovery] before async load finishes.
-  final bool initialV2RecoveryEnabled;
-
   /// Initial state for [V2FeatureFlag.labs] before async load finishes.
   final bool initialLabsEnabled;
 
-  /// Optional initial V2 destination displayed when V2 navigation is active.
+  /// Optional initial destination displayed when the shell mounts.
   final V2Destination? initialV2Destination;
 
   /// Optional controller wired to the V2 Home screen.
@@ -138,38 +98,8 @@ class StorageKeeperApp extends StatelessWidget {
   /// Optional service enabling Swipe Review 2.0 from the File Inbox.
   final InboxSwipeReviewService? inboxSwipeReviewService;
 
-  /// Optional controller wired to the Dashboard screen.
+  /// Optional controller wired for storage scan triggering.
   final DashboardController? dashboardController;
-
-  /// Optional controller wired to the Cleanup screen.
-  final CleanupController? cleanupController;
-
-  /// Optional controller wired to the Biggest & Forgotten files tools.
-  final FileFinderController? fileFinderController;
-
-  /// Optional controller wired to the Duplicates tool.
-  final DuplicateController? duplicateController;
-
-  /// Optional controller wired to the Media Library screen.
-  final MediaLibraryController? mediaLibraryController;
-
-  /// Optional service wired to full-screen Swipe Review.
-  final SwipeReviewService? swipeReviewService;
-
-  /// Optional controller wired to Media Review folder targets.
-  final FolderTargetsController? folderTargetsController;
-
-  /// Optional controller wired to Media Review smart sessions.
-  final SmartSessionsController? smartSessionsController;
-
-  /// Optional controller wired to Audio Organizer.
-  final AudioOrganizerController? audioOrganizerController;
-
-  /// Optional controller wired to Documents Organizer.
-  final DocumentsOrganizerController? documentsOrganizerController;
-
-  /// Optional controller wired to Downloads Inbox.
-  final DownloadsInboxController? downloadsInboxController;
 
   /// Optional controller wired to the optional Auto Care feature.
   final AutoCareController? autoCareController;
@@ -227,11 +157,6 @@ class StorageKeeperApp extends StatelessWidget {
       home: AppShell(
         featureFlagService: featureFlagService,
         settingsService: settingsService,
-        initialV2NavigationEnabled: initialV2NavigationEnabled,
-        initialV2HomeEnabled: initialV2HomeEnabled,
-        initialV2StorageEnabled: initialV2StorageEnabled,
-        initialV2FileInboxEnabled: initialV2FileInboxEnabled,
-        initialV2RecoveryEnabled: initialV2RecoveryEnabled,
         initialLabsEnabled: initialLabsEnabled,
         initialV2Destination: initialV2Destination,
         homeController: homeController,
@@ -242,16 +167,6 @@ class StorageKeeperApp extends StatelessWidget {
         fileInboxController: fileInboxController,
         inboxSwipeReviewService: inboxSwipeReviewService,
         dashboardController: dashboardController,
-        cleanupController: cleanupController,
-        fileFinderController: fileFinderController,
-        duplicateController: duplicateController,
-        mediaLibraryController: mediaLibraryController,
-        swipeReviewService: swipeReviewService,
-        folderTargetsController: folderTargetsController,
-        smartSessionsController: smartSessionsController,
-        audioOrganizerController: audioOrganizerController,
-        documentsOrganizerController: documentsOrganizerController,
-        downloadsInboxController: downloadsInboxController,
         autoCareController: autoCareController,
         automationController: automationController,
         updatesController: updatesController,

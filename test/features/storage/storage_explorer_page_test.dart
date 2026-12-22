@@ -393,8 +393,6 @@ void main() {
       MaterialApp(
         theme: AppTheme.light(),
         home: AppShell(
-          initialV2NavigationEnabled: true,
-          initialV2StorageEnabled: true,
           initialV2Destination: V2Destination.storage,
           storageExplorerController: controller,
         ),

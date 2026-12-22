@@ -312,8 +312,6 @@ void main() {
       MaterialApp(
         theme: AppTheme.light(),
         home: AppShell(
-          initialV2NavigationEnabled: true,
-          initialV2FileInboxEnabled: true,
           initialV2Destination: V2Destination.organise,
           fileInboxController: controller,
         ),

@@ -21,7 +21,7 @@ void main() {
     });
 
     test('all V2 flags default to false when unset', () async {
-      expect(V2FeatureFlag.values, hasLength(8));
+      expect(V2FeatureFlag.values, hasLength(1));
       final all = await flagService.getAll();
       expect(all.keys, containsAll(V2FeatureFlag.values));
       for (final flag in V2FeatureFlag.values) {
@@ -31,15 +31,11 @@ void main() {
     });
 
     test('setEnabled persists flag state in SettingsService', () async {
-      await flagService.setEnabled(V2FeatureFlag.newHome, enabled: true);
-      await flagService.setEnabled(V2FeatureFlag.recovery, enabled: true);
-      await flagService.setEnabled(V2FeatureFlag.labs, enabled: false);
+      await flagService.setEnabled(V2FeatureFlag.labs, enabled: true);
 
-      expect(await flagService.isEnabled(V2FeatureFlag.newHome), isTrue);
-      expect(await flagService.isEnabled(V2FeatureFlag.recovery), isTrue);
-      expect(await flagService.isEnabled(V2FeatureFlag.labs), isFalse);
+      expect(await flagService.isEnabled(V2FeatureFlag.labs), isTrue);
       expect(
-        await settingsService.getBool(V2FeatureFlag.newHome.settingsKey),
+        await settingsService.getBool(V2FeatureFlag.labs.settingsKey),
         isTrue,
       );
     });

@@ -42,7 +42,6 @@ class LocalFastNavigationService implements FastNavigationService {
   @override
   Future<FastNavigationSearchResults> search(
     String query, {
-    bool isV2Navigation = true,
     bool includeLabs = false,
     bool includeHibernation = false,
     FastNavigationCategory? categoryFilter,
@@ -50,9 +49,8 @@ class LocalFastNavigationService implements FastNavigationService {
     final trimmed = query.trim();
     final lowerQuery = trimmed.toLowerCase();
 
-    final actions = _buildActions(isV2Navigation: isV2Navigation);
+    final actions = _buildActions();
     final screens = _buildScreens(
-      isV2Navigation: isV2Navigation,
       includeLabs: includeLabs,
       includeHibernation: includeHibernation,
     );
@@ -95,7 +93,7 @@ class LocalFastNavigationService implements FastNavigationService {
     );
   }
 
-  List<FastNavigationItem> _buildActions({required bool isV2Navigation}) {
+  List<FastNavigationItem> _buildActions() {
     return <FastNavigationItem>[
       const FastNavigationItem(
         id: 'action:clean_now',
@@ -133,26 +131,24 @@ class LocalFastNavigationService implements FastNavigationService {
         keywords: <String>['scan', 'rescan', 'disk', 'storage', 'refresh'],
         actionKind: FastNavigationActionKind.scanStorage,
       ),
-      if (isV2Navigation) ...const <FastNavigationItem>[
-        FastNavigationItem(
-          id: 'action:open_recovery',
-          title: 'Open Recovery',
-          subtitle: 'Restore or permanently clear items held in Recovery',
-          category: FastNavigationCategory.action,
-          icon: FastNavigationIcon.recovery,
-          keywords: <String>['recovery', 'trash', 'restore', 'undo', 'empty'],
-          actionKind: FastNavigationActionKind.openRecovery,
-        ),
-        FastNavigationItem(
-          id: 'action:open_timeline',
-          title: 'Where space went',
-          subtitle: 'Compare storage growth over 7, 30, or 90 days',
-          category: FastNavigationCategory.action,
-          icon: FastNavigationIcon.timeline,
-          keywords: <String>['timeline', 'history', 'growth', 'where space went'],
-          actionKind: FastNavigationActionKind.openTimeline,
-        ),
-      ],
+      const FastNavigationItem(
+        id: 'action:open_recovery',
+        title: 'Open Recovery',
+        subtitle: 'Restore or permanently clear items held in Recovery',
+        category: FastNavigationCategory.action,
+        icon: FastNavigationIcon.recovery,
+        keywords: <String>['recovery', 'trash', 'restore', 'undo', 'empty'],
+        actionKind: FastNavigationActionKind.openRecovery,
+      ),
+      const FastNavigationItem(
+        id: 'action:open_timeline',
+        title: 'Where space went',
+        subtitle: 'Compare storage growth over 7, 30, or 90 days',
+        category: FastNavigationCategory.action,
+        icon: FastNavigationIcon.timeline,
+        keywords: <String>['timeline', 'history', 'growth', 'where space went'],
+        actionKind: FastNavigationActionKind.openTimeline,
+      ),
       const FastNavigationItem(
         id: 'action:open_auto_care',
         title: 'Configure Auto Care',
@@ -166,69 +162,9 @@ class LocalFastNavigationService implements FastNavigationService {
   }
 
   List<FastNavigationItem> _buildScreens({
-    required bool isV2Navigation,
     required bool includeLabs,
     required bool includeHibernation,
   }) {
-    if (!isV2Navigation) {
-      return const <FastNavigationItem>[
-        FastNavigationItem(
-          id: 'screen:v1_dashboard',
-          title: 'Dashboard',
-          subtitle: 'Storage overview and quick actions',
-          category: FastNavigationCategory.screen,
-          icon: FastNavigationIcon.home,
-          shortcutHint: 'Alt+1',
-          screenTarget: FastNavigationScreenTarget.home,
-        ),
-        FastNavigationItem(
-          id: 'screen:v1_cleanup',
-          title: 'Cleanup',
-          subtitle: 'Junk cleaner, biggest files, and duplicates',
-          category: FastNavigationCategory.screen,
-          icon: FastNavigationIcon.clean,
-          shortcutHint: 'Alt+2',
-          screenTarget: FastNavigationScreenTarget.storage,
-        ),
-        FastNavigationItem(
-          id: 'screen:v1_media_review',
-          title: 'Media Review',
-          subtitle: 'Organise photos, videos, audio, documents, and Downloads',
-          category: FastNavigationCategory.screen,
-          icon: FastNavigationIcon.organise,
-          shortcutHint: 'Alt+3',
-          screenTarget: FastNavigationScreenTarget.organise,
-        ),
-        FastNavigationItem(
-          id: 'screen:v1_auto_care',
-          title: 'Auto Care',
-          subtitle: 'Optional background care switches',
-          category: FastNavigationCategory.screen,
-          icon: FastNavigationIcon.autoCare,
-          shortcutHint: 'Alt+4',
-          screenTarget: FastNavigationScreenTarget.autoCare,
-        ),
-        FastNavigationItem(
-          id: 'screen:v1_activity',
-          title: 'Activity',
-          subtitle: 'Recent actions, Auto Care history, and Undo',
-          category: FastNavigationCategory.screen,
-          icon: FastNavigationIcon.activity,
-          shortcutHint: 'Alt+5',
-          screenTarget: FastNavigationScreenTarget.activity,
-        ),
-        FastNavigationItem(
-          id: 'screen:v1_settings',
-          title: 'Settings',
-          subtitle: 'Notifications, tray, retention, and preferences',
-          category: FastNavigationCategory.screen,
-          icon: FastNavigationIcon.settings,
-          shortcutHint: 'Alt+7',
-          screenTarget: FastNavigationScreenTarget.settings,
-        ),
-      ];
-    }
-
     return <FastNavigationItem>[
       const FastNavigationItem(
         id: 'screen:home',

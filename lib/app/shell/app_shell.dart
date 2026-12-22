@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:storage_keeper/app/shell/app_destination.dart';
 import 'package:storage_keeper/app/shell/app_sidebar.dart';
 import 'package:storage_keeper/app/shell/unfinished_operation_banner.dart';
 import 'package:storage_keeper/app/shell/v2_destination.dart';
@@ -12,25 +11,18 @@ import 'package:storage_keeper/core/services/operation_recovery_models.dart';
 import 'package:storage_keeper/core/services/resumable_batch_move_runner.dart';
 import 'package:storage_keeper/core/services/settings_service.dart';
 import 'package:storage_keeper/core/services/system_tray_service.dart';
+import 'package:storage_keeper/core/widgets/widgets.dart';
 import 'package:storage_keeper/features/activity/ui/activity_controller.dart';
 import 'package:storage_keeper/features/activity/ui/activity_page.dart';
 import 'package:storage_keeper/features/auto_care/ui/auto_care_controller.dart';
-import 'package:storage_keeper/features/auto_care/ui/auto_care_page.dart';
 import 'package:storage_keeper/features/automation/ui/automation_controller.dart';
-import 'package:storage_keeper/features/cleanup/domain/file_finder_models.dart';
-import 'package:storage_keeper/features/cleanup/ui/cleanup_controller.dart';
-import 'package:storage_keeper/features/cleanup/ui/cleanup_page.dart';
-import 'package:storage_keeper/features/cleanup/ui/duplicate_controller.dart';
-import 'package:storage_keeper/features/cleanup/ui/file_finder_controller.dart';
 import 'package:storage_keeper/features/dashboard/domain/recommendation_models.dart';
 import 'package:storage_keeper/features/dashboard/ui/dashboard_controller.dart';
-import 'package:storage_keeper/features/dashboard/ui/dashboard_page.dart';
 import 'package:storage_keeper/features/dashboard/ui/home_controller.dart';
 import 'package:storage_keeper/features/dashboard/ui/home_page.dart';
 import 'package:storage_keeper/features/developer/ui/dependency_manager_controller.dart';
 import 'package:storage_keeper/features/developer/ui/developer_cache_controller.dart';
 import 'package:storage_keeper/features/developer/ui/developer_controller.dart';
-import 'package:storage_keeper/features/developer/ui/developer_page.dart';
 import 'package:storage_keeper/features/external_drives/ui/external_drives_controller.dart';
 import 'package:storage_keeper/features/fast_navigation/data/local_fast_navigation_service.dart';
 import 'package:storage_keeper/features/fast_navigation/domain/fast_navigation_models.dart';
@@ -42,14 +34,6 @@ import 'package:storage_keeper/features/file_inbox/ui/file_inbox_page.dart';
 import 'package:storage_keeper/features/file_inbox/ui/inbox_swipe_review_controller.dart';
 import 'package:storage_keeper/features/file_inbox/ui/inbox_swipe_review_page.dart';
 import 'package:storage_keeper/features/labs/ui/labs_page.dart';
-import 'package:storage_keeper/features/media_review/domain/swipe_review_service.dart';
-import 'package:storage_keeper/features/media_review/ui/audio_organizer_controller.dart';
-import 'package:storage_keeper/features/media_review/ui/documents_organizer_controller.dart';
-import 'package:storage_keeper/features/media_review/ui/downloads_inbox_controller.dart';
-import 'package:storage_keeper/features/media_review/ui/folder_targets_controller.dart';
-import 'package:storage_keeper/features/media_review/ui/media_library_controller.dart';
-import 'package:storage_keeper/features/media_review/ui/media_review_page.dart';
-import 'package:storage_keeper/features/media_review/ui/smart_sessions_controller.dart';
 import 'package:storage_keeper/features/places/ui/places_controller.dart';
 import 'package:storage_keeper/features/places/ui/places_page.dart';
 import 'package:storage_keeper/features/settings/ui/settings_controller.dart';
@@ -67,13 +51,7 @@ import 'package:storage_keeper/features/updates/ui/updates_page.dart';
 class AppShell extends StatefulWidget {
   /// Creates the [AppShell].
   const AppShell({
-    this.initialDestination = AppDestination.dashboard,
     this.initialV2Destination,
-    this.initialV2NavigationEnabled = false,
-    this.initialV2HomeEnabled = false,
-    this.initialV2StorageEnabled = false,
-    this.initialV2FileInboxEnabled = false,
-    this.initialV2RecoveryEnabled = false,
     this.initialLabsEnabled = false,
     this.featureFlagService,
     this.settingsService,
@@ -85,16 +63,6 @@ class AppShell extends StatefulWidget {
     this.fileInboxController,
     this.inboxSwipeReviewService,
     this.dashboardController,
-    this.cleanupController,
-    this.fileFinderController,
-    this.duplicateController,
-    this.mediaLibraryController,
-    this.swipeReviewService,
-    this.folderTargetsController,
-    this.smartSessionsController,
-    this.audioOrganizerController,
-    this.documentsOrganizerController,
-    this.downloadsInboxController,
     this.autoCareController,
     this.automationController,
     this.updatesController,
@@ -116,31 +84,13 @@ class AppShell extends StatefulWidget {
   /// Settings key used to remember the last visited V2 destination.
   static const String lastVisitedV2DestinationKey = 'v2_last_destination';
 
-  /// Initial V1 destination displayed when the shell mounts.
-  final AppDestination initialDestination;
-
-  /// Optional initial V2 destination displayed when V2 navigation is active.
+  /// Optional initial destination displayed when the shell mounts.
   final V2Destination? initialV2Destination;
-
-  /// Initial state for [V2FeatureFlag.newNavigation] before async load finishes.
-  final bool initialV2NavigationEnabled;
-
-  /// Initial state for [V2FeatureFlag.newHome] before async load finishes.
-  final bool initialV2HomeEnabled;
-
-  /// Initial state for [V2FeatureFlag.newStorage] before async load finishes.
-  final bool initialV2StorageEnabled;
-
-  /// Initial state for [V2FeatureFlag.fileInbox] before async load finishes.
-  final bool initialV2FileInboxEnabled;
-
-  /// Initial state for [V2FeatureFlag.recovery] before async load finishes.
-  final bool initialV2RecoveryEnabled;
 
   /// Initial state for [V2FeatureFlag.labs] before async load finishes.
   final bool initialLabsEnabled;
 
-  /// Optional feature-flag service controlling V2 navigation rollout.
+  /// Optional feature-flag service controlling optional Labs sidebar pinning.
   final FeatureFlagService? featureFlagService;
 
   /// Optional settings service used to persist the last visited destination.
@@ -161,44 +111,14 @@ class AppShell extends StatefulWidget {
   /// Optional controller shared with [StorageExplorerPage] Recovery mode.
   final RecoveryController? recoveryController;
 
-  /// Optional controller shared with [FileInboxPage] in V2 Organise.
+  /// Optional controller shared with [FileInboxPage] in Organise.
   final FileInboxController? fileInboxController;
 
   /// Optional service enabling Swipe Review 2.0 from [FileInboxPage].
   final InboxSwipeReviewService? inboxSwipeReviewService;
 
-  /// Optional controller shared with [DashboardPage].
+  /// Optional controller shared for storage scan triggering.
   final DashboardController? dashboardController;
-
-  /// Optional controller shared with [CleanupPage].
-  final CleanupController? cleanupController;
-
-  /// Optional controller shared with [CleanupPage] for Biggest & Forgotten files.
-  final FileFinderController? fileFinderController;
-
-  /// Optional controller shared with [CleanupPage] for Duplicates.
-  final DuplicateController? duplicateController;
-
-  /// Optional controller shared with [MediaReviewPage].
-  final MediaLibraryController? mediaLibraryController;
-
-  /// Optional service powering full-screen Swipe Review.
-  final SwipeReviewService? swipeReviewService;
-
-  /// Optional controller managing folder drop targets for media review.
-  final FolderTargetsController? folderTargetsController;
-
-  /// Optional controller managing ready-made smart review sessions.
-  final SmartSessionsController? smartSessionsController;
-
-  /// Optional controller managing the Audio Organizer view.
-  final AudioOrganizerController? audioOrganizerController;
-
-  /// Optional controller managing the Documents Organizer view.
-  final DocumentsOrganizerController? documentsOrganizerController;
-
-  /// Optional controller managing the Downloads Inbox view.
-  final DownloadsInboxController? downloadsInboxController;
 
   /// Optional controller managing the optional Auto Care feature.
   final AutoCareController? autoCareController;
@@ -261,16 +181,8 @@ class _AppShellState extends State<AppShell> {
     LogicalKeyboardKey.digit8,
   ];
 
-  late AppDestination _selectedDestination;
   late V2Destination _selectedV2Destination;
-  late bool _isV2Navigation;
-  late bool _isV2HomeEnabled;
-  late bool _isV2StorageEnabled;
-  late bool _isV2FileInboxEnabled;
-  late bool _isV2RecoveryEnabled;
-  bool _isV2HibernationEnabled = false;
   late bool _isLabsEnabled;
-  MediaReviewSection? _pendingMediaSection;
   StorageViewMode? _pendingStorageViewMode;
   SettingsSection? _pendingSettingsSection;
   bool _isCommandPaletteOpen = false;
@@ -283,13 +195,7 @@ class _AppShellState extends State<AppShell> {
   @override
   void initState() {
     super.initState();
-    _selectedDestination = widget.initialDestination;
     _selectedV2Destination = widget.initialV2Destination ?? V2Destination.home;
-    _isV2Navigation = widget.initialV2NavigationEnabled;
-    _isV2HomeEnabled = widget.initialV2HomeEnabled;
-    _isV2StorageEnabled = widget.initialV2StorageEnabled;
-    _isV2FileInboxEnabled = widget.initialV2FileInboxEnabled;
-    _isV2RecoveryEnabled = widget.initialV2RecoveryEnabled;
     _isLabsEnabled = widget.initialLabsEnabled;
     unawaited(widget.trayService?.initialize(onAction: _handleTrayAction));
     unawaited(widget.developerController?.initialize());
@@ -326,20 +232,8 @@ class _AppShellState extends State<AppShell> {
     final flagService = widget.featureFlagService;
     final settingsService = widget.settingsService;
 
-    var nextV2Nav = _isV2Navigation;
-    var nextV2Home = _isV2HomeEnabled;
-    var nextV2Storage = _isV2StorageEnabled;
-    var nextV2FileInbox = _isV2FileInboxEnabled;
-    var nextV2Recovery = _isV2RecoveryEnabled;
-    var nextV2Hibernation = _isV2HibernationEnabled;
     var nextLabs = _isLabsEnabled;
     if (flagService != null) {
-      nextV2Nav = await flagService.isEnabled(V2FeatureFlag.newNavigation);
-      nextV2Home = await flagService.isEnabled(V2FeatureFlag.newHome);
-      nextV2Storage = await flagService.isEnabled(V2FeatureFlag.newStorage);
-      nextV2FileInbox = await flagService.isEnabled(V2FeatureFlag.fileInbox);
-      nextV2Recovery = await flagService.isEnabled(V2FeatureFlag.recovery);
-      nextV2Hibernation = await flagService.isEnabled(V2FeatureFlag.hibernation);
       nextLabs = await flagService.isEnabled(V2FeatureFlag.labs);
     }
 
@@ -361,12 +255,6 @@ class _AppShellState extends State<AppShell> {
     }
 
     setState(() {
-      _isV2Navigation = nextV2Nav;
-      _isV2HomeEnabled = nextV2Home;
-      _isV2StorageEnabled = nextV2Storage;
-      _isV2FileInboxEnabled = nextV2FileInbox;
-      _isV2RecoveryEnabled = nextV2Recovery;
-      _isV2HibernationEnabled = nextV2Hibernation;
       _isLabsEnabled = nextLabs;
       if (restoredDestination != null && !_hasUserNavigated) {
         _selectedV2Destination = restoredDestination;
@@ -379,24 +267,11 @@ class _AppShellState extends State<AppShell> {
     if (flagService == null) {
       return;
     }
-    final nextV2Nav = await flagService.isEnabled(V2FeatureFlag.newNavigation);
-    final nextV2Home = await flagService.isEnabled(V2FeatureFlag.newHome);
-    final nextV2Storage = await flagService.isEnabled(V2FeatureFlag.newStorage);
-    final nextV2FileInbox = await flagService.isEnabled(V2FeatureFlag.fileInbox);
-    final nextV2Recovery = await flagService.isEnabled(V2FeatureFlag.recovery);
-    final nextV2Hibernation =
-        await flagService.isEnabled(V2FeatureFlag.hibernation);
     final nextLabs = await flagService.isEnabled(V2FeatureFlag.labs);
     if (!mounted) {
       return;
     }
     setState(() {
-      _isV2Navigation = nextV2Nav;
-      _isV2HomeEnabled = nextV2Home;
-      _isV2StorageEnabled = nextV2Storage;
-      _isV2FileInboxEnabled = nextV2FileInbox;
-      _isV2RecoveryEnabled = nextV2Recovery;
-      _isV2HibernationEnabled = nextV2Hibernation;
       _isLabsEnabled = nextLabs;
     });
   }
@@ -409,36 +284,15 @@ class _AppShellState extends State<AppShell> {
       case TrayAction.open:
         unawaited(widget.trayService?.showWindow());
       case TrayAction.quickClean:
-        if (_isV2Navigation) {
-          _selectV2Destination(V2Destination.storage);
-        } else {
-          _selectDestination(AppDestination.cleanup);
-        }
+        _selectV2Destination(V2Destination.storage);
       case TrayAction.checkUpdates:
-        if (_isV2Navigation) {
-          _selectV2Destination(V2Destination.maintain);
-        } else {
-          _selectDestination(AppDestination.updates);
-        }
+        _selectV2Destination(V2Destination.maintain);
         unawaited(widget.updatesController?.checkNow());
       case TrayAction.swipeReview:
-        if (_isV2Navigation) {
-          _selectV2Destination(V2Destination.organise);
-        } else {
-          _selectDestination(AppDestination.mediaReview);
-        }
+        _selectV2Destination(V2Destination.organise);
       case TrayAction.quit:
         unawaited(widget.trayService?.quit());
     }
-  }
-
-  void _selectDestination(AppDestination destination) {
-    if (destination == _selectedDestination) {
-      return;
-    }
-    setState(() {
-      _selectedDestination = destination;
-    });
   }
 
   void _selectV2Destination(V2Destination destination) {
@@ -457,70 +311,16 @@ class _AppShellState extends State<AppShell> {
     });
   }
 
-  Widget _buildV1Page(AppDestination destination) {
-    return switch (destination) {
-      AppDestination.dashboard => DashboardPage(
-        key: const ValueKey(AppDestination.dashboard),
-        controller: widget.dashboardController,
-        onCleanNow: () => _selectDestination(AppDestination.cleanup),
-        onUpdateNow: () => _selectDestination(AppDestination.updates),
-        onSortMedia: () => _selectDestination(AppDestination.mediaReview),
-      ),
-      AppDestination.cleanup => CleanupPage(
-        key: const ValueKey(AppDestination.cleanup),
-        controller: widget.cleanupController,
-        fileFinderController: widget.fileFinderController,
-        duplicateController: widget.duplicateController,
-      ),
-      AppDestination.mediaReview => MediaReviewPage(
-        key: const ValueKey(AppDestination.mediaReview),
-        controller: widget.mediaLibraryController,
-        swipeReviewService: widget.swipeReviewService,
-        folderTargetsController: widget.folderTargetsController,
-        smartSessionsController: widget.smartSessionsController,
-        audioOrganizerController: widget.audioOrganizerController,
-        documentsOrganizerController: widget.documentsOrganizerController,
-        downloadsInboxController: widget.downloadsInboxController,
-      ),
-      AppDestination.updates => UpdatesPage(
-        key: const ValueKey(AppDestination.updates),
-        controller: widget.updatesController,
-      ),
-      AppDestination.automation => AutoCarePage(
-        key: const ValueKey(AppDestination.automation),
-        controller: widget.autoCareController,
-      ),
-      AppDestination.activity => ActivityPage(
-        key: const ValueKey(AppDestination.activity),
-        controller: widget.activityController,
-      ),
-      AppDestination.developer => DeveloperPage(
-        key: const ValueKey(AppDestination.developer),
-        controller: widget.developerController,
-        cacheController: widget.developerCacheController,
-        dependencyController: widget.dependencyManagerController,
-      ),
-      AppDestination.settings => SettingsPage(
-        key: const ValueKey(AppDestination.settings),
-        controller: widget.settingsController,
-        autoCareController: widget.autoCareController,
-        onOpenPlaces: widget.placesController == null ? null : _openPlacesScreen,
-        initialSection: _pendingSettingsSection,
-      ),
-    };
-  }
-
   void _openRecommendation(RecommendationAction action) {
     switch (action.destination) {
       case 'storage':
         final tab = action.parameters['tab'];
         final mode = action.parameters['mode'];
-        if (_isV2StorageEnabled && widget.smartCleanupController != null) {
+        if (widget.smartCleanupController != null) {
           if (mode == 'hibernation' &&
               widget.developerController != null &&
               widget.developerCacheController != null &&
-              (_isV2HibernationEnabled ||
-                  widget.developerController!.scanFolders.isNotEmpty)) {
+              widget.developerController!.scanFolders.isNotEmpty) {
             _pendingStorageViewMode = StorageViewMode.hibernation;
           } else if (mode == 'smart_cleanup' ||
               tab == 'duplicates' ||
@@ -540,19 +340,9 @@ class _AppShellState extends State<AppShell> {
               filter: filter,
             );
           }
-        } else {
-          if (tab == 'duplicates') {
-            widget.fileFinderController?.setActiveTab(CleanupTab.duplicates);
-          } else if (tab == 'cleanup') {
-            widget.fileFinderController?.setActiveTab(CleanupTab.junk);
-          }
         }
         _selectV2Destination(V2Destination.storage);
       case 'organise':
-        final tab = action.parameters['tab'];
-        if (tab == 'downloads') {
-          _pendingMediaSection = MediaReviewSection.downloadsInbox;
-        }
         _selectV2Destination(V2Destination.organise);
       case 'maintain':
         widget.updatesController?.setSecurityOnly(
@@ -568,77 +358,61 @@ class _AppShellState extends State<AppShell> {
 
   Widget _buildV2Page(V2Destination destination) {
     return switch (destination) {
-      V2Destination.home => _isV2HomeEnabled
-          ? HomePage(
-              key: const ValueKey(V2Destination.home),
-              controller: widget.homeController,
-              onOpenRecommendation: _openRecommendation,
+      V2Destination.home => HomePage(
+        key: const ValueKey(V2Destination.home),
+        controller: widget.homeController,
+        onOpenRecommendation: _openRecommendation,
+      ),
+      V2Destination.storage => widget.storageExplorerController == null
+          ? const Center(
+              key: ValueKey(V2Destination.storage),
+              child: EmptyState(
+                icon: Icons.folder_open_outlined,
+                title: 'Storage Explorer unavailable',
+                description: 'Storage explorer service is not connected.',
+              ),
             )
-          : DashboardPage(
-              key: const ValueKey(V2Destination.home),
-              controller: widget.dashboardController,
-              onCleanNow: () => _selectV2Destination(V2Destination.storage),
-              onUpdateNow: () => _selectV2Destination(V2Destination.maintain),
-              onSortMedia: () => _selectV2Destination(V2Destination.organise),
+          : StorageExplorerPage(
+              key: const ValueKey(V2Destination.storage),
+              controller: widget.storageExplorerController!,
+              smartCleanupController: widget.smartCleanupController,
+              timelineController: widget.storageTimelineController,
+              recoveryController: widget.recoveryController,
+              developerController: widget.developerController,
+              hibernationController: widget.developerCacheController,
+              externalDrivesController: widget.externalDrivesController,
+              onOrganiseExternalDrive: (drive) {
+                _selectV2Destination(V2Destination.organise);
+                unawaited(
+                  widget.fileInboxController?.addWatchedFolder(drive.mountPath),
+                );
+              },
+              showHibernation:
+                  widget.developerController?.scanFolders.isNotEmpty ?? false,
+              onManageDevFolders: () =>
+                  _selectV2Destination(V2Destination.settings),
+              initialViewMode:
+                  _pendingStorageViewMode ?? StorageViewMode.explorer,
+              onRefreshStorage: widget.dashboardController == null
+                  ? null
+                  : () => widget.dashboardController!.startScan(
+                        forceFullRescan: true,
+                      ),
             ),
-      V2Destination.storage =>
-        (_isV2StorageEnabled && widget.storageExplorerController != null)
-            ? StorageExplorerPage(
-                key: const ValueKey(V2Destination.storage),
-                controller: widget.storageExplorerController!,
-                smartCleanupController: widget.smartCleanupController,
-                timelineController: widget.storageTimelineController,
-                recoveryController: _isV2RecoveryEnabled
-                    ? widget.recoveryController
-                    : null,
-                developerController: widget.developerController,
-                hibernationController: widget.developerCacheController,
-                externalDrivesController: widget.externalDrivesController,
-                onOrganiseExternalDrive: (drive) {
-                  _selectV2Destination(V2Destination.organise);
-                  unawaited(
-                    widget.fileInboxController?.addWatchedFolder(drive.mountPath),
-                  );
-                },
-                showHibernation: _isV2HibernationEnabled ||
-                    (widget.developerController?.scanFolders.isNotEmpty ??
-                        false),
-                onManageDevFolders: () =>
-                    _selectV2Destination(V2Destination.settings),
-                initialViewMode:
-                    _pendingStorageViewMode ?? StorageViewMode.explorer,
-                onRefreshStorage: widget.dashboardController == null
-                    ? null
-                    : () => widget.dashboardController!.startScan(
-                          forceFullRescan: true,
-                        ),
-              )
-            : CleanupPage(
-                key: const ValueKey(V2Destination.storage),
-                controller: widget.cleanupController,
-                fileFinderController: widget.fileFinderController,
-                duplicateController: widget.duplicateController,
+      V2Destination.organise => widget.fileInboxController == null
+          ? const Center(
+              key: ValueKey(V2Destination.organise),
+              child: EmptyState(
+                icon: Icons.inbox_outlined,
+                title: 'File Inbox unavailable',
+                description: 'File inbox service is not connected.',
               ),
-      V2Destination.organise =>
-        (_isV2FileInboxEnabled && widget.fileInboxController != null)
-            ? FileInboxPage(
-                key: const ValueKey(V2Destination.organise),
-                controller: widget.fileInboxController!,
-                swipeReviewService: widget.inboxSwipeReviewService,
-              )
-            : MediaReviewPage(
-                key: const ValueKey(V2Destination.organise),
-                controller: widget.mediaLibraryController,
-                swipeReviewService: widget.swipeReviewService,
-                folderTargetsController: widget.folderTargetsController,
-                smartSessionsController: widget.smartSessionsController,
-                audioOrganizerController: widget.audioOrganizerController,
-                documentsOrganizerController:
-                    widget.documentsOrganizerController,
-                downloadsInboxController: widget.downloadsInboxController,
-                initialSection:
-                    _pendingMediaSection ?? MediaReviewSection.library,
-              ),
+            )
+          : FileInboxPage(
+              key: const ValueKey(V2Destination.organise),
+              controller: widget.fileInboxController!,
+              swipeReviewService: widget.inboxSwipeReviewService,
+            ),
       V2Destination.maintain => UpdatesPage(
         key: const ValueKey(V2Destination.maintain),
         controller: widget.updatesController,
@@ -671,33 +445,19 @@ class _AppShellState extends State<AppShell> {
   }
 
   Map<ShortcutActivator, VoidCallback> _buildShortcuts() {
-    if (_isV2Navigation) {
-      final ordered = <V2Destination>[
-        ...V2Destination.primaryValues,
-        ...V2Destination.footerValues,
-        if (_isLabsEnabled) V2Destination.labs,
-      ];
-      return <ShortcutActivator, VoidCallback>{
-        const SingleActivator(LogicalKeyboardKey.keyK, control: true):
-            _openCommandPalette,
-        for (var i = 0; i < ordered.length && i < _numberKeys.length; i++)
-          SingleActivator(_numberKeys[i], alt: true): () =>
-              _selectV2Destination(ordered[i]),
-        const SingleActivator(LogicalKeyboardKey.keyL, alt: true, shift: true):
-            () => _selectV2Destination(V2Destination.labs),
-      };
-    }
-
+    final ordered = <V2Destination>[
+      ...V2Destination.primaryValues,
+      ...V2Destination.footerValues,
+      if (_isLabsEnabled) V2Destination.labs,
+    ];
     return <ShortcutActivator, VoidCallback>{
       const SingleActivator(LogicalKeyboardKey.keyK, control: true):
           _openCommandPalette,
-      for (
-        var i = 0;
-        i < AppDestination.values.length && i < _numberKeys.length;
-        i++
-      )
+      for (var i = 0; i < ordered.length && i < _numberKeys.length; i++)
         SingleActivator(_numberKeys[i], alt: true): () =>
-            _selectDestination(AppDestination.values[i]),
+            _selectV2Destination(ordered[i]),
+      const SingleActivator(LogicalKeyboardKey.keyL, alt: true, shift: true):
+          () => _selectV2Destination(V2Destination.labs),
     };
   }
 
@@ -718,10 +478,9 @@ class _AppShellState extends State<AppShell> {
       final selected = await showCommandPaletteDialog(
         context: context,
         service: _resolvedFastNavigationService,
-        isV2Navigation: _isV2Navigation,
         includeLabs: _isLabsEnabled,
-        includeHibernation: _isV2HibernationEnabled ||
-            (widget.developerController?.scanFolders.isNotEmpty ?? false),
+        includeHibernation:
+            widget.developerController?.scanFolders.isNotEmpty ?? false,
       );
       if (selected != null && mounted) {
         await _handleFastNavigationItem(selected);
@@ -739,37 +498,22 @@ class _AppShellState extends State<AppShell> {
         _navigateToScreenTarget(item.screenTarget);
       case FastNavigationCategory.setting:
         _pendingSettingsSection = item.settingsSection;
-        if (_isV2Navigation) {
-          _selectV2Destination(V2Destination.settings);
-        } else {
-          _selectDestination(AppDestination.settings);
-        }
+        _selectV2Destination(V2Destination.settings);
       case FastNavigationCategory.recommendation:
         if (item.recommendationAction != null) {
           _openRecommendation(item.recommendationAction!);
         }
       case FastNavigationCategory.favourite:
       case FastNavigationCategory.folder:
-        if (item.path != null &&
-            _isV2Navigation &&
-            _isV2StorageEnabled &&
-            widget.storageExplorerController != null) {
-          _pendingStorageViewMode = StorageViewMode.explorer;
-          _selectV2Destination(V2Destination.storage);
+        _pendingStorageViewMode = StorageViewMode.explorer;
+        _selectV2Destination(V2Destination.storage);
+        if (item.path != null && widget.storageExplorerController != null) {
           await widget.storageExplorerController!.navigateTo(item.path!);
-        } else if (_isV2Navigation) {
-          _pendingStorageViewMode = StorageViewMode.explorer;
-          _selectV2Destination(V2Destination.storage);
-        } else {
-          _selectDestination(AppDestination.cleanup);
         }
       case FastNavigationCategory.file:
-        if (item.path != null &&
-            _isV2Navigation &&
-            _isV2StorageEnabled &&
-            widget.storageExplorerController != null) {
-          _pendingStorageViewMode = StorageViewMode.explorer;
-          _selectV2Destination(V2Destination.storage);
+        _pendingStorageViewMode = StorageViewMode.explorer;
+        _selectV2Destination(V2Destination.storage);
+        if (item.path != null && widget.storageExplorerController != null) {
           final folder = item.parentFolderPath;
           if (folder != null && folder.isNotEmpty) {
             await widget.storageExplorerController!.navigateTo(folder);
@@ -786,11 +530,6 @@ class _AppShellState extends State<AppShell> {
               }
             }
           }
-        } else if (_isV2Navigation) {
-          _pendingStorageViewMode = StorageViewMode.explorer;
-          _selectV2Destination(V2Destination.storage);
-        } else {
-          _selectDestination(AppDestination.cleanup);
         }
     }
   }
@@ -798,69 +537,47 @@ class _AppShellState extends State<AppShell> {
   Future<void> _executeFastAction(FastNavigationActionKind? action) async {
     switch (action) {
       case FastNavigationActionKind.cleanNow:
-        if (_isV2Navigation) {
-          if (_isV2StorageEnabled && widget.smartCleanupController != null) {
-            _pendingStorageViewMode = StorageViewMode.smartCleanup;
-            unawaited(widget.smartCleanupController!.load());
-          }
-          _selectV2Destination(V2Destination.storage);
-        } else {
-          if (widget.fileFinderController != null) {
-            unawaited(
-              widget.fileFinderController!.setActiveTab(CleanupTab.junk),
-            );
-          }
-          _selectDestination(AppDestination.cleanup);
+        if (widget.smartCleanupController != null) {
+          _pendingStorageViewMode = StorageViewMode.smartCleanup;
+          unawaited(widget.smartCleanupController!.load());
         }
+        _selectV2Destination(V2Destination.storage);
       case FastNavigationActionKind.startQuickReview:
-        if (_isV2Navigation) {
-          _selectV2Destination(V2Destination.organise);
-          final swipeService = widget.inboxSwipeReviewService;
-          final inboxController = widget.fileInboxController;
-          if (_isV2FileInboxEnabled &&
-              swipeService != null &&
-              inboxController != null &&
-              mounted) {
-            if (inboxController.allItems.isEmpty) {
-              await inboxController.refresh();
-            }
-            if (!mounted) {
-              return;
-            }
-            final reviewController = InboxSwipeReviewController(
-              service: swipeService,
-              availableItems: inboxController.visibleItems.isNotEmpty
-                  ? inboxController.visibleItems
-                  : inboxController.allItems,
-            );
-            await Navigator.of(context).push<void>(
-              MaterialPageRoute<void>(
-                builder: (_) => InboxSwipeReviewPage(
-                  controller: reviewController,
-                ),
-              ),
-            );
-            reviewController.dispose();
-            if (mounted) {
-              await inboxController.refresh();
-            }
+        _selectV2Destination(V2Destination.organise);
+        final swipeService = widget.inboxSwipeReviewService;
+        final inboxController = widget.fileInboxController;
+        if (swipeService != null && inboxController != null && mounted) {
+          if (inboxController.allItems.isEmpty) {
+            await inboxController.refresh();
           }
-        } else {
-          _selectDestination(AppDestination.mediaReview);
+          if (!mounted) {
+            return;
+          }
+          final reviewController = InboxSwipeReviewController(
+            service: swipeService,
+            availableItems: inboxController.visibleItems.isNotEmpty
+                ? inboxController.visibleItems
+                : inboxController.allItems,
+          );
+          await Navigator.of(context).push<void>(
+            MaterialPageRoute<void>(
+              builder: (_) => InboxSwipeReviewPage(
+                controller: reviewController,
+              ),
+            ),
+          );
+          reviewController.dispose();
+          if (mounted) {
+            await inboxController.refresh();
+          }
         }
       case FastNavigationActionKind.checkUpdates:
-        if (_isV2Navigation) {
-          _selectV2Destination(V2Destination.maintain);
-        }
+        _selectV2Destination(V2Destination.maintain);
         if (widget.updatesController != null) {
           unawaited(widget.updatesController!.checkNow());
         }
       case FastNavigationActionKind.scanStorage:
-        if (_isV2Navigation) {
-          _selectV2Destination(V2Destination.home);
-        } else {
-          _selectDestination(AppDestination.dashboard);
-        }
+        _selectV2Destination(V2Destination.home);
         unawaited(widget.dashboardController?.startScan(forceFullRescan: true));
       case FastNavigationActionKind.openRecovery:
         _pendingStorageViewMode = StorageViewMode.recovery;
@@ -869,12 +586,8 @@ class _AppShellState extends State<AppShell> {
         _pendingStorageViewMode = StorageViewMode.timeline;
         _selectV2Destination(V2Destination.storage);
       case FastNavigationActionKind.openAutoCare:
-        if (_isV2Navigation) {
-          _pendingSettingsSection = SettingsSection.autoCare;
-          _selectV2Destination(V2Destination.settings);
-        } else {
-          _selectDestination(AppDestination.automation);
-        }
+        _pendingSettingsSection = SettingsSection.autoCare;
+        _selectV2Destination(V2Destination.settings);
       case null:
         break;
     }
@@ -882,35 +595,6 @@ class _AppShellState extends State<AppShell> {
 
   void _navigateToScreenTarget(FastNavigationScreenTarget? target) {
     if (target == null) {
-      return;
-    }
-    if (!_isV2Navigation) {
-      switch (target) {
-        case FastNavigationScreenTarget.home:
-          _selectDestination(AppDestination.dashboard);
-        case FastNavigationScreenTarget.storage:
-        case FastNavigationScreenTarget.smartCleanup:
-        case FastNavigationScreenTarget.timeline:
-        case FastNavigationScreenTarget.recovery:
-          _selectDestination(AppDestination.cleanup);
-        case FastNavigationScreenTarget.hibernation:
-          _selectDestination(AppDestination.developer);
-        case FastNavigationScreenTarget.organise:
-          _selectDestination(AppDestination.mediaReview);
-        case FastNavigationScreenTarget.maintain:
-          _selectV2Destination(V2Destination.maintain);
-        case FastNavigationScreenTarget.activity:
-          _selectDestination(AppDestination.activity);
-        case FastNavigationScreenTarget.settings:
-          _pendingSettingsSection = null;
-          _selectDestination(AppDestination.settings);
-        case FastNavigationScreenTarget.places:
-          _openPlacesScreen();
-        case FastNavigationScreenTarget.autoCare:
-          _selectDestination(AppDestination.automation);
-        case FastNavigationScreenTarget.labs:
-          _selectV2Destination(V2Destination.labs);
-      }
       return;
     }
 
@@ -953,22 +637,14 @@ class _AppShellState extends State<AppShell> {
 
   @override
   Widget build(BuildContext context) {
-    final sidebar = _isV2Navigation
-        ? V2Sidebar(
-            selectedDestination: _selectedV2Destination,
-            onDestinationSelected: _selectV2Destination,
-            showLabs: _isLabsEnabled,
-            onOpenSearch: _openCommandPalette,
-          )
-        : AppSidebar(
-            selectedDestination: _selectedDestination,
-            onDestinationSelected: _selectDestination,
-            onOpenSearch: _openCommandPalette,
-          );
+    final sidebar = V2Sidebar(
+      selectedDestination: _selectedV2Destination,
+      onDestinationSelected: _selectV2Destination,
+      showLabs: _isLabsEnabled,
+      onOpenSearch: _openCommandPalette,
+    );
 
-    final activePage = _isV2Navigation
-        ? _buildV2Page(_selectedV2Destination)
-        : _buildV1Page(_selectedDestination);
+    final activePage = _buildV2Page(_selectedV2Destination);
 
     return CallbackShortcuts(
       bindings: _buildShortcuts(),
@@ -1045,11 +721,7 @@ class _AppShellState extends State<AppShell> {
     try {
       switch (summary.kind) {
         case LongOperationKind.storageScan:
-          if (_isV2Navigation) {
-            _selectV2Destination(V2Destination.home);
-          } else {
-            _selectDestination(AppDestination.dashboard);
-          }
+          _selectV2Destination(V2Destination.home);
           unawaited(
             widget.dashboardController?.startScan(
               rootPath: summary.rootOrTarget,
@@ -1066,9 +738,7 @@ class _AppShellState extends State<AppShell> {
         case LongOperationKind.reviewSession:
           final swipeService = widget.inboxSwipeReviewService;
           final inboxController = widget.fileInboxController;
-          if (_isV2Navigation) {
-            _selectV2Destination(V2Destination.organise);
-          }
+          _selectV2Destination(V2Destination.organise);
           if (swipeService != null && inboxController != null && mounted) {
             if (inboxController.allItems.isEmpty) {
               await inboxController.refresh();
@@ -1213,11 +883,7 @@ class _AppShellState extends State<AppShell> {
     final controller = widget.placesController;
     if (controller == null || !mounted) {
       _pendingSettingsSection = SettingsSection.places;
-      if (_isV2Navigation) {
-        _selectV2Destination(V2Destination.settings);
-      } else {
-        _selectDestination(AppDestination.settings);
-      }
+      _selectV2Destination(V2Destination.settings);
       return;
     }
     unawaited(
