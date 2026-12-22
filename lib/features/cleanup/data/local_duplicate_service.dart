@@ -357,6 +357,7 @@ class LocalDuplicateService implements DuplicateService {
                   sizeBytes: f.sizeBytes,
                   modifiedAt: f.modifiedAt,
                   isImage: f.isImage,
+                  isEditedHint: f.isImage && _isEditedPhotoPath(f.path),
                 ),
               )
               .toList(),
@@ -368,6 +369,7 @@ class LocalDuplicateService implements DuplicateService {
             items: scored,
             suggestedKeepPath: scored.first.path,
             similarityPercent: 100,
+            keepExplanation: scored.first.keepReason,
           ),
         );
       }
@@ -548,9 +550,11 @@ class LocalDuplicateService implements DuplicateService {
                 width: m.photo.width,
                 height: m.photo.height,
                 similarityToAnchor: m.similarity,
+                isEditedHint: _isEditedPhotoPath(m.photo.path),
               ),
             )
             .toList(),
+        kind: DuplicateKind.similarPhoto,
       );
 
       final minSim = ranked
@@ -564,6 +568,7 @@ class LocalDuplicateService implements DuplicateService {
           items: ranked,
           suggestedKeepPath: ranked.first.path,
           similarityPercent: minSim,
+          keepExplanation: ranked.first.keepReason,
         ),
       );
     }
@@ -575,7 +580,12 @@ class LocalDuplicateService implements DuplicateService {
   }
 
   /// Ranks copies by: 1) highest quality, 2) best location, 3) oldest date.
-  static List<DuplicateItem> _rankCopies(List<DuplicateItem> items) {
+  ///
+  /// Never penalizes edited photos relative to originals.
+  static List<DuplicateItem> _rankCopies(
+    List<DuplicateItem> items, {
+    DuplicateKind kind = DuplicateKind.exact,
+  }) {
     final sorted = List<DuplicateItem>.from(items);
     sorted.sort((a, b) {
       final px = b.pixelCount.compareTo(a.pixelCount);
@@ -590,24 +600,32 @@ class LocalDuplicateService implements DuplicateService {
     });
 
     final best = sorted.first;
+    final hasEdited = sorted.any((item) => item.isEditedHint);
     final reasons = <String>[];
     if (best.pixelCount > 0 &&
         sorted.skip(1).any((other) => best.pixelCount > other.pixelCount)) {
       reasons.add('Highest quality (${best.resolutionLabel})');
     } else if (sorted.skip(1).any((other) => best.sizeBytes > other.sizeBytes)) {
-      reasons.add('Largest file');
+      reasons.add('Largest file size');
     }
     final bestLoc = _locationScore(best.path);
     if (sorted.skip(1).any((other) => bestLoc > _locationScore(other.path))) {
-      reasons.add('Best location');
+      reasons.add('Stored in a better folder');
     }
     if (sorted.skip(1).any(
       (other) => best.modifiedAt.isBefore(other.modifiedAt),
     )) {
       reasons.add('Oldest date');
     }
-    final keepReason =
-        reasons.isEmpty ? 'Primary copy' : reasons.join(' • ');
+    if (kind == DuplicateKind.similarPhoto && hasEdited) {
+      reasons.add('Edited version present — compare both before deciding');
+    }
+
+    final keepReason = reasons.isEmpty
+        ? (kind == DuplicateKind.exact
+              ? 'Identical files — either copy is fine to keep'
+              : 'Similar quality — compare side by side')
+        : reasons.join(' • ');
 
     return <DuplicateItem>[
       DuplicateItem(
@@ -621,9 +639,24 @@ class LocalDuplicateService implements DuplicateService {
         height: best.height,
         similarityToAnchor: best.similarityToAnchor,
         keepReason: keepReason,
+        isEditedHint: best.isEditedHint,
       ),
       ...sorted.skip(1),
     ];
+  }
+
+  static bool _isEditedPhotoPath(String path) {
+    final lower = path.toLowerCase();
+    final fileName = _baseName(lower);
+    if (lower.contains('/edited/') ||
+        lower.contains('/lightroom/') ||
+        lower.contains('/darktable/') ||
+        lower.contains('/gimp/')) {
+      return true;
+    }
+    return RegExp(
+      r'([_\-. ]edit(ed)?|crop(ped)?|filter(ed)?|retouch(ed)?|enhanced?)(\.[^.]+)?$',
+    ).hasMatch(fileName);
   }
 
   static int _locationScore(String path) {

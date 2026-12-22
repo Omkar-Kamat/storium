@@ -178,6 +178,9 @@ class DuplicateController extends ChangeNotifier {
   }
 
   /// Changes which copy to keep in [group] to [newKeepPath].
+  ///
+  /// For similar photo groups, changing the keep copy never auto-selects the
+  /// previous copy for removal because similar photos require manual approval.
   void setKeepPath(DuplicateGroup group, String newKeepPath) {
     final previousKeep = keepPathFor(group);
     if (previousKeep == newKeepPath) {
@@ -185,7 +188,8 @@ class DuplicateController extends ChangeNotifier {
     }
     _keepPathByGroupId[group.id] = newKeepPath;
     _selectedForRemovalPaths.remove(newKeepPath);
-    if (group.items.any((item) => item.path == previousKeep)) {
+    if (group.kind == DuplicateKind.exact &&
+        group.items.any((item) => item.path == previousKeep)) {
       _selectedForRemovalPaths.add(previousKeep);
     }
     notifyListeners();
@@ -294,7 +298,7 @@ class DuplicateController extends ChangeNotifier {
   void _resetSelections() {
     _keepPathByGroupId.clear();
     _selectedForRemovalPaths.clear();
-    for (final group in <DuplicateGroup>[..._exactGroups, ..._similarGroups]) {
+    for (final group in _exactGroups) {
       _keepPathByGroupId[group.id] = group.suggestedKeepPath;
       for (final item in group.items) {
         if (item.path != group.suggestedKeepPath) {
@@ -302,10 +306,13 @@ class DuplicateController extends ChangeNotifier {
         }
       }
     }
+    // Similar photos always need manual approval — never pre-select for removal.
+    for (final group in _similarGroups) {
+      _keepPathByGroupId[group.id] = group.suggestedKeepPath;
+    }
   }
 
   void _syncSimilarSelections() {
-    final exactKeepPaths = _exactGroups.map(keepPathFor).toSet();
     final exactRemovedPaths = <String>{};
     for (final group in _exactGroups) {
       final keep = keepPathFor(group);
@@ -321,14 +328,9 @@ class DuplicateController extends ChangeNotifier {
       ..clear()
       ..addAll(exactRemovedPaths);
 
+    // Similar photos always need manual approval — never pre-select for removal.
     for (final group in _similarGroups) {
       _keepPathByGroupId[group.id] = group.suggestedKeepPath;
-      for (final item in group.items) {
-        if (item.path != group.suggestedKeepPath &&
-            !exactKeepPaths.contains(item.path)) {
-          _selectedForRemovalPaths.add(item.path);
-        }
-      }
     }
   }
 
@@ -353,6 +355,7 @@ class DuplicateController extends ChangeNotifier {
             items: remaining,
             suggestedKeepPath: keep,
             similarityPercent: group.similarityPercent,
+            keepExplanation: group.keepExplanation,
           ),
         );
       }

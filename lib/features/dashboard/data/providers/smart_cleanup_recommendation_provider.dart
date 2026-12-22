@@ -1,4 +1,5 @@
 import 'package:storage_keeper/core/utils/byte_formatter.dart';
+import 'package:storage_keeper/features/cleanup/domain/best_copy_summary.dart';
 import 'package:storage_keeper/features/storage/domain/smart_cleanup_models.dart';
 import 'package:storage_keeper/features/storage/domain/smart_cleanup_service.dart';
 
@@ -76,7 +77,7 @@ class SmartCleanupRecommendationProvider implements RecommendationProvider {
       );
     }
 
-    // 2. Needs review: Duplicates.
+    // 2. Needs review: Duplicates & Best Copy.
     final duplicateExtras = result
         .itemsForGroup(SmartCleanupGroup.needsReview)
         .where(
@@ -85,31 +86,43 @@ class SmartCleanupRecommendationProvider implements RecommendationProvider {
               !item.isSuggestedKeep,
         )
         .toList(growable: false);
-    if (duplicateExtras.isNotEmpty) {
-      final extraBytes = duplicateExtras.fold<int>(
-        0,
-        (sum, item) => sum + item.sizeBytes,
-      );
+    if (result.duplicateGroups.isNotEmpty || duplicateExtras.isNotEmpty) {
+      final groups = result.duplicateGroups;
+      final extraBytes = groups.isNotEmpty
+          ? groups.fold<int>(
+              0,
+              (sum, group) => sum + group.defaultReclaimableBytes,
+            )
+          : duplicateExtras.fold<int>(
+              0,
+              (sum, item) => sum + item.sizeBytes,
+            );
+      final count = groups.isNotEmpty ? groups.length : duplicateExtras.length;
       final urgency = extraBytes >= 1000000000
           ? RecommendationUrgency.high
           : extraBytes >= 100000000
               ? RecommendationUrgency.medium
               : RecommendationUrgency.low;
+      final title = groups.isNotEmpty
+          ? BestCopySummaryBuilder.buildTitle(groups)
+          : 'Review ${duplicateExtras.length} duplicate '
+                '${duplicateExtras.length == 1 ? 'copy' : 'copies'}';
+      final explanation = groups.isNotEmpty
+          ? BestCopySummaryBuilder.buildExplanation(groups)
+          : 'Keep the best copy and move ${ByteFormatter.format(extraBytes)} '
+                'of extra copies to Recovery after your approval.';
       candidates.add(
         RecommendationCandidate(
           key: 'smart_cleanup:duplicates',
           source: RecommendationSource.duplicates,
-          title: 'Review ${duplicateExtras.length} duplicate '
-              '${duplicateExtras.length == 1 ? 'copy' : 'copies'}',
-          explanation:
-              'Keep the best copy and move ${ByteFormatter.format(extraBytes)} '
-              'of extra copies to Recovery after your approval.',
+          title: title,
+          explanation: explanation,
           sizeBytes: extraBytes,
-          itemCount: duplicateExtras.length,
+          itemCount: count,
           urgency: urgency,
           targetPath: result.rootPath,
           materialSignature:
-              'dups:${duplicateExtras.length}:${extraBytes ~/ 5000000}:${urgency.name}',
+              'dups:$count:${extraBytes ~/ 5000000}:${urgency.name}',
           action: RecommendationAction(
             id: 'open_smart_cleanup_duplicates',
             label: 'Review',

@@ -8,6 +8,7 @@ import '../../../core/widgets/app_card.dart';
 import '../../../core/widgets/app_confirm_dialog.dart';
 import '../../../core/widgets/app_toast.dart';
 import '../../../core/widgets/empty_state.dart';
+import '../../cleanup/ui/best_copy_group_card.dart';
 import '../domain/smart_cleanup_models.dart';
 import 'smart_cleanup_controller.dart';
 
@@ -168,7 +169,36 @@ class _SmartCleanupViewState extends State<SmartCleanupView> {
             ],
             const SizedBox(height: AppSpacing.sm),
             Expanded(
-              child: visibleItems.isEmpty
+              child: controller.activeFilter == SmartCleanupFilter.duplicates &&
+                      controller.duplicateGroups.isNotEmpty
+                  ? ListView.separated(
+                      itemCount: controller.duplicateGroups.length,
+                      separatorBuilder: (_, _) =>
+                          const SizedBox(height: AppSpacing.md),
+                      itemBuilder: (context, index) {
+                        final group = controller.duplicateGroups[index];
+                        return BestCopyGroupCard(
+                          group: group,
+                          keepPath: controller.keepPathForGroup(group),
+                          isSelectedForRemoval: controller.isSelectedForRemoval,
+                          thumbnailFor: controller.thumbnailFor,
+                          onSetKeepPath: (path) =>
+                              controller.setKeepPathForGroup(group, path),
+                          onToggleRemoval: (path, selected) =>
+                              controller.toggleDuplicateRemoval(
+                                group,
+                                path,
+                                selected,
+                              ),
+                          onShowInFolder: (path) => unawaited(
+                            controller.openContainingFolderPath(path),
+                          ),
+                          onSelectSuggestedExact: () =>
+                              controller.selectSuggestedExactForGroup(group),
+                        );
+                      },
+                    )
+                  : visibleItems.isEmpty
                   ? EmptyState(
                       icon: Icons.check_circle_outline,
                       title: 'Nothing in this view',
@@ -367,7 +397,7 @@ class _SmartCleanupViewState extends State<SmartCleanupView> {
           if (controller.activeFilter == SmartCleanupFilter.duplicates) ...[
             TextButton(
               onPressed: controller.selectExtraDuplicates,
-              child: const Text('Select extra copies'),
+              child: const Text('Select extra exact copies'),
             ),
             const SizedBox(width: AppSpacing.xs),
           ],

@@ -502,3 +502,14 @@ lib/
   - **Review Tray -> Recovery Confirmation:** Removals stage in `InboxReviewTrayPanel` first and move to `SafeTrashService` (Recovery) only after explicit confirmation via `showAppConfirmDialog`.
   - **Verification:** Added `test/features/file_inbox/local_inbox_swipe_review_service_test.dart` and `test/features/file_inbox/inbox_swipe_review_page_test.dart`; verified `flutter analyze` (0 issues), `flutter test -j 2 --no-pub` (all 268 tests passing), and `flutter build linux --debug`.
 - **Next:** Prompt 15 (Best Copy).
+
+
+## V2 Entry 15 — 2026-12-22 (Best Copy)
+
+- **Status:** Upgraded the duplicate finder into **Best Copy** on branch `feature/v2-best-copy`, integrated across both `SmartCleanupView` (V2 Storage) and `DuplicatesView` (V1 Cleanup):
+  - **Side-by-Side Comparison (`BestCopyGroupCard`, `DuplicateGroupCard`, `SmartCleanupView`):** Groups identical files and similar photos side by side with thumbnails, **Resolution**, **Size**, **Date**, and **Location** (with `Show in folder`), plus a plain-language suggestion explaining why the recommended copy should be kept (`keepExplanation`).
+  - **Edited Photos Protected & Manual Approval Enforced (`LocalDuplicateService`, `DuplicateController`, `SmartCleanupController`):** Never penalizes edited photos (`_isEditedPhotoPath` / `isEditedHint`) relative to originals and flags groups containing edited versions for side-by-side comparison. Similar photos never auto-select any copy for removal and always require explicit manual approval; exact duplicates can be suggested (`Select extra copies` / `Select extra exact copies`) and still require explicit click + Recovery confirmation.
+  - **Recovery Integration:** All removed copies move through `SafeTrashService` (Recovery) with explicit confirmation and Undo support.
+  - **Recommendation Engine Summary (`BestCopySummaryBuilder`, `SmartCleanupRecommendationProvider`, `DuplicatesRecommendationProvider`):** Feeds plain-language summaries such as `"3 versions of one photo"` (or `"3 versions of one photo · N more sets"`) into the Attention Feed.
+  - **Verification:** Added Best Copy unit and widget tests in `test/features/cleanup/duplicates_test.dart`, `test/features/storage/smart_cleanup_view_test.dart`, and `test/features/dashboard/smart_cleanup_recommendation_provider_test.dart`; verified `flutter analyze` (0 issues), `flutter test -j 2 --no-pub` (all 271 tests passing), and `flutter build linux --debug`.
+- **Next:** Prompt 16 (learned filing habits).

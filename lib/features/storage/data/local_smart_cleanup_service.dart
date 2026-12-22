@@ -173,7 +173,8 @@ class LocalSmartCleanupService implements SmartCleanupService {
       }
     }
 
-    // 3. Needs review: duplicates & similar photos.
+    // 3. Needs review: duplicates & similar photos (Best Copy).
+    final duplicateGroups = <DuplicateGroup>[];
     if (includeDuplicates && duplicateService != null) {
       final dupResult = await duplicateService!.scanDuplicates(
         rootPath: resolvedRoot,
@@ -185,6 +186,7 @@ class LocalSmartCleanupService implements SmartCleanupService {
         holdingPath: holdingPath,
         seenPaths: seenPaths,
         items: items,
+        outGroups: duplicateGroups,
       );
       _appendDuplicateItems(
         groups: dupResult.similarPhotoGroups,
@@ -193,6 +195,7 @@ class LocalSmartCleanupService implements SmartCleanupService {
         holdingPath: holdingPath,
         seenPaths: seenPaths,
         items: items,
+        outGroups: duplicateGroups,
       );
     }
 
@@ -234,6 +237,7 @@ class LocalSmartCleanupService implements SmartCleanupService {
       items: items,
       scannedAt: nowUtc,
       rootPath: resolvedRoot,
+      duplicateGroups: duplicateGroups,
     );
   }
 
@@ -329,17 +333,34 @@ class LocalSmartCleanupService implements SmartCleanupService {
     required String holdingPath,
     required Set<String> seenPaths,
     required List<SmartCleanupItem> items,
+    required List<DuplicateGroup> outGroups,
   }) {
     for (final group in groups) {
       final suggestedKeepPath = ProtectedLocationFilter.normalizePath(
         group.suggestedKeepPath,
       );
+      final filteredGroupItems = <DuplicateItem>[];
       for (final file in group.items) {
         final normalized = ProtectedLocationFilter.normalizePath(file.path);
         if (protectedFilter.isProtected(normalized) ||
             _isInside(normalized, holdingPath)) {
           continue;
         }
+        filteredGroupItems.add(
+          DuplicateItem(
+            path: normalized,
+            name: file.name,
+            folderPath: file.folderPath,
+            sizeBytes: file.sizeBytes,
+            modifiedAt: file.modifiedAt,
+            isImage: file.isImage,
+            width: file.width,
+            height: file.height,
+            similarityToAnchor: file.similarityToAnchor,
+            keepReason: file.keepReason,
+            isEditedHint: file.isEditedHint,
+          ),
+        );
         if (!seenPaths.add(normalized)) {
           continue;
         }
@@ -352,13 +373,32 @@ class LocalSmartCleanupService implements SmartCleanupService {
             sizeBytes: file.sizeBytes,
             group: SmartCleanupGroup.needsReview,
             filters: const <SmartCleanupFilter>{SmartCleanupFilter.duplicates},
-            reason: isKeep ? '$label (suggested keep)' : '$label (extra copy)',
+            reason: isKeep
+                ? '$label (suggested keep)'
+                : (isSimilarPhoto
+                      ? '$label (needs your approval)'
+                      : '$label (extra copy)'),
             detailNote: isSimilarPhoto
-                ? 'Part of a similar photo set. Review before moving.'
+                ? 'Part of a similar photo set. Review side by side before moving.'
                 : 'Identical file content found in another location.',
             modifiedAt: file.modifiedAt,
             duplicateGroupId: group.id,
             isSuggestedKeep: isKeep,
+          ),
+        );
+      }
+      if (filteredGroupItems.length >= 2) {
+        final keep = filteredGroupItems.any((i) => i.path == suggestedKeepPath)
+            ? suggestedKeepPath
+            : filteredGroupItems.first.path;
+        outGroups.add(
+          DuplicateGroup(
+            id: group.id,
+            kind: group.kind,
+            items: filteredGroupItems,
+            suggestedKeepPath: keep,
+            similarityPercent: group.similarityPercent,
+            keepExplanation: group.keepExplanation,
           ),
         );
       }

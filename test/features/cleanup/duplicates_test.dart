@@ -198,6 +198,63 @@ void main() {
       controller.dispose();
     },
   );
+
+  test(
+    'Similar photos require manual approval and edited photos are never penalized',
+    () async {
+      final picturesDir = Directory('${tempDir.path}/Pictures/2024')
+        ..createSync(recursive: true);
+      final rgb = _buildDiagonalGradientRgb(64, 64);
+
+      final origFile = File('${picturesDir.path}/sunset.png')
+        ..writeAsBytesSync(_encodePngRgb(64, 64, rgb));
+      final editedFile = File('${picturesDir.path}/sunset_edited.png')
+        ..writeAsBytesSync(_encodePngRgb(64, 64, rgb));
+
+      // Make editedFile slightly different (e.g. a few pixels brighter) so it
+      // is a similar photo rather than an exact duplicate.
+      final editedRgb = Uint8List.fromList(rgb);
+      for (var i = 0; i < 60; i++) {
+        editedRgb[i] = (editedRgb[i] + 5).clamp(0, 255);
+      }
+      editedFile.writeAsBytesSync(_encodePngRgb(64, 64, editedRgb));
+
+      origFile.setLastModifiedSync(DateTime(2024, 6));
+      editedFile.setLastModifiedSync(DateTime(2024, 6, 2));
+
+      final controller = DuplicateController(service: service);
+      await controller.scan(rootPath: tempDir.path);
+
+      expect(controller.exactGroups, isEmpty);
+      expect(controller.similarGroups, hasLength(1));
+
+      final group = controller.similarGroups.first;
+      expect(group.hasEditedCopy, isTrue);
+      expect(group.keepExplanation, contains('Edited version present'));
+
+      // Similar photos must NEVER be auto-selected for removal.
+      expect(controller.isSelectedForRemoval(origFile.path), isFalse);
+      expect(controller.isSelectedForRemoval(editedFile.path), isFalse);
+      expect(controller.selectedRemovalCount, 0);
+
+      // Changing keep copy still does not auto-select the other for removal.
+      controller.setKeepPath(group, editedFile.path);
+      expect(controller.isSelectedForRemoval(origFile.path), isFalse);
+      expect(controller.isSelectedForRemoval(editedFile.path), isFalse);
+
+      // User manually approves moving origFile to Recovery.
+      controller.toggleRemoval(group, origFile.path, true);
+      expect(controller.selectedRemovalCount, 1);
+
+      await controller.moveSelectedToSafeTrash();
+      expect(origFile.existsSync(), isFalse);
+      expect(editedFile.existsSync(), isTrue);
+
+      await controller.undoLastMove();
+      expect(origFile.existsSync(), isTrue);
+      controller.dispose();
+    },
+  );
 }
 
 Uint8List _buildDiagonalGradientRgb(int w, int h) {

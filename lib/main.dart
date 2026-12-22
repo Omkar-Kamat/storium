@@ -356,6 +356,7 @@ Future<void> _bootApp() async {
   );
   final smartCleanupController = SmartCleanupController(
     service: smartCleanupService,
+    thumbnailLoader: duplicateService.loadThumbnail,
   );
 
   final recommendationsRepository = SqliteRecommendationsRepository(database);

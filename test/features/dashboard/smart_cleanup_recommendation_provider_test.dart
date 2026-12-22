@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:storage_keeper/features/cleanup/domain/duplicate_models.dart';
 import 'package:storage_keeper/features/dashboard/data/providers/smart_cleanup_recommendation_provider.dart';
 import 'package:storage_keeper/features/storage/domain/smart_cleanup_models.dart';
 import 'package:storage_keeper/features/storage/domain/smart_cleanup_service.dart';
@@ -109,5 +110,66 @@ void main() {
       candidates.any((c) => c.explanation.contains('Source code')),
       isFalse,
     );
+  });
+
+  test('feeds Best Copy summary such as 3 versions of one photo', () async {
+    final now = DateTime.now().toUtc();
+    final scanResult = SmartCleanupScanResult(
+      scannedAt: now,
+      rootPath: '/home/user',
+      items: const [],
+      duplicateGroups: [
+        DuplicateGroup(
+          id: 'similar_1',
+          kind: DuplicateKind.similarPhoto,
+          suggestedKeepPath: '/home/user/Pictures/sunset.jpg',
+          similarityPercent: 94,
+          keepExplanation: 'Highest quality (4000x3000)',
+          items: [
+            DuplicateItem(
+              path: '/home/user/Pictures/sunset.jpg',
+              name: 'sunset.jpg',
+              folderPath: '/home/user/Pictures',
+              sizeBytes: 8 * 1024 * 1024,
+              modifiedAt: now,
+              isImage: true,
+              width: 4000,
+              height: 3000,
+            ),
+            DuplicateItem(
+              path: '/home/user/Pictures/sunset_edited.jpg',
+              name: 'sunset_edited.jpg',
+              folderPath: '/home/user/Pictures',
+              sizeBytes: 6 * 1024 * 1024,
+              modifiedAt: now,
+              isImage: true,
+              width: 4000,
+              height: 3000,
+              isEditedHint: true,
+            ),
+            DuplicateItem(
+              path: '/home/user/Downloads/sunset_small.jpg',
+              name: 'sunset_small.jpg',
+              folderPath: '/home/user/Downloads',
+              sizeBytes: 1 * 1024 * 1024,
+              modifiedAt: now,
+              isImage: true,
+              width: 800,
+              height: 600,
+            ),
+          ],
+        ),
+      ],
+    );
+
+    final provider = SmartCleanupRecommendationProvider(
+      _FakeSmartCleanupService(scanResult),
+      cachedResultLoader: () async => scanResult,
+    );
+
+    final candidates = await provider.getRecommendations();
+    expect(candidates, hasLength(1));
+    expect(candidates.first.title, '3 versions of one photo');
+    expect(candidates.first.explanation, contains('Recovery'));
   });
 }

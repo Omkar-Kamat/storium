@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+import '../../cleanup/domain/duplicate_models.dart';
 import '../domain/smart_cleanup_models.dart';
 import '../domain/smart_cleanup_service.dart';
 
@@ -8,10 +9,14 @@ class SmartCleanupController extends ChangeNotifier {
   /// Creates a [SmartCleanupController].
   SmartCleanupController({
     required this.service,
+    this.thumbnailLoader,
   });
 
   /// Underlying Smart Cleanup service.
   final SmartCleanupService service;
+
+  /// Optional loader for image thumbnails in Best Copy comparison cards.
+  final Future<Uint8List?> Function(String path)? thumbnailLoader;
 
   SmartCleanupScanResult? _scanResult;
   SmartCleanupGroup? _activeGroup;
@@ -24,6 +29,10 @@ class SmartCleanupController extends ChangeNotifier {
   String? _errorMessage;
   SmartCleanupMoveResult? _lastMoveResult;
   final Set<String> _selectedPaths = <String>{};
+  final Map<String, String> _keepPathByGroupId = <String, String>{};
+  final Map<String, Uint8List?> _thumbnailCache = <String, Uint8List?>{};
+  final Set<String> _loadingThumbnails = <String>{};
+  bool _disposed = false;
 
   /// Latest completed scan result, or `null` if not yet scanned.
   SmartCleanupScanResult? get scanResult => _scanResult;
@@ -151,6 +160,9 @@ class SmartCleanupController extends ChangeNotifier {
 
     try {
       _scanResult = await service.scan();
+      _keepPathByGroupId.clear();
+      _thumbnailCache.clear();
+      _loadingThumbnails.clear();
       _selectedPaths.removeWhere(
         (path) => !_scanResult!.items.any((i) => i.path == path && i.isSelectable),
       );
@@ -245,12 +257,118 @@ class SmartCleanupController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Selects extra duplicate copies (not suggested to keep) currently visible.
+  /// Related duplicate & similar photo groups for Best Copy review,
+  /// filtered by [_searchQuery].
+  List<DuplicateGroup> get duplicateGroups {
+    final groups = _scanResult?.duplicateGroups ?? const <DuplicateGroup>[];
+    final query = _searchQuery.trim().toLowerCase();
+    if (query.isEmpty) {
+      return groups;
+    }
+    return groups
+        .where(
+          (group) => group.items.any(
+            (item) =>
+                item.name.toLowerCase().contains(query) ||
+                item.folderPath.toLowerCase().contains(query),
+          ),
+        )
+        .toList(growable: false);
+  }
+
+  /// Currently selected Keep path for [group].
+  String keepPathForGroup(DuplicateGroup group) =>
+      _keepPathByGroupId[group.id] ?? group.suggestedKeepPath;
+
+  /// Returns `true` if [path] is marked to move to Recovery.
+  bool isSelectedForRemoval(String path) => _selectedPaths.contains(path);
+
+  /// Updates which copy to keep in [group] without auto-selecting similar
+  /// photos for removal.
+  void setKeepPathForGroup(DuplicateGroup group, String newKeepPath) {
+    final previousKeep = keepPathForGroup(group);
+    if (previousKeep == newKeepPath) {
+      return;
+    }
+    _keepPathByGroupId[group.id] = newKeepPath;
+    _selectedPaths.remove(newKeepPath);
+    notifyListeners();
+  }
+
+  /// Toggles whether a non-keep [path] in [group] is marked for Recovery.
+  void toggleDuplicateRemoval(
+    DuplicateGroup group,
+    String path,
+    bool selected,
+  ) {
+    if (keepPathForGroup(group) == path) {
+      return;
+    }
+    if (selected) {
+      _selectedPaths.add(path);
+    } else {
+      _selectedPaths.remove(path);
+    }
+    notifyListeners();
+  }
+
+  /// Selects extra copies in an exact-duplicate [group] after user click.
+  void selectSuggestedExactForGroup(DuplicateGroup group) {
+    if (group.kind != DuplicateKind.exact) {
+      return;
+    }
+    final keep = keepPathForGroup(group);
+    for (final item in group.items) {
+      if (item.path != keep) {
+        _selectedPaths.add(item.path);
+      }
+    }
+    notifyListeners();
+  }
+
+  /// Returns cached thumbnail bytes for [path], triggering async load if needed.
+  Uint8List? thumbnailFor(String path) {
+    if (_thumbnailCache.containsKey(path)) {
+      return _thumbnailCache[path];
+    }
+    final loader = thumbnailLoader;
+    if (loader != null && !_loadingThumbnails.contains(path)) {
+      _loadingThumbnails.add(path);
+      loader(path).then((bytes) {
+        _loadingThumbnails.remove(path);
+        if (_disposed) {
+          return;
+        }
+        _thumbnailCache[path] = bytes;
+        notifyListeners();
+      });
+    }
+    return null;
+  }
+
+  /// Selects extra exact duplicate copies (never auto-selects similar photos).
   void selectExtraDuplicates() {
+    final groups = duplicateGroups;
+    if (groups.isNotEmpty) {
+      for (final group in groups) {
+        if (group.kind == DuplicateKind.exact) {
+          final keep = keepPathForGroup(group);
+          for (final item in group.items) {
+            if (item.path != keep) {
+              _selectedPaths.add(item.path);
+            }
+          }
+        }
+      }
+      notifyListeners();
+      return;
+    }
+
     for (final item in visibleItems) {
       if (item.isSelectable &&
           item.filters.contains(SmartCleanupFilter.duplicates) &&
-          !item.isSuggestedKeep) {
+          !item.isSuggestedKeep &&
+          !item.reason.startsWith('Similar photo')) {
         _selectedPaths.add(item.path);
       }
     }
@@ -300,10 +418,33 @@ class SmartCleanupController extends ChangeNotifier {
         final remaining = _scanResult!.items
             .where((item) => !movedSet.contains(item.path))
             .toList(growable: false);
+        final remainingGroups = <DuplicateGroup>[];
+        for (final group in _scanResult!.duplicateGroups) {
+          final keptItems = group.items
+              .where((item) => !movedSet.contains(item.path))
+              .toList(growable: false);
+          if (keptItems.length >= 2) {
+            final keep = keptItems.any((i) => i.path == keepPathForGroup(group))
+                ? keepPathForGroup(group)
+                : keptItems.first.path;
+            _keepPathByGroupId[group.id] = keep;
+            remainingGroups.add(
+              DuplicateGroup(
+                id: group.id,
+                kind: group.kind,
+                items: keptItems,
+                suggestedKeepPath: keep,
+                similarityPercent: group.similarityPercent,
+                keepExplanation: group.keepExplanation,
+              ),
+            );
+          }
+        }
         _scanResult = SmartCleanupScanResult(
           items: remaining,
           scannedAt: _scanResult!.scannedAt,
           rootPath: _scanResult!.rootPath,
+          duplicateGroups: remainingGroups,
         );
       }
       if (moveResult.failedPaths.isNotEmpty) {
@@ -347,6 +488,17 @@ class SmartCleanupController extends ChangeNotifier {
   /// Opens the folder containing [item].
   Future<void> openContainingFolder(SmartCleanupItem item) {
     return service.openContainingFolder(item.path);
+  }
+
+  /// Opens the folder containing [path].
+  Future<void> openContainingFolderPath(String path) {
+    return service.openContainingFolder(path);
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
   }
 
   static int _effectiveTimestamp(SmartCleanupItem item) {

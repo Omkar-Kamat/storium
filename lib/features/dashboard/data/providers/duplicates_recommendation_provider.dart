@@ -1,4 +1,4 @@
-import 'package:storage_keeper/core/utils/byte_formatter.dart';
+import 'package:storage_keeper/features/cleanup/domain/best_copy_summary.dart';
 import 'package:storage_keeper/features/cleanup/domain/duplicate_models.dart';
 import 'package:storage_keeper/features/cleanup/domain/duplicate_service.dart';
 
@@ -51,11 +51,9 @@ class DuplicatesRecommendationProvider implements RecommendationProvider {
         RecommendationCandidate(
           key: 'duplicates:exact',
           source: RecommendationSource.duplicates,
-          title: 'Review $groupCount duplicate file '
-              '${groupCount == 1 ? 'group' : 'groups'}',
+          title: BestCopySummaryBuilder.buildTitle(result.exactGroups),
           explanation:
-              'Keep the best copy and move ${ByteFormatter.format(extraBytes)} '
-              'of extra copies to Recovery.',
+              BestCopySummaryBuilder.buildExplanation(result.exactGroups),
           sizeBytes: extraBytes,
           itemCount: groupCount,
           urgency: urgency,
@@ -87,11 +85,10 @@ class DuplicatesRecommendationProvider implements RecommendationProvider {
         RecommendationCandidate(
           key: 'duplicates:similar_photos',
           source: RecommendationSource.duplicates,
-          title: 'Compare $groupCount similar photo '
-              '${groupCount == 1 ? 'set' : 'sets'}',
-          explanation:
-              'Pick the clearest photo to keep and move '
-              '${ByteFormatter.format(extraBytes)} of extra shots to Recovery.',
+          title: BestCopySummaryBuilder.buildTitle(result.similarPhotoGroups),
+          explanation: BestCopySummaryBuilder.buildExplanation(
+            result.similarPhotoGroups,
+          ),
           sizeBytes: extraBytes,
           itemCount: groupCount,
           urgency: urgency,

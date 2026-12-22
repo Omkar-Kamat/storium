@@ -1,3 +1,5 @@
+import '../../cleanup/domain/duplicate_models.dart';
+
 /// Top-level safety and action classification for Smart Cleanup items.
 enum SmartCleanupGroup {
   /// Verified caches and build output that can be rebuilt when needed.
@@ -191,6 +193,7 @@ class SmartCleanupScanResult {
     required this.items,
     required this.scannedAt,
     required this.rootPath,
+    this.duplicateGroups = const <DuplicateGroup>[],
   });
 
   /// All discovered items across `regenerable`, `needsReview`, and `protected`.
@@ -201,6 +204,9 @@ class SmartCleanupScanResult {
 
   /// Root directory that was scanned.
   final String rootPath;
+
+  /// Related exact-duplicate and similar-photo groups for Best Copy review.
+  final List<DuplicateGroup> duplicateGroups;
 
   /// Items belonging to [group].
   List<SmartCleanupItem> itemsForGroup(SmartCleanupGroup group) =>

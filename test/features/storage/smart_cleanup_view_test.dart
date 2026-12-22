@@ -1,15 +1,20 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:storage_keeper/core/theme/app_theme.dart';
+import 'package:storage_keeper/features/cleanup/domain/duplicate_models.dart';
 import 'package:storage_keeper/features/storage/domain/smart_cleanup_models.dart';
 import 'package:storage_keeper/features/storage/domain/smart_cleanup_service.dart';
 import 'package:storage_keeper/features/storage/ui/smart_cleanup_controller.dart';
 import 'package:storage_keeper/features/storage/ui/smart_cleanup_view.dart';
 
 class _FakeSmartCleanupService implements SmartCleanupService {
-  _FakeSmartCleanupService(this.items);
+  _FakeSmartCleanupService(
+    this.items, {
+    this.duplicateGroups = const <DuplicateGroup>[],
+  });
 
   final List<SmartCleanupItem> items;
+  final List<DuplicateGroup> duplicateGroups;
   final List<String> movedPaths = <String>[];
   bool undone = false;
 
@@ -24,6 +29,7 @@ class _FakeSmartCleanupService implements SmartCleanupService {
       items: items.where((i) => !movedPaths.contains(i.path)).toList(),
       scannedAt: DateTime.now().toUtc(),
       rootPath: '/home/user',
+      duplicateGroups: duplicateGroups,
     );
   }
 
@@ -145,5 +151,107 @@ void main() {
 
     expect(service.movedPaths, ['/home/user/.cache/app']);
     expect(find.textContaining('Moved 1 item'), findsOneWidget);
+  });
+
+  testWidgets(
+      'SmartCleanupView renders Best Copy side-by-side cards with manual approval',
+      (tester) async {
+    tester.view.physicalSize = const Size(1280, 820);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final now = DateTime(2025, 6, 15);
+    final items = [
+      SmartCleanupItem(
+        path: '/home/user/Pictures/lake.jpg',
+        name: 'lake.jpg',
+        sizeBytes: 6 * 1024 * 1024,
+        group: SmartCleanupGroup.needsReview,
+        filters: const {SmartCleanupFilter.duplicates},
+        reason: 'Similar photo (suggested keep)',
+        modifiedAt: now,
+        duplicateGroupId: 'similar_1',
+        isSuggestedKeep: true,
+      ),
+      SmartCleanupItem(
+        path: '/home/user/Downloads/lake_small.jpg',
+        name: 'lake_small.jpg',
+        sizeBytes: 1 * 1024 * 1024,
+        group: SmartCleanupGroup.needsReview,
+        filters: const {SmartCleanupFilter.duplicates},
+        reason: 'Similar photo (needs your approval)',
+        modifiedAt: now,
+        duplicateGroupId: 'similar_1',
+      ),
+    ];
+
+    final groups = [
+      DuplicateGroup(
+        id: 'similar_1',
+        kind: DuplicateKind.similarPhoto,
+        suggestedKeepPath: '/home/user/Pictures/lake.jpg',
+        similarityPercent: 93,
+        keepExplanation: 'Highest quality (4000x3000) • Stored in a better folder',
+        items: [
+          DuplicateItem(
+            path: '/home/user/Pictures/lake.jpg',
+            name: 'lake.jpg',
+            folderPath: '/home/user/Pictures',
+            sizeBytes: 6 * 1024 * 1024,
+            modifiedAt: now,
+            isImage: true,
+            width: 4000,
+            height: 3000,
+            keepReason: 'Highest quality (4000x3000) • Stored in a better folder',
+          ),
+          DuplicateItem(
+            path: '/home/user/Downloads/lake_small.jpg',
+            name: 'lake_small.jpg',
+            folderPath: '/home/user/Downloads',
+            sizeBytes: 1 * 1024 * 1024,
+            modifiedAt: now,
+            isImage: true,
+            width: 1024,
+            height: 768,
+            similarityToAnchor: 93,
+          ),
+        ],
+      ),
+    ];
+
+    final service = _FakeSmartCleanupService(items, duplicateGroups: groups);
+    final controller = SmartCleanupController(service: service);
+    controller.setGroupAndFilter(
+      group: SmartCleanupGroup.needsReview,
+      filter: SmartCleanupFilter.duplicates,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(
+          body: SmartCleanupView(controller: controller),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('lake.jpg'), findsOneWidget);
+    expect(find.text('lake_small.jpg'), findsOneWidget);
+    expect(find.text('4000x3000'), findsOneWidget);
+    expect(find.text('1024x768'), findsOneWidget);
+    expect(find.text('/home/user/Pictures'), findsOneWidget);
+    expect(find.text('/home/user/Downloads'), findsOneWidget);
+    expect(find.textContaining('Needs your approval'), findsOneWidget);
+
+    // Clicking "Select extra exact copies" must NOT select similar photos.
+    await tester.tap(find.text('Select extra exact copies'));
+    await tester.pumpAndSettle();
+    expect(controller.selectedPaths, isEmpty);
+
+    // Manually check the box to move lake_small.jpg to Recovery.
+    await tester.tap(find.byType(Checkbox));
+    await tester.pumpAndSettle();
+    expect(controller.selectedPaths, ['/home/user/Downloads/lake_small.jpg']);
   });
 }
