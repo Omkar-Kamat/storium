@@ -545,3 +545,13 @@ lib/
   - **Post-Hibernation Restoration Commands & Plain-Language Notice (`HibernatedProjectRecord`, `RestorationCommand`):** Persists hibernated project records (`v2_hibernated_projects`), displays restoration commands after hibernating, runs supported single-tool commands (`runRestorationCommand`) only with explicit user approval, and states plainly that restoring may need network access, compatible tools, and available packages, and that hibernation is not a backup.
   - **Verification & Safety Audit:** Updated `test/features/developer/developer_cache_view_test.dart` and added `test/features/developer/project_hibernation_test.dart`. Ran **Safety Auditor** (**PASS**), `flutter analyze --no-pub` (0 issues), `flutter test -j 2 --no-pub` (all 281 tests passing), and `flutter build linux --debug`.
 - **Next:** Prompt 19 (developer labs).
+
+## V2 Entry 19 — 2026-12-22 (Developer Labs)
+
+- **Status:** Moved advanced developer features out of the main product without deleting any code or tests on branch `feature/v2-developer-labs`:
+  - **Labs Consolidation (`LabsPage`, `DeveloperToolchainsView`, `AppShell`):** Added `LabsTab.toolchains` (`DeveloperToolchainsView`) to the hidden `LabsPage` (opened from **Settings -> Labs & Experimental Tools -> Open Labs**, off by default in navigation via `V2FeatureFlag.labs = false`) alongside `Developer` (advanced Git branch cleanup, bulk fetch and fast-forward pull, dependency manager, licence listing, and Docker tools), `Automation` (`showDeveloperTasks: true`), and `Feature Flags`.
+  - **Main Product & Navigation Cleanup (`UpdatesPage`, `V2Sidebar`):** Kept `V2Sidebar` free of `Developer` and `Labs` by default, and added `showDeveloperToolchains = false` to `UpdatesPage` so `UpdateSource.developer` is excluded from main `Maintain` / `Updates` views.
+  - **Removed from Attention Feed & Auto Care (`lib/main.dart`, `AutomationPage`, `ScheduledAutomationSection`):** Removed `ProjectsRecommendationProvider` from `DefaultAttentionFeedEngine` in `lib/main.dart` (`UpdatesRecommendationProvider` already excludes `UpdateSource.developer`) and defaulted `showDeveloperTasks: false` on `AutomationPage` / `ScheduledAutomationSection` so developer background tasks no longer appear in main Auto Care.
+  - **Documentation (`docs/LABS.md`):** Documented all features moved to Labs, how they are gated, and the promotion criteria/process for graduating any Labs feature later.
+  - **Verification:** Added `test/features/labs/labs_page_test.dart`; verified `flutter analyze --no-pub` (0 issues), `flutter test -j 2 --no-pub` (all 285 tests passing), and `flutter build linux --debug`.
+- **Next:** Prompt 20 (Auto Care).

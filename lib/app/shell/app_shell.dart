@@ -576,6 +576,7 @@ class _AppShellState extends State<AppShell> {
         developerCacheController: widget.developerCacheController,
         dependencyManagerController: widget.dependencyManagerController,
         automationController: widget.automationController,
+        updatesController: widget.updatesController,
         featureFlagService: widget.featureFlagService,
         onFlagsChanged: () => unawaited(_refreshFeatureFlags()),
       ),

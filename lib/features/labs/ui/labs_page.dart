@@ -10,11 +10,16 @@ import 'package:storage_keeper/features/developer/ui/dependency_manager_controll
 import 'package:storage_keeper/features/developer/ui/developer_cache_controller.dart';
 import 'package:storage_keeper/features/developer/ui/developer_controller.dart';
 import 'package:storage_keeper/features/developer/ui/developer_page.dart';
+import 'package:storage_keeper/features/labs/ui/developer_toolchains_view.dart';
+import 'package:storage_keeper/features/updates/ui/updates_controller.dart';
 
 /// Sections available inside the hidden [LabsPage].
 enum LabsTab {
-  /// Legacy Developer tools (Git repos, dev caches, dependencies).
+  /// Legacy Developer tools (Git repos, dev caches, Docker, dependencies, licences).
   developer('Developer'),
+
+  /// Developer toolchain updater (Flutter, Node, Rust, npm globals).
+  toolchains('Dev Toolchains'),
 
   /// Legacy Automation schedules and sorting rules.
   automation('Automation'),
@@ -36,6 +41,7 @@ class LabsPage extends StatefulWidget {
     this.developerCacheController,
     this.dependencyManagerController,
     this.automationController,
+    this.updatesController,
     this.featureFlagService,
     this.onFlagsChanged,
     this.initialTab = LabsTab.developer,
@@ -53,6 +59,9 @@ class LabsPage extends StatefulWidget {
 
   /// Optional controller wired to [AutomationPage].
   final AutomationController? automationController;
+
+  /// Optional controller wired to [DeveloperToolchainsView].
+  final UpdatesController? updatesController;
 
   /// Optional service for reading and toggling [V2FeatureFlag]s.
   final FeatureFlagService? featureFlagService;
@@ -166,8 +175,12 @@ class _LabsPageState extends State<LabsPage> {
               cacheController: widget.developerCacheController,
               dependencyController: widget.dependencyManagerController,
             ),
+            LabsTab.toolchains => DeveloperToolchainsView(
+              controller: widget.updatesController,
+            ),
             LabsTab.automation => AutomationPage(
               controller: widget.automationController,
+              showDeveloperTasks: true,
             ),
             LabsTab.featureFlags => _buildFeatureFlagsView(theme),
           },

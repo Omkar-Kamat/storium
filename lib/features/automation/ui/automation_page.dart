@@ -16,11 +16,15 @@ class AutomationPage extends StatefulWidget {
   /// Creates the [AutomationPage].
   const AutomationPage({
     this.controller,
+    this.showDeveloperTasks = false,
     super.key,
   });
 
   /// Optional controller managing sorting rules and previews.
   final AutomationController? controller;
+
+  /// Whether optional developer automation tasks are shown (Labs only).
+  final bool showDeveloperTasks;
 
   @override
   State<AutomationPage> createState() => _AutomationPageState();
@@ -217,7 +221,10 @@ class _AutomationPageState extends State<AutomationPage> {
               ],
               const SizedBox(height: AppSpacing.lg),
               if (_selectedTab == _AutomationTab.scheduled)
-                ScheduledAutomationSection(controller: ctrl)
+                ScheduledAutomationSection(
+                  controller: ctrl,
+                  showDeveloperTasks: widget.showDeveloperTasks,
+                )
               else if (ctrl.isLoading)
                 const Center(child: CircularProgressIndicator())
               else if (ctrl.rules.isEmpty)

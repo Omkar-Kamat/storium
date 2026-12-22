@@ -12,11 +12,15 @@ class ScheduledAutomationSection extends StatelessWidget {
   /// Creates a [ScheduledAutomationSection].
   const ScheduledAutomationSection({
     required this.controller,
+    this.showDeveloperTasks = false,
     super.key,
   });
 
   /// Controller managing automation jobs, previews, and protected folders.
   final AutomationController controller;
+
+  /// Whether optional developer automation tasks are shown (Labs only).
+  final bool showDeveloperTasks;
 
   @override
   Widget build(BuildContext context) {
@@ -47,9 +51,11 @@ class ScheduledAutomationSection extends StatelessWidget {
     final standardJobs = config.jobs
         .where((j) => !j.task.isDeveloperTask)
         .toList(growable: false);
-    final developerJobs = config.jobs
-        .where((j) => j.task.isDeveloperTask)
-        .toList(growable: false);
+    final developerJobs = showDeveloperTasks
+        ? config.jobs
+            .where((j) => j.task.isDeveloperTask)
+            .toList(growable: false)
+        : const <AutomationJobConfig>[];
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -61,11 +67,14 @@ class ScheduledAutomationSection extends StatelessWidget {
               const SizedBox(width: AppSpacing.sm),
               Expanded(
                 child: Text(
-                  'Strict safety rule: personal photos, videos, audio, and '
-                  'documents are never deleted automatically. Developer '
-                  'automation may fetch and report, but never pulls into a '
-                  'dirty tree, never updates dependencies, and never deletes '
-                  'anything from a repository without your review.',
+                  showDeveloperTasks
+                      ? 'Strict safety rule: personal photos, videos, audio, and '
+                          'documents are never deleted automatically. Developer '
+                          'automation may fetch and report, but never pulls into a '
+                          'dirty tree, never updates dependencies, and never deletes '
+                          'anything from a repository without your review.'
+                      : 'Strict safety rule: personal photos, videos, audio, and '
+                          'documents are never deleted automatically.',
                   style: theme.textTheme.bodyMedium,
                 ),
               ),

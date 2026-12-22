@@ -32,7 +32,6 @@ import 'package:storage_keeper/features/cleanup/ui/file_finder_controller.dart';
 import 'package:storage_keeper/features/dashboard/data/default_attention_feed_engine.dart';
 import 'package:storage_keeper/features/dashboard/data/isolate_storage_scanner.dart';
 import 'package:storage_keeper/features/dashboard/data/providers/downloads_recommendation_provider.dart';
-import 'package:storage_keeper/features/dashboard/data/providers/projects_recommendation_provider.dart';
 import 'package:storage_keeper/features/dashboard/data/providers/smart_cleanup_recommendation_provider.dart';
 import 'package:storage_keeper/features/dashboard/data/providers/updates_recommendation_provider.dart';
 import 'package:storage_keeper/features/dashboard/domain/recommendation_provider.dart';
@@ -366,7 +365,6 @@ Future<void> _bootApp() async {
       ),
       DownloadsRecommendationProvider(downloadsInboxService),
       UpdatesRecommendationProvider(updateService),
-      ProjectsRecommendationProvider(developerService),
     ],
     recommendationsRepository: recommendationsRepository,
     ignoredItemsRepository: ignoredItemsRepository,

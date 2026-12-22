@@ -20,6 +20,7 @@ class UpdatesPage extends StatefulWidget {
   const UpdatesPage({
     this.controller,
     this.isMaintainMode = false,
+    this.showDeveloperToolchains = false,
     super.key,
   });
 
@@ -30,6 +31,11 @@ class UpdatesPage extends StatefulWidget {
   /// list for System, Snap, and Flatpak without developer toolchains or
   /// admin cleanup clutter).
   final bool isMaintainMode;
+
+  /// Whether developer toolchain updates (`UpdateSource.developer`) are shown.
+  ///
+  /// Defaults to `false` so developer toolchain updates stay in Labs.
+  final bool showDeveloperToolchains;
 
   @override
   State<UpdatesPage> createState() => _UpdatesPageState();
@@ -76,10 +82,11 @@ class _UpdatesPageState extends State<UpdatesPage> {
         final colorScheme = theme.colorScheme;
         final snapshot = controller.snapshot;
         final maintain = widget.isMaintainMode;
-        final visibleAll = maintain
+        final hideDevToolchains = maintain || !widget.showDeveloperToolchains;
+        final visibleAll = hideDevToolchains
             ? controller.maintainUpdates
             : (snapshot?.updates ?? const <PendingUpdate>[]);
-        final filtered = maintain
+        final filtered = hideDevToolchains
             ? controller.filteredMaintainUpdates
             : controller.filteredUpdates;
         final busy = controller.isInstalling || controller.isRunningCleanup;
@@ -207,6 +214,8 @@ class _UpdatesPageState extends State<UpdatesPage> {
                       controller: controller,
                       searchController: _searchController,
                       isMaintainMode: maintain,
+                      showDeveloperToolchains:
+                          widget.showDeveloperToolchains && !maintain,
                     ),
                     if (filtered.isNotEmpty) ...[
                       const SizedBox(height: AppSpacing.sm),
@@ -516,11 +525,13 @@ class _FilterBar extends StatelessWidget {
     required this.controller,
     required this.searchController,
     required this.isMaintainMode,
+    required this.showDeveloperToolchains,
   });
 
   final UpdatesController controller;
   final TextEditingController searchController;
   final bool isMaintainMode;
+  final bool showDeveloperToolchains;
 
   @override
   Widget build(BuildContext context) {
@@ -549,7 +560,7 @@ class _FilterBar extends StatelessWidget {
           selected: controller.sourceFilter == UpdateSource.flatpak,
           onSelected: (_) => controller.setSourceFilter(UpdateSource.flatpak),
         ),
-        if (!isMaintainMode)
+        if (showDeveloperToolchains)
           ChoiceChip(
             label: const Text('Dev Toolchains'),
             selected: controller.sourceFilter == UpdateSource.developer,

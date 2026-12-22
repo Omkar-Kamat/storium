@@ -160,6 +160,14 @@ class UpdatesController extends ChangeNotifier {
         .toList(growable: false);
   }
 
+  /// Pending developer toolchain updates (only shown in Labs).
+  List<PendingUpdate> get developerUpdates {
+    final all = _snapshot?.updates ?? const <PendingUpdate>[];
+    return all
+        .where((update) => update.source == UpdateSource.developer)
+        .toList(growable: false);
+  }
+
   /// Maintain updates matching all active filters and search query.
   List<PendingUpdate> get filteredMaintainUpdates {
     return _applyFilters(maintainUpdates);
@@ -386,6 +394,11 @@ class UpdatesController extends ChangeNotifier {
   /// Installs all pending System, Snap, and Flatpak updates (excludes dev toolchains).
   Future<void> installAllMaintainUpdates() {
     return _install(maintainUpdates);
+  }
+
+  /// Installs all pending developer toolchain updates (Labs only).
+  Future<void> installDeveloperToolchains() {
+    return _install(developerUpdates);
   }
 
   /// Retries the most recent failed or cancelled update installation.
