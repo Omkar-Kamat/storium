@@ -32,7 +32,6 @@ class CleanupCategoryCard extends StatelessWidget {
     final canSelect = !category.requiresAdmin && category.items.isNotEmpty;
 
     return AppCard(
-      padding: const EdgeInsets.all(AppSpacing.md),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -106,7 +105,7 @@ class CleanupCategoryCard extends StatelessWidget {
                             highlighted: true,
                           )
                         else
-                          const _MetaPill(label: 'Safe Trash'),
+                          const _MetaPill(label: 'Recovery'),
                         if (category.accessRestricted)
                           const _MetaPill(
                             label: 'Some paths require admin access to read',

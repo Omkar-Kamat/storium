@@ -134,7 +134,7 @@ class _DashboardPageState extends State<DashboardPage> {
   ) {
     final subtitleText = switch ((snapshot, isScanning)) {
       (null, false) =>
-        'Local-only overview of disk health, category usage, and quick actions.',
+        'Local-only overview of disk usage, categories, and quick actions.',
       (null, true) => 'Scanning local storage in the background...',
       (final s?, true) when s.isFromCache =>
         'Showing cached results (${s.totalFiles} files) · Refreshing in background...',
@@ -350,7 +350,7 @@ class _DashboardPageState extends State<DashboardPage> {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  'Move temporary caches, thumbnails, and desktop trash to Safe Trash. '
+                  'Move temporary caches, thumbnails, and desktop trash to Recovery. '
                   'Personal media and documents are never touched.',
                   style: theme.textTheme.bodySmall,
                 ),

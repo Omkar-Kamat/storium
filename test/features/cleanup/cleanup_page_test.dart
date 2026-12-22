@@ -181,18 +181,18 @@ void main() {
       await tester.tap(find.byType(Switch));
       await tester.pumpAndSettle();
 
-      await tester.ensureVisible(find.text('Run Dry Run'));
-      await tester.tap(find.text('Run Dry Run'));
+      await tester.ensureVisible(find.text('Run Preview'));
+      await tester.tap(find.text('Run Preview'));
       await tester.pumpAndSettle();
 
       expect(service.cleanCalls, 1);
       expect(
-        find.text('Dry run complete: 2.0 KB would be recovered'),
+        find.text('Preview complete: 2.0 KB would move to Recovery'),
         findsOneWidget,
       );
       expect(find.text('Undo'), findsNothing);
 
-      // Disable dry run and clean for real.
+      // Disable preview mode and clean for real.
       await tester.ensureVisible(find.byType(Switch));
       await tester.tap(find.byType(Switch));
       await tester.pumpAndSettle();
@@ -202,7 +202,10 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(service.cleanCalls, 2);
-      expect(find.text('Space recovered: 2.0 KB'), findsOneWidget);
+      expect(
+        find.text('Moved to Recovery (still on disk): 2.0 KB'),
+        findsOneWidget,
+      );
       expect(find.text('Undo'), findsOneWidget);
 
       // Click Undo.

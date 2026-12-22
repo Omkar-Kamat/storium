@@ -398,3 +398,13 @@ lib/
 
   - **Verification:** `flutter analyze` (0 issues), `flutter test -j 2` (all 199 tests passing, including `test/app/shell/v2_navigation_test.dart`), and `flutter build linux --debug` verified.
 - **Next:** Prompt 5 (design refresh).
+
+## V2 Entry 5 — 2026-12-22 (V2 Design System Refresh)
+
+- **Status:** Refreshed the design system, shared desktop widgets, and plain-language UI copy on branch `feature/v2-design-refresh`:
+  - **Calm Native Desktop Theme & Tokens (`lib/core/theme/app_theme.dart`, `lib/core/theme/app_spacing.dart`):** Neutral light (`#F6F7F9`) and dark (`#12151A`) surfaces, single calm accent (`#2B6CB0`), muted error/warning tones (`#B03A3A` meeting WCAG AA contrast), tighter desktop radii (`10`/`8`) and row heights (`48`), subtle `160ms` `easeOutCubic` motion tokens, compact typography scale (`headlineMedium` 20px), and native-styled dialog, popup menu, snackbar, checkbox, input, tooltip, and scrollbar themes.
+  - **Shared Desktop Widgets (`lib/core/widgets/`):** Updated `AppCard`, `EmptyState`, and `V2Sidebar`/`_SidebarItem` for compact desktop proportions, and added `RecommendationCard`, `StatRow` (`StatRowItem`), `FileRow`, `SelectableListView`, `AppConfirmDialog` (`showAppConfirmDialog`), `showAppToast` (with Undo), and `AppContextMenuRegion` (`showAppContextMenu`, `AppContextMenuItem`) exported via `widgets.dart`.
+  - **Plain-Language Glossary & Zero Gamification:** Rewrote visible UI copy across Dashboard, Cleanup, Duplicates, Media Review, Activity, and Automation to use `docs/GLOSSARY.md` terms (*Recovery*, *Moved to Recovery (still on disk)*, *Preview only (no changes)*, *Similar photos*, *Clean unused build files*), removed `"disk health"` wording and bright red summary chips, and confirmed zero streaks/rewards/health scores.
+  - **Verification & Previews:** Added `test/core/widgets/v2_widgets_test.dart` and `test/core/widgets/design_refresh_preview_test.dart` (rendering light & dark theme previews in `test/core/widgets/goldens/v2_design_{light,dark}.png`); verified `flutter analyze` (0 issues), `flutter test -j 2` (all 204 tests passing), and `flutter build linux --debug`.
+- **Phase Status:** Phase A is complete.
+- **Next:** Prompt 6 (recommendation engine).

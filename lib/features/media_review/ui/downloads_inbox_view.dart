@@ -58,26 +58,15 @@ class _DownloadsInboxViewState extends State<DownloadsInboxView> {
   }
 
   Future<void> _confirmDelete(DownloadsInboxItem item) async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showAppConfirmDialog(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Move Download to Safe Trash?'),
-        content: Text(
-          'Move "${item.name}" to Safe Trash? You can restore it anytime within the retention window.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Move to Safe Trash'),
-          ),
-        ],
-      ),
+      title: 'Move Download to Recovery?',
+      message:
+          'Move "${item.name}" to Recovery? You can restore it anytime within the retention window.',
+      detailNote: 'Moved to Recovery (still on disk until emptied).',
+      confirmLabel: 'Move to Recovery',
     );
-    if (confirmed == true) {
+    if (confirmed) {
       await widget.controller.deleteCurrent();
     }
   }
@@ -135,7 +124,7 @@ class _DownloadsInboxViewState extends State<DownloadsInboxView> {
                 ),
                 Text('Filed: ${ctrl.filedCount}', style: theme.textTheme.labelMedium),
                 Text('Kept: ${ctrl.keptCount}', style: theme.textTheme.labelMedium),
-                Text('Safe Trash: ${ctrl.deletedCount}', style: theme.textTheme.labelMedium),
+                Text('Recovery: ${ctrl.deletedCount}', style: theme.textTheme.labelMedium),
               ],
             ),
             if (ctrl.errorMessage != null) ...[

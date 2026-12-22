@@ -125,7 +125,6 @@ class _UpdatesPageState extends State<UpdatesPage> {
                     if (controller.errorMessage != null) ...[
                       const SizedBox(height: AppSpacing.md),
                       AppCard(
-                        padding: const EdgeInsets.all(AppSpacing.md),
                         child: Row(
                           children: [
                             Icon(Icons.error_outline, color: colorScheme.error),

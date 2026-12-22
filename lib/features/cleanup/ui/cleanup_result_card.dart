@@ -48,15 +48,15 @@ class CleanupResultCard extends StatelessWidget {
     } else if (result.isDryRun) {
       icon = Icons.science_outlined;
       title =
-          'Dry run complete: ${ByteFormatter.format(result.recoveredBytes)} would be recovered';
+          'Preview complete: ${ByteFormatter.format(result.recoveredBytes)} would move to Recovery';
       subtitle =
-          '${result.cleanedItemCount} ${result.cleanedItemCount == 1 ? 'file' : 'files'} would be moved to Safe Trash. No files were modified.';
+          '${result.cleanedItemCount} ${result.cleanedItemCount == 1 ? 'file' : 'files'} would be moved to Recovery. No files were modified.';
     } else {
       icon = Icons.check_circle_outline;
       title =
-          'Space recovered: ${ByteFormatter.format(result.recoveredBytes)}';
+          'Moved to Recovery (still on disk): ${ByteFormatter.format(result.recoveredBytes)}';
       subtitle =
-          'Moved ${result.cleanedItemCount} ${result.cleanedItemCount == 1 ? 'file' : 'files'} to Safe Trash. You can restore them anytime or click Undo.';
+          'Moved ${result.cleanedItemCount} ${result.cleanedItemCount == 1 ? 'file' : 'files'} to Recovery. You can restore them anytime or click Undo.';
     }
 
     return AppCard(

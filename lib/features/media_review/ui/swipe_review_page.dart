@@ -455,33 +455,38 @@ class _SwipeReviewPageState extends State<SwipeReviewPage>
               ],
             ),
           ),
-          const SizedBox(width: AppSpacing.lg),
-          Container(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppSpacing.md,
-              vertical: 6,
-            ),
-            decoration: BoxDecoration(
-              color: colorScheme.primaryContainer.withValues(alpha: 0.45),
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Icons.savings_outlined,
-                  size: 16,
-                  color: colorScheme.primary,
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  'Space saved: ${ByteFormatter.format(ctrl.spaceSavedBytes)}',
-                  style: theme.textTheme.labelLarge?.copyWith(
+          const SizedBox(width: AppSpacing.sm),
+          Flexible(
+            child: Container(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.compact,
+                vertical: 6,
+              ),
+              decoration: BoxDecoration(
+                color: colorScheme.primaryContainer.withValues(alpha: 0.45),
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.savings_outlined,
+                    size: 16,
                     color: colorScheme.primary,
-                    fontWeight: FontWeight.w600,
                   ),
-                ),
-              ],
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      'Moved to Recovery: ${ByteFormatter.format(ctrl.spaceSavedBytes)}',
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelLarge?.copyWith(
+                        color: colorScheme.primary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
           const SizedBox(width: AppSpacing.sm),
@@ -962,11 +967,11 @@ class _SwipeReviewPageState extends State<SwipeReviewPage>
                       icon: Icons.delete_outline_rounded,
                       label: 'Deleted',
                       value: '${ctrl.deletedCount}',
-                      accentColor: const Color(0xFFDC2626),
+                      accentColor: colorScheme.error,
                     ),
                     _SummaryStatChip(
                       icon: Icons.savings_outlined,
-                      label: 'Space saved',
+                      label: 'Moved to Recovery',
                       value: ByteFormatter.format(ctrl.spaceSavedBytes),
                       accentColor: colorScheme.primary,
                     ),
@@ -976,7 +981,7 @@ class _SwipeReviewPageState extends State<SwipeReviewPage>
                   const SizedBox(height: AppSpacing.md),
                   Text(
                     '${ctrl.reviewTray.length} item(s) still staged in Review '
-                    'Tray — confirm to move them to Safe Trash.',
+                    'Tray — confirm to move them to Recovery.',
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: colorScheme.onSurfaceVariant,
                     ),

@@ -163,7 +163,7 @@ void main() {
     );
 
     expect(find.text('Developer Weekly Report'), findsOneWidget);
-    expect(find.text('Space recovered'), findsOneWidget);
+    expect(find.text('Moved to Recovery'), findsOneWidget);
     expect(find.text('Repos needing attention'), findsOneWidget);
     expect(find.text('Updates available'), findsOneWidget);
     expect(find.text('3'), findsOneWidget);

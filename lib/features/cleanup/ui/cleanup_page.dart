@@ -202,7 +202,7 @@ class _CleanupPageState extends State<CleanupPage> {
                 icon: Icons.cleaning_services_outlined,
                 title: 'Ready to scan for safe cleanup items',
                 description:
-                    'Items inside your home folder are moved to Safe Trash so every cleanup can be undone.',
+                    'Items inside your home folder are moved to Recovery so every cleanup can be undone.',
               ),
             )
           else ...[
@@ -234,14 +234,14 @@ class _CleanupPageState extends State<CleanupPage> {
     };
     final subtitle = switch (activeTab) {
       CleanupTab.junk => scanResult == null
-          ? 'Review caches, thumbnails, logs, trash, and leftover packages. Home items go through Safe Trash.'
+          ? 'Review caches, thumbnails, logs, trash, and leftover packages. Home items move to Recovery.'
           : 'Reclaimable in home: ${ByteFormatter.format(scanResult.cleanableBytes)} · Selected: ${ByteFormatter.format(_controller.selectedBytes)}',
       CleanupTab.biggestFiles =>
         'Find your largest files by type or folder, preview them, or reveal them in your file manager.',
       CleanupTab.forgottenFiles =>
         'Review files not opened or changed for a chosen period, plus installers and archives already used.',
       CleanupTab.duplicates =>
-        'Find exact duplicates and visually similar photos side by side, choose which copy to keep, and send extras to Safe Trash.',
+        'Find exact duplicates and similar photos side by side, choose which copy to keep, and move extras to Recovery.',
     };
 
     return Column(
@@ -361,11 +361,11 @@ class _CleanupPageState extends State<CleanupPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Dry run',
+                  'Preview only (no changes)',
                   style: theme.textTheme.titleSmall,
                 ),
                 Text(
-                  'Simulate cleanup and calculate space recovered without moving any files.',
+                  'Simulate cleanup without moving any files.',
                   style: theme.textTheme.bodySmall,
                 ),
               ],
@@ -374,8 +374,8 @@ class _CleanupPageState extends State<CleanupPage> {
           const SizedBox(width: AppSpacing.md),
           PrimaryButton(
             label: isCleaning
-                ? (dryRun ? 'Simulating...' : 'Moving to Safe Trash...')
-                : (dryRun ? 'Run Dry Run' : 'Clean Selected'),
+                ? (dryRun ? 'Previewing...' : 'Moving to Recovery...')
+                : (dryRun ? 'Run Preview' : 'Clean Selected'),
             icon: dryRun
                 ? Icons.science_outlined
                 : Icons.cleaning_services_outlined,

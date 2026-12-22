@@ -49,8 +49,8 @@ class CleanupPreviewCard extends StatelessWidget {
               Expanded(
                 child: Text(
                   dryRun
-                      ? 'Removal preview (Dry run — no files will be moved)'
-                      : 'Exact removal preview (moved to Safe Trash)',
+                      ? 'Removal preview (Preview only — no files will be moved)'
+                      : 'Exact removal preview (moved to Recovery)',
                   style: theme.textTheme.titleMedium,
                 ),
               ),
@@ -66,7 +66,7 @@ class CleanupPreviewCard extends StatelessWidget {
           const SizedBox(height: AppSpacing.sm),
           if (items.isEmpty)
             Text(
-              'Select one or more categories above to preview the exact files that will be moved to Safe Trash.',
+              'Select one or more categories above to preview the exact files that will be moved to Recovery.',
               style: theme.textTheme.bodyMedium?.copyWith(
                 color: colorScheme.onSurfaceVariant,
               ),

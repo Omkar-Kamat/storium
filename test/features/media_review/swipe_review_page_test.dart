@@ -67,7 +67,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('0 / 4'), findsOneWidget);
-    expect(find.text('Space saved: 0 B'), findsOneWidget);
+    expect(find.text('Moved to Recovery: 0 B'), findsOneWidget);
     expect(find.text('photo_1.png'), findsOneWidget);
 
     // Drag left partway to verify DELETE coloured label appears
@@ -84,7 +84,7 @@ void main() {
 
     expect(find.text('1 / 4'), findsOneWidget);
     expect(find.text('Review Tray (1)'), findsOneWidget);
-    expect(find.text('Space saved: 1.0 MB'), findsOneWidget);
+    expect(find.text('Moved to Recovery: 1.0 MB'), findsOneWidget);
     expect(service.confirmedBatches, isEmpty);
 
     // Keyboard ArrowRight -> Keep photo_2

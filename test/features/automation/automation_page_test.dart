@@ -164,12 +164,12 @@ void main() {
       await tester.pumpAndSettle();
       expect(autoService.jobs.first.isEnabled, isTrue);
 
-      // Run dry-run preview.
-      await tester.ensureVisible(find.text('Preview Dry Run'));
-      await tester.tap(find.text('Preview Dry Run'));
+      // Run preview.
+      await tester.ensureVisible(find.text('Preview only (no changes)'));
+      await tester.tap(find.text('Preview only (no changes)'));
       await tester.pumpAndSettle();
       expect(autoService.dryRunCalls, 1);
-      expect(find.textContaining('Estimated space to reclaim:'), findsOneWidget);
+      expect(find.textContaining('Estimated to move to Recovery:'), findsOneWidget);
 
       // Add a never-touch folder.
       await tester.ensureVisible(find.text('Add Never-Touch Folder'));

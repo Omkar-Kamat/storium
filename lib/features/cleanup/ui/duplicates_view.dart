@@ -151,8 +151,8 @@ class DuplicatesView extends StatelessWidget {
               ),
               PrimaryButton(
                 label: controller.isMoving
-                    ? 'Moving to Safe Trash...'
-                    : 'Move $removalCount to Safe Trash (${ByteFormatter.format(removalBytes)})',
+                    ? 'Moving to Recovery...'
+                    : 'Move $removalCount to Recovery (${ByteFormatter.format(removalBytes)})',
                 icon: Icons.delete_outline,
                 onPressed: (removalCount == 0 || controller.isMoving)
                     ? null
@@ -174,29 +174,17 @@ class DuplicatesView extends StatelessWidget {
     int count,
     int bytes,
   ) async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showAppConfirmDialog(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Move duplicate copies to Safe Trash?'),
-        content: Text(
+      title: 'Move duplicate copies to Recovery?',
+      message:
           'Move $count selected duplicate copies (${ByteFormatter.format(bytes)}) '
-          'to Safe Trash? Your chosen Keep copies will remain untouched, and '
-          'everything moved can be restored with Undo.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Move to Safe Trash'),
-          ),
-        ],
-      ),
+          'to Recovery? Your chosen Keep copies will remain untouched.',
+      detailNote: 'Moved to Recovery (still on disk until emptied). You can restore with Undo.',
+      confirmLabel: 'Move to Recovery',
     );
 
-    if (confirmed == true) {
+    if (confirmed) {
       await controller.moveSelectedToSafeTrash();
     }
   }

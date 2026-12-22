@@ -89,7 +89,7 @@ class ReviewTrayPanel extends StatelessWidget {
                           ),
                           const SizedBox(height: AppSpacing.xs),
                           Text(
-                            'Swiping left adds items here. Nothing is moved to Safe Trash until you confirm.',
+                            'Swiping left adds items here. Nothing is moved to Recovery until you confirm.',
                             style: theme.textTheme.bodySmall?.copyWith(
                               color: colorScheme.onSurfaceVariant,
                             ),
@@ -141,7 +141,7 @@ class ReviewTrayPanel extends StatelessWidget {
                   : const Icon(Icons.delete_outline_rounded),
               label: Text(
                 controller.isTrashing
-                    ? 'Moving to Safe Trash...'
+                    ? 'Moving to Recovery...'
                     : 'Confirm delete all',
               ),
             ),

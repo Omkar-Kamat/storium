@@ -36,40 +36,40 @@ class EmptyState extends StatelessWidget {
 
     return Center(
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 420),
+        constraints: const BoxConstraints(maxWidth: 400),
         child: Padding(
-          padding: const EdgeInsets.all(AppSpacing.xl),
+          padding: const EdgeInsets.all(AppSpacing.lg),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               DecoratedBox(
                 decoration: BoxDecoration(
-                  color: colorScheme.primaryContainer,
-                  borderRadius: BorderRadius.circular(AppSpacing.cardRadius),
+                  color: colorScheme.secondaryContainer,
+                  borderRadius: BorderRadius.circular(AppSpacing.controlRadius),
                 ),
                 child: Padding(
-                  padding: const EdgeInsets.all(AppSpacing.md),
+                  padding: const EdgeInsets.all(AppSpacing.compact),
                   child: Icon(
                     icon,
-                    size: 32,
-                    color: colorScheme.onPrimaryContainer,
+                    size: 24,
+                    color: colorScheme.onSurfaceVariant,
                   ),
                 ),
               ),
-              const SizedBox(height: AppSpacing.md),
+              const SizedBox(height: AppSpacing.compact),
               Text(
                 title,
-                style: theme.textTheme.titleLarge,
+                style: theme.textTheme.titleMedium,
                 textAlign: TextAlign.center,
               ),
-              const SizedBox(height: AppSpacing.sm),
+              const SizedBox(height: AppSpacing.xs),
               Text(
                 description,
                 style: theme.textTheme.bodyMedium,
                 textAlign: TextAlign.center,
               ),
               if (actionLabel != null) ...[
-                const SizedBox(height: AppSpacing.lg),
+                const SizedBox(height: AppSpacing.md),
                 PrimaryButton(
                   label: actionLabel!,
                   onPressed: onAction,

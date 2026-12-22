@@ -275,7 +275,7 @@ class _DuplicateCopyTile extends StatelessWidget {
               if (!isKeep) ...[
                 const SizedBox(width: AppSpacing.xs),
                 Tooltip(
-                  message: 'Move to Safe Trash',
+                  message: 'Move to Recovery',
                   child: Checkbox(
                     value: isMarkedForRemoval,
                     onChanged: (checked) => controller.toggleRemoval(

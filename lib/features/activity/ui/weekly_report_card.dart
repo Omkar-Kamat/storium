@@ -26,10 +26,10 @@ class WeeklyReportCard extends StatelessWidget {
         children: [
           Expanded(
             child: StatTile(
-              label: 'Space recovered',
+              label: 'Moved to Recovery',
               value: ByteFormatter.format(report.spaceRecoveredBytes),
               icon: Icons.cleaning_services_outlined,
-              subtitle: 'Trash, cleanup & automation',
+              subtitle: 'Recovery, cleanup & Auto Care',
             ),
           ),
           const SizedBox(width: AppSpacing.md),

@@ -66,28 +66,16 @@ class _AudioOrganizerViewState extends State<AudioOrganizerView> {
   }
 
   Future<void> _confirmDelete(List<AudioTrackItem> items) async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showAppConfirmDialog(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Move Audio to Safe Trash?'),
-        content: Text(
-          items.length == 1
-              ? 'Move "${items.first.name}" to Safe Trash? You can restore it anytime within the retention window.'
-              : 'Move ${items.length} audio files to Safe Trash? You can restore them anytime.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Move to Safe Trash'),
-          ),
-        ],
-      ),
+      title: 'Move Audio to Recovery?',
+      message: items.length == 1
+          ? 'Move "${items.first.name}" to Recovery? You can restore it anytime within the retention window.'
+          : 'Move ${items.length} audio files to Recovery? You can restore them anytime.',
+      detailNote: 'Moved to Recovery (still on disk until emptied).',
+      confirmLabel: 'Move to Recovery',
     );
-    if (confirmed == true) {
+    if (confirmed) {
       await widget.controller.moveToTrash(items);
     }
   }

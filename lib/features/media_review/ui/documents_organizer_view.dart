@@ -36,26 +36,15 @@ class _DocumentsOrganizerViewState extends State<DocumentsOrganizerView> {
   }
 
   Future<void> _confirmDelete(DocumentItem item) async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showAppConfirmDialog(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Move Document to Safe Trash?'),
-        content: Text(
-          'Move "${item.name}" to Safe Trash? You can restore it anytime within the retention window.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Move to Safe Trash'),
-          ),
-        ],
-      ),
+      title: 'Move Document to Recovery?',
+      message:
+          'Move "${item.name}" to Recovery? You can restore it anytime within the retention window.',
+      detailNote: 'Moved to Recovery (still on disk until emptied).',
+      confirmLabel: 'Move to Recovery',
     );
-    if (confirmed == true) {
+    if (confirmed) {
       await widget.controller.moveToTrash(<DocumentItem>[item]);
     }
   }

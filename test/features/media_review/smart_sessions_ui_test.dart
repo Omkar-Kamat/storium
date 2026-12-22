@@ -145,7 +145,7 @@ void main() {
       expect(find.text('Kept'), findsOneWidget);
       expect(find.text('Filed'), findsOneWidget);
       expect(find.text('Deleted'), findsOneWidget);
-      expect(find.text('Space saved'), findsOneWidget);
+      expect(find.text('Moved to Recovery'), findsOneWidget);
       expect(find.text('Confirm delete all (1)'), findsOneWidget);
     },
   );

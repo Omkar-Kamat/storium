@@ -240,8 +240,8 @@ class _DryRunPreviewCard extends StatelessWidget {
         children: [
           PrimaryButton(
             label: controller.isRunningDryRun
-                ? 'Running Dry-Run...'
-                : 'Preview Dry Run',
+                ? 'Running Preview...'
+                : 'Preview only (no changes)',
             icon: Icons.play_circle_outline,
             onPressed:
                 controller.isRunningDryRun ? null : controller.runDryRunPreview,
@@ -249,7 +249,7 @@ class _DryRunPreviewCard extends StatelessWidget {
           if (preview != null) ...[
             const SizedBox(height: AppSpacing.md),
             Text(
-              'Estimated space to reclaim: '
+              'Estimated to move to Recovery: '
               '${ByteFormatter.format(preview.totalEstimatedBytesReclaimed)} '
               '· Personal files auto-deleted: 0',
               style: theme.textTheme.titleSmall,

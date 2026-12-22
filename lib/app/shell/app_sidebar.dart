@@ -249,28 +249,34 @@ class _SidebarItem extends StatelessWidget {
         message: '$label ($shortcutHint)',
         waitDuration: const Duration(milliseconds: 500),
         child: Material(
-          color: isSelected
-              ? colorScheme.primaryContainer
-              : Colors.transparent,
+          color: Colors.transparent,
           borderRadius: BorderRadius.circular(AppSpacing.controlRadius),
           child: InkWell(
             onTap: onTap,
             borderRadius: BorderRadius.circular(AppSpacing.controlRadius),
-            child: Padding(
+            child: AnimatedContainer(
+              duration: AppSpacing.animDuration,
+              curve: AppSpacing.animCurve,
+              decoration: BoxDecoration(
+                color: isSelected
+                    ? colorScheme.primaryContainer
+                    : Colors.transparent,
+                borderRadius: BorderRadius.circular(AppSpacing.controlRadius),
+              ),
               padding: const EdgeInsets.symmetric(
-                horizontal: AppSpacing.md,
-                vertical: 12,
+                horizontal: AppSpacing.compact,
+                vertical: 9,
               ),
               child: Row(
                 children: [
                   Icon(
                     isSelected ? selectedIcon : icon,
-                    size: 20,
+                    size: 18,
                     color: isSelected
                         ? colorScheme.onPrimaryContainer
                         : colorScheme.onSurfaceVariant,
                   ),
-                  const SizedBox(width: AppSpacing.md),
+                  const SizedBox(width: AppSpacing.compact),
                   Expanded(
                     child: Text(
                       label,
