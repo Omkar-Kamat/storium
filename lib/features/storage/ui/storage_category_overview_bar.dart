@@ -91,10 +91,15 @@ class StorageCategoryOverviewBar extends StatelessWidget {
                         for (final usage in nonEmpty)
                           Expanded(
                             flex: _flexForBytes(usage.bytes, totalBytes),
-                            child: Tooltip(
-                              message:
-                                  '${usage.category.label}: ${ByteFormatter.format(usage.bytes)} (${usage.fileCount} files)',
-                              child: GestureDetector(
+                            child: Semantics(
+                              button: true,
+                              selected: selectedCategory == usage.category,
+                              label:
+                                  'Filter by ${usage.category.label}, ${ByteFormatter.format(usage.bytes)}',
+                              child: Tooltip(
+                                message:
+                                    '${usage.category.label}: ${ByteFormatter.format(usage.bytes)} (${usage.fileCount} files)',
+                                child: GestureDetector(
                                 onTap: () => onCategorySelected(usage.category),
                                 child: AnimatedOpacity(
                                   duration: AppSpacing.animDuration,
@@ -111,6 +116,7 @@ class StorageCategoryOverviewBar extends StatelessWidget {
                                 ),
                               ),
                             ),
+                          ),
                           ),
                       ],
                     ),

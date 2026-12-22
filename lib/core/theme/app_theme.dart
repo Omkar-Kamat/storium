@@ -7,7 +7,7 @@ abstract final class AppTheme {
   static const Color accentColor = Color(0xFF2B6CB0);
 
   /// Muted warning accent (avoiding aggressive red/orange alarms).
-  static const Color warningLight = Color(0xFF9C6B16);
+  static const Color warningLight = Color(0xFF855A0E);
   static const Color warningDark = Color(0xFFD6A84E);
 
   /// Muted positive accent.
@@ -28,7 +28,10 @@ abstract final class AppTheme {
   static const Color _darkBorder = Color(0xFF2A323D);
   static const Color _darkTextPrimary = Color(0xFFECF0F5);
   static const Color _darkTextSecondary = Color(0xFF94A0B0);
-  static const Color _darkError = Color(0xFFB03A3A);
+  static const Color _darkPrimary = Color(0xFF68A4E6);
+  static const Color _darkOnPrimary = Color(0xFF0D1B2A);
+  static const Color _darkError = Color(0xFFE57373);
+  static const Color _darkOnError = Color(0xFF2B0B0B);
 
   /// Light theme following the Storium V2 desktop design system.
   static ThemeData light() {
@@ -63,12 +66,12 @@ abstract final class AppTheme {
   static ThemeData dark() {
     const colorScheme = ColorScheme(
       brightness: Brightness.dark,
-      primary: accentColor,
-      onPrimary: Colors.white,
+      primary: _darkPrimary,
+      onPrimary: _darkOnPrimary,
       primaryContainer: Color(0xFF1D334D),
       onPrimaryContainer: Color(0xFFD6E6F7),
-      secondary: accentColor,
-      onSecondary: Colors.white,
+      secondary: _darkPrimary,
+      onSecondary: _darkOnPrimary,
       secondaryContainer: _darkSurfaceVariant,
       onSecondaryContainer: _darkTextPrimary,
       surface: _darkSurface,
@@ -77,7 +80,7 @@ abstract final class AppTheme {
       outline: _darkBorder,
       outlineVariant: _darkBorder,
       error: _darkError,
-      onError: Colors.white,
+      onError: _darkOnError,
       errorContainer: Color(0xFF3A2022),
       onErrorContainer: Color(0xFFF2C6C6),
     );

@@ -161,9 +161,13 @@ class _SidebarContainer extends StatelessWidget {
                   AppSpacing.md,
                   AppSpacing.sm,
                 ),
-                child: Tooltip(
-                  message: 'Open command palette & universal search (Ctrl+K)',
-                  child: InkWell(
+                child: Semantics(
+                  button: true,
+                  excludeSemantics: true,
+                  label: 'Open command palette and universal search',
+                  child: Tooltip(
+                    message: 'Open command palette & universal search (Ctrl+K)',
+                    child: InkWell(
                     onTap: onOpenSearch,
                     borderRadius: BorderRadius.circular(
                       AppSpacing.controlRadius,
@@ -212,6 +216,7 @@ class _SidebarContainer extends StatelessWidget {
                       ),
                     ),
                   ),
+                ),
                 ),
               ),
             const Divider(height: 1),

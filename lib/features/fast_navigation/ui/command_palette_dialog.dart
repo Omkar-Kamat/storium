@@ -56,6 +56,11 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
 
   static const double _rowExtent = 58.0;
 
+  double _scaledRowExtent(BuildContext context) {
+    final textScale = MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 2.0);
+    return _rowExtent * textScale;
+  }
+
   List<FastNavigationItem> _items = const <FastNavigationItem>[];
   FastNavigationCategory? _categoryFilter;
   int _selectedIndex = 0;
@@ -124,8 +129,9 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
     if (!_scrollController.hasClients) {
       return;
     }
-    final targetTop = _selectedIndex * _rowExtent;
-    final targetBottom = targetTop + _rowExtent;
+    final extent = _scaledRowExtent(context);
+    final targetTop = _selectedIndex * extent;
+    final targetBottom = targetTop + extent;
     final viewportHeight = _scrollController.position.viewportDimension;
     final currentOffset = _scrollController.offset;
 
@@ -315,7 +321,7 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
                         : ListView.builder(
                             controller: _scrollController,
                             shrinkWrap: true,
-                            itemExtent: _rowExtent,
+                            itemExtent: _scaledRowExtent(context),
                             itemCount: _items.length,
                             itemBuilder: (context, index) {
                               final item = _items[index];
