@@ -24,6 +24,7 @@ import 'package:storage_keeper/features/media_review/ui/media_library_controller
 import 'package:storage_keeper/features/media_review/ui/smart_sessions_controller.dart';
 import 'package:storage_keeper/features/settings/ui/settings_controller.dart';
 import 'package:storage_keeper/features/storage/ui/storage_explorer_controller.dart';
+import 'package:storage_keeper/features/storage/ui/storage_timeline_controller.dart';
 import 'package:storage_keeper/features/updates/ui/updates_controller.dart';
 
 /// Root widget for the Storage Keeper desktop application.
@@ -40,6 +41,7 @@ class StorageKeeperApp extends StatelessWidget {
     this.initialV2Destination,
     this.homeController,
     this.storageExplorerController,
+    this.storageTimelineController,
     this.dashboardController,
     this.cleanupController,
     this.fileFinderController,
@@ -91,6 +93,9 @@ class StorageKeeperApp extends StatelessWidget {
 
   /// Optional controller wired to the V2 Storage Explorer screen.
   final StorageExplorerController? storageExplorerController;
+
+  /// Optional controller wired to the V2 Storage Timeline view.
+  final StorageTimelineController? storageTimelineController;
 
   /// Optional controller wired to the Dashboard screen.
   final DashboardController? dashboardController;
@@ -167,6 +172,7 @@ class StorageKeeperApp extends StatelessWidget {
         initialV2Destination: initialV2Destination,
         homeController: homeController,
         storageExplorerController: storageExplorerController,
+        storageTimelineController: storageTimelineController,
         dashboardController: dashboardController,
         cleanupController: cleanupController,
         fileFinderController: fileFinderController,

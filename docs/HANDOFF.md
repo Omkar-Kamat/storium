@@ -449,3 +449,12 @@ lib/
   - **Right-Click Context Actions (`AppContextMenuRegion`):** `Show in folder` (`xdg-open --`), `Add to protected locations` / `Remove from protected locations` (persisted via `ProtectedLocationsRepository` and blocking `Move to Recovery`), and confirmation-gated `Move to Recovery` via `SafeTrashService` with `Undo` toast.
   - **Verification:** Added `test/features/storage/local_storage_explorer_service_test.dart` and `test/features/storage/storage_explorer_page_test.dart`; verified `flutter analyze` (0 issues), `flutter test -j 2` (all 242 tests passing), and `flutter build linux --debug`.
 - **Next:** Prompt 10 (Storage Timeline).
+
+## V2 Entry 10 — 2026-12-22 (Storage Timeline — "Where did my free space go?")
+
+- **Status:** Built the Storage Timeline view (`StorageTimelineView`, `StorageTimelineController`, `LocalStorageTimelineService`, `StorageTimelineService`, and `storage_timeline_models.dart`) on branch `feature/v2-storage-timeline`, integrated into `StorageExplorerPage` (`Where space went` mode) and wired through `AppShell`, `StorageKeeperApp`, and `lib/main.dart`:
+  - **7, 30 & 90-Day Snapshot Comparisons:** Extended `ScanSnapshotsRepository` (`getDistinctDates`, `getInDateRange`) so `LocalStorageTimelineService` compares saved daily snapshots in `scan_snapshots` across 7, 30, and 90 days (handling partial windows clearly when fewer days are recorded), showing net growth or shrinkage and a daily total trend chart.
+  - **Category & Folder Breakdowns Linked to Explorer:** Breaks down net change by `StorageCategory` and by top-level folder with friendly group labels (*Development projects*, *Videos*, *Downloads*, *Photos & images*, *Audio & music*, *Documents*, *Other files*); clicking any folder contributor switches to Explorer navigated directly to that folder (`StorageExplorerController.navigateTo`), and clicking a category filters Explorer to that category.
+  - **Friendly Insufficient-History Handling & Auto-Recording:** When fewer than two snapshot dates exist (`none` or `singleSnapshot`), displays a plain-language empty state (`Not enough history yet` / `Recording started`) and automatically starts recording the first baseline snapshot via `dashboardController.startScan`.
+  - **Verification:** Added `test/features/storage/local_storage_timeline_service_test.dart` and `test/features/storage/storage_timeline_view_test.dart`; verified `flutter analyze` (0 issues), `flutter test -j 2` (all 247 tests passing), and `flutter build linux --debug`.
+- **Next:** Prompt 11 (Smart Cleanup).

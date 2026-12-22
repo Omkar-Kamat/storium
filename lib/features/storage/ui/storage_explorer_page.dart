@@ -15,6 +15,17 @@ import '../domain/storage_explorer_models.dart';
 import 'explorer_preview_panel.dart';
 import 'storage_category_overview_bar.dart';
 import 'storage_explorer_controller.dart';
+import 'storage_timeline_controller.dart';
+import 'storage_timeline_view.dart';
+
+/// Active sub-view within [StorageExplorerPage].
+enum StorageViewMode {
+  /// Interactive drive/folder/file browser.
+  explorer,
+
+  /// Historical "Where did my free space go?" snapshot timeline.
+  timeline,
+}
 
 /// Unified V2 Storage Explorer: drive category overview, folder/file drill-down,
 /// search, sorting, inline preview, Space Quick Look, and right-click actions.
@@ -22,6 +33,8 @@ class StorageExplorerPage extends StatefulWidget {
   /// Creates a [StorageExplorerPage].
   const StorageExplorerPage({
     required this.controller,
+    this.timelineController,
+    this.initialViewMode = StorageViewMode.explorer,
     this.onRefreshStorage,
     this.onOpenCleanupTools,
     super.key,
@@ -29,6 +42,12 @@ class StorageExplorerPage extends StatefulWidget {
 
   /// Controller managing explorer state and safe actions.
   final StorageExplorerController controller;
+
+  /// Optional controller for the "Where did my free space go?" timeline view.
+  final StorageTimelineController? timelineController;
+
+  /// Initial view mode when opening the Storage destination.
+  final StorageViewMode initialViewMode;
 
   /// Optional callback to trigger a background storage rescan.
   final Future<void> Function()? onRefreshStorage;
@@ -47,11 +66,19 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
     debugLabel: 'storage_explorer_search',
   );
   Timer? _searchDebounce;
+  late StorageViewMode _viewMode;
 
   @override
   void initState() {
     super.initState();
+    _viewMode = widget.timelineController == null
+        ? StorageViewMode.explorer
+        : widget.initialViewMode;
     unawaited(widget.controller.load());
+    if (_viewMode == StorageViewMode.timeline &&
+        widget.timelineController != null) {
+      unawaited(widget.timelineController!.load());
+    }
   }
 
   @override
@@ -77,6 +104,37 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
       await widget.onRefreshStorage!();
     }
     await widget.controller.load(forceReloadIndex: true);
+    if (widget.timelineController != null) {
+      await widget.timelineController!.load(autoRecordIfEmpty: false);
+    }
+  }
+
+  void _setViewMode(StorageViewMode mode) {
+    if (mode == _viewMode) {
+      return;
+    }
+    setState(() {
+      _viewMode = mode;
+    });
+    if (mode == StorageViewMode.timeline && widget.timelineController != null) {
+      unawaited(widget.timelineController!.load());
+    }
+  }
+
+  Future<void> _openFolderFromTimeline(String folderPath) async {
+    setState(() {
+      _viewMode = StorageViewMode.explorer;
+    });
+    await widget.controller.navigateTo(folderPath);
+  }
+
+  Future<void> _openCategoryFromTimeline(StorageCategory category) async {
+    setState(() {
+      _viewMode = StorageViewMode.explorer;
+    });
+    if (widget.controller.selectedCategory != category) {
+      await widget.controller.toggleCategory(category);
+    }
   }
 
   Future<void> _confirmMoveToRecovery(ExplorerEntry entry) async {
@@ -250,31 +308,42 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
                   children: [
                     _buildHeader(context, controller),
                     const SizedBox(height: AppSpacing.md),
-                    if (snapshot != null) ...[
-                      _buildSummaryStrip(snapshot),
-                      const SizedBox(height: AppSpacing.md),
-                      StorageCategoryOverviewBar(
-                        categories: snapshot.categories,
-                        totalBytes: snapshot.totalScannedBytes,
-                        selectedCategory: controller.selectedCategory,
-                        onCategorySelected: (cat) =>
-                            unawaited(controller.toggleCategory(cat)),
+                    if (_viewMode == StorageViewMode.timeline &&
+                        widget.timelineController != null)
+                      Expanded(
+                        child: StorageTimelineView(
+                          controller: widget.timelineController!,
+                          onOpenFolder: _openFolderFromTimeline,
+                          onOpenCategory: _openCategoryFromTimeline,
+                        ),
+                      )
+                    else ...[
+                      if (snapshot != null) ...[
+                        _buildSummaryStrip(snapshot),
+                        const SizedBox(height: AppSpacing.md),
+                        StorageCategoryOverviewBar(
+                          categories: snapshot.categories,
+                          totalBytes: snapshot.totalScannedBytes,
+                          selectedCategory: controller.selectedCategory,
+                          onCategorySelected: (cat) =>
+                              unawaited(controller.toggleCategory(cat)),
+                        ),
+                        const SizedBox(height: AppSpacing.md),
+                        _buildNavigationAndFilterBar(
+                          context,
+                          controller,
+                          snapshot,
+                        ),
+                        const SizedBox(height: AppSpacing.sm),
+                      ],
+                      if (controller.errorMessage != null) ...[
+                        _ErrorBanner(message: controller.errorMessage!),
+                        const SizedBox(height: AppSpacing.sm),
+                      ],
+                      Expanded(
+                        child: _buildBody(context, controller, snapshot),
                       ),
-                      const SizedBox(height: AppSpacing.md),
-                      _buildNavigationAndFilterBar(
-                        context,
-                        controller,
-                        snapshot,
-                      ),
-                      const SizedBox(height: AppSpacing.sm),
                     ],
-                    if (controller.errorMessage != null) ...[
-                      _ErrorBanner(message: controller.errorMessage!),
-                      const SizedBox(height: AppSpacing.sm),
-                    ],
-                    Expanded(
-                      child: _buildBody(context, controller, snapshot),
-                    ),
                   ],
                 ),
               ),
@@ -343,6 +412,29 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
             ],
           ),
         ),
+        if (widget.timelineController != null) ...[
+          SegmentedButton<StorageViewMode>(
+            segments: const <ButtonSegment<StorageViewMode>>[
+              ButtonSegment<StorageViewMode>(
+                value: StorageViewMode.explorer,
+                icon: Icon(Icons.folder_open, size: 16),
+                label: Text('Explorer'),
+              ),
+              ButtonSegment<StorageViewMode>(
+                value: StorageViewMode.timeline,
+                icon: Icon(Icons.timeline, size: 16),
+                label: Text('Where space went'),
+              ),
+            ],
+            selected: <StorageViewMode>{_viewMode},
+            onSelectionChanged: (selection) {
+              if (selection.isNotEmpty) {
+                _setViewMode(selection.first);
+              }
+            },
+          ),
+          const SizedBox(width: AppSpacing.sm),
+        ],
         if (widget.onOpenCleanupTools != null) ...[
           OutlinedButton.icon(
             onPressed: widget.onOpenCleanupTools,

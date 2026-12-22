@@ -39,6 +39,7 @@ import 'package:storage_keeper/features/settings/ui/settings_controller.dart';
 import 'package:storage_keeper/features/settings/ui/settings_page.dart';
 import 'package:storage_keeper/features/storage/ui/storage_explorer_controller.dart';
 import 'package:storage_keeper/features/storage/ui/storage_explorer_page.dart';
+import 'package:storage_keeper/features/storage/ui/storage_timeline_controller.dart';
 import 'package:storage_keeper/features/updates/ui/updates_controller.dart';
 import 'package:storage_keeper/features/updates/ui/updates_page.dart';
 
@@ -56,6 +57,7 @@ class AppShell extends StatefulWidget {
     this.settingsService,
     this.homeController,
     this.storageExplorerController,
+    this.storageTimelineController,
     this.dashboardController,
     this.cleanupController,
     this.fileFinderController,
@@ -110,6 +112,9 @@ class AppShell extends StatefulWidget {
 
   /// Optional controller shared with [StorageExplorerPage].
   final StorageExplorerController? storageExplorerController;
+
+  /// Optional controller shared with [StorageExplorerPage] timeline mode.
+  final StorageTimelineController? storageTimelineController;
 
   /// Optional controller shared with [DashboardPage].
   final DashboardController? dashboardController;
@@ -423,6 +428,7 @@ class _AppShellState extends State<AppShell> {
             ? StorageExplorerPage(
                 key: const ValueKey(V2Destination.storage),
                 controller: widget.storageExplorerController!,
+                timelineController: widget.storageTimelineController,
                 onRefreshStorage: widget.dashboardController == null
                     ? null
                     : () => widget.dashboardController!.startScan(

@@ -17,6 +17,16 @@ abstract interface class ScanSnapshotsRepository {
 
   /// Returns all snapshots recorded on [snapshotDate] (`YYYY-MM-DD`).
   Future<List<ScanSnapshotEntry>> getByDate(String snapshotDate);
+
+  /// Returns distinct recorded snapshot dates (`YYYY-MM-DD`), newest first.
+  Future<List<String>> getDistinctDates({int limit = 120});
+
+  /// Returns all snapshots between [startDate] and [endDate] inclusive
+  /// (`YYYY-MM-DD`), ordered by date ascending then size descending.
+  Future<List<ScanSnapshotEntry>> getInDateRange(
+    String startDate,
+    String endDate,
+  );
 }
 
 /// SQLite-backed implementation of [ScanSnapshotsRepository].
@@ -86,6 +96,36 @@ class SqliteScanSnapshotsRepository implements ScanSnapshotsRepository {
       'WHERE snapshot_date = ? '
       'ORDER BY total_bytes DESC',
       <Object?>[snapshotDate],
+    );
+    return rows.map(_mapRow).toList(growable: false);
+  }
+
+  @override
+  Future<List<String>> getDistinctDates({int limit = 120}) async {
+    final rows = _database.raw.select(
+      'SELECT DISTINCT snapshot_date '
+      'FROM ${AppDatabaseSchema.scanSnapshotsTable} '
+      'ORDER BY snapshot_date DESC '
+      'LIMIT ?',
+      <Object?>[limit],
+    );
+    return rows
+        .map((row) => row['snapshot_date'] as String)
+        .toList(growable: false);
+  }
+
+  @override
+  Future<List<ScanSnapshotEntry>> getInDateRange(
+    String startDate,
+    String endDate,
+  ) async {
+    final rows = _database.raw.select(
+      'SELECT id, folder_path, snapshot_date, total_bytes, file_count, '
+      'category_breakdown_json, created_at '
+      'FROM ${AppDatabaseSchema.scanSnapshotsTable} '
+      'WHERE snapshot_date >= ? AND snapshot_date <= ? '
+      'ORDER BY snapshot_date ASC, total_bytes DESC',
+      <Object?>[startDate, endDate],
     );
     return rows.map(_mapRow).toList(growable: false);
   }

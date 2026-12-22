@@ -60,7 +60,9 @@ import 'package:storage_keeper/features/media_review/ui/media_library_controller
 import 'package:storage_keeper/features/media_review/ui/smart_sessions_controller.dart';
 import 'package:storage_keeper/features/settings/ui/settings_controller.dart';
 import 'package:storage_keeper/features/storage/data/local_storage_explorer_service.dart';
+import 'package:storage_keeper/features/storage/data/local_storage_timeline_service.dart';
 import 'package:storage_keeper/features/storage/ui/storage_explorer_controller.dart';
+import 'package:storage_keeper/features/storage/ui/storage_timeline_controller.dart';
 import 'package:storage_keeper/features/updates/data/local_update_service.dart';
 import 'package:storage_keeper/features/updates/ui/updates_controller.dart';
 
@@ -371,6 +373,13 @@ Future<void> _bootApp() async {
   final storageExplorerController = StorageExplorerController(
     service: storageExplorerService,
   );
+  final storageTimelineService = LocalStorageTimelineService(
+    snapshotsRepository: scanSnapshotsRepository,
+  );
+  final storageTimelineController = StorageTimelineController(
+    service: storageTimelineService,
+    onStartRecording: dashboardController.startScan,
+  );
 
   final featureFlagService = DefaultFeatureFlagService(settingsService);
   final initialV2NavigationEnabled = await featureFlagService.isEnabled(
@@ -404,6 +413,7 @@ Future<void> _bootApp() async {
       initialV2Destination: initialV2Destination,
       homeController: homeController,
       storageExplorerController: storageExplorerController,
+      storageTimelineController: storageTimelineController,
       dashboardController: dashboardController,
       cleanupController: cleanupController,
       fileFinderController: fileFinderController,
