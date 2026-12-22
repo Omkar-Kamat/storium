@@ -335,3 +335,17 @@ lib/
 
 - **Status:** Updated `apps.storium.command` in `snap/snapcraft.yaml` from `storage_keeper` to `bin/storage_keeper` to match the `${CRAFT_PART_INSTALL}/bin/` install path during `snap pack`.
 - **Next:** Push `main` and `v1.0.0` to re-run `.github/workflows/release.yml`.
+
+---
+
+# V2 Upgrade
+
+## V2 Entry 1 — 2026-12-22 (V2 Codebase Audit)
+
+- **Status:** Completed read-only audit of the V1 (`main`, v1.0.0) codebase against the Version 2 plan in [`docs/V2_AUDIT.md`](V2_AUDIT.md):
+  - Mapped every core and feature service across `lib/app/`, `lib/core/`, and `lib/features/*/` with exact file paths.
+  - Assigned V2 dispositions (keep, refactor, merge, hide behind a flag, retire) for the 4 main destinations, **File Inbox**, **Best Copy**, **Recovery**, **Auto Care**, **Project Hibernation**, and deferred advanced Git/dependency tools.
+  - Documented per-service test coverage (baseline: `flutter analyze` 0 issues, `flutter test -j 2` 178 tests passing) and identified weak spots (`LinuxDiskSpaceProvider`, `MethodChannelSystemTrayService`, `SafeFileMover` rollback unit tests, `SystemdSchedulerService` unit output, `LocalSwipeReviewService` direct unit tests).
+  - Highlighted V1 data-loss risks and all places assuming `SafeTrashService.moveToHolding` frees disk space (`recoveredBytes`, `spaceSavedBytes`, `freedBytes`, `bytesReclaimed`, `spaceRecoveredBytes`, and missing Recovery manual purge UI).
+  - Proposed an 8-step V2 execution order with rough effort estimates.
+- **Next:** Prompt 2 (V2 branch, rules and feature flags).
