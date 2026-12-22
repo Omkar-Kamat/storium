@@ -11,6 +11,7 @@ import 'package:storage_keeper/features/cleanup/ui/cleanup_controller.dart';
 import 'package:storage_keeper/features/cleanup/ui/duplicate_controller.dart';
 import 'package:storage_keeper/features/cleanup/ui/file_finder_controller.dart';
 import 'package:storage_keeper/features/dashboard/ui/dashboard_controller.dart';
+import 'package:storage_keeper/features/dashboard/ui/home_controller.dart';
 import 'package:storage_keeper/features/developer/ui/dependency_manager_controller.dart';
 import 'package:storage_keeper/features/developer/ui/developer_cache_controller.dart';
 import 'package:storage_keeper/features/developer/ui/developer_controller.dart';
@@ -32,8 +33,10 @@ class StorageKeeperApp extends StatelessWidget {
     this.featureFlagService,
     this.settingsService,
     this.initialV2NavigationEnabled = false,
+    this.initialV2HomeEnabled = false,
     this.initialLabsEnabled = false,
     this.initialV2Destination,
+    this.homeController,
     this.dashboardController,
     this.cleanupController,
     this.fileFinderController,
@@ -68,11 +71,17 @@ class StorageKeeperApp extends StatelessWidget {
   /// Initial state for [V2FeatureFlag.newNavigation] before async load finishes.
   final bool initialV2NavigationEnabled;
 
+  /// Initial state for [V2FeatureFlag.newHome] before async load finishes.
+  final bool initialV2HomeEnabled;
+
   /// Initial state for [V2FeatureFlag.labs] before async load finishes.
   final bool initialLabsEnabled;
 
   /// Optional initial V2 destination displayed when V2 navigation is active.
   final V2Destination? initialV2Destination;
+
+  /// Optional controller wired to the V2 Home screen.
+  final HomeController? homeController;
 
   /// Optional controller wired to the Dashboard screen.
   final DashboardController? dashboardController;
@@ -143,8 +152,10 @@ class StorageKeeperApp extends StatelessWidget {
         featureFlagService: featureFlagService,
         settingsService: settingsService,
         initialV2NavigationEnabled: initialV2NavigationEnabled,
+        initialV2HomeEnabled: initialV2HomeEnabled,
         initialLabsEnabled: initialLabsEnabled,
         initialV2Destination: initialV2Destination,
+        homeController: homeController,
         dashboardController: dashboardController,
         cleanupController: cleanupController,
         fileFinderController: fileFinderController,

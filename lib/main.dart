@@ -28,8 +28,16 @@ import 'package:storage_keeper/features/cleanup/data/local_file_finder_service.d
 import 'package:storage_keeper/features/cleanup/ui/cleanup_controller.dart';
 import 'package:storage_keeper/features/cleanup/ui/duplicate_controller.dart';
 import 'package:storage_keeper/features/cleanup/ui/file_finder_controller.dart';
+import 'package:storage_keeper/features/dashboard/data/default_attention_feed_engine.dart';
 import 'package:storage_keeper/features/dashboard/data/isolate_storage_scanner.dart';
+import 'package:storage_keeper/features/dashboard/data/providers/cleanup_recommendation_provider.dart';
+import 'package:storage_keeper/features/dashboard/data/providers/downloads_recommendation_provider.dart';
+import 'package:storage_keeper/features/dashboard/data/providers/duplicates_recommendation_provider.dart';
+import 'package:storage_keeper/features/dashboard/data/providers/projects_recommendation_provider.dart';
+import 'package:storage_keeper/features/dashboard/data/providers/updates_recommendation_provider.dart';
+import 'package:storage_keeper/features/dashboard/domain/recommendation_provider.dart';
 import 'package:storage_keeper/features/dashboard/ui/dashboard_controller.dart';
+import 'package:storage_keeper/features/dashboard/ui/home_controller.dart';
 import 'package:storage_keeper/features/developer/data/local_dependency_manager_service.dart';
 import 'package:storage_keeper/features/developer/data/local_developer_cache_service.dart';
 import 'package:storage_keeper/features/developer/data/local_developer_repo_service.dart';
@@ -322,9 +330,37 @@ Future<void> _bootApp() async {
     ),
   );
 
+  final recommendationsRepository = SqliteRecommendationsRepository(database);
+  final ignoredItemsRepository = SqliteIgnoredItemsRepository(database);
+  final autoCareSettingsRepository = SqliteAutoCareSettingsRepository(database);
+  final attentionFeedEngine = DefaultAttentionFeedEngine(
+    providers: <RecommendationProvider>[
+      CleanupRecommendationProvider(cleanupService),
+      DuplicatesRecommendationProvider(
+        duplicateService,
+        cachedResultLoader: () async => duplicateController.scanResult,
+      ),
+      DownloadsRecommendationProvider(downloadsInboxService),
+      UpdatesRecommendationProvider(updateService),
+      ProjectsRecommendationProvider(developerService),
+    ],
+    recommendationsRepository: recommendationsRepository,
+    ignoredItemsRepository: ignoredItemsRepository,
+  );
+  final homeController = HomeController(
+    attentionFeedEngine: attentionFeedEngine,
+    storageScanner: storageScanner,
+    updateService: updateService,
+    automationService: automationService,
+    autoCareSettingsRepository: autoCareSettingsRepository,
+  );
+
   final featureFlagService = DefaultFeatureFlagService(settingsService);
   final initialV2NavigationEnabled = await featureFlagService.isEnabled(
     V2FeatureFlag.newNavigation,
+  );
+  final initialV2HomeEnabled = await featureFlagService.isEnabled(
+    V2FeatureFlag.newHome,
   );
   final initialLabsEnabled = await featureFlagService.isEnabled(
     V2FeatureFlag.labs,
@@ -342,8 +378,10 @@ Future<void> _bootApp() async {
       featureFlagService: featureFlagService,
       settingsService: settingsService,
       initialV2NavigationEnabled: initialV2NavigationEnabled,
+      initialV2HomeEnabled: initialV2HomeEnabled,
       initialLabsEnabled: initialLabsEnabled,
       initialV2Destination: initialV2Destination,
+      homeController: homeController,
       dashboardController: dashboardController,
       cleanupController: cleanupController,
       fileFinderController: fileFinderController,

@@ -418,3 +418,14 @@ lib/
   - **Feature Providers (`lib/features/dashboard/data/providers/`):** Added concrete providers for all five feature areas: `CleanupRecommendationProvider`, `DuplicatesRecommendationProvider`, `DownloadsRecommendationProvider`, `UpdatesRecommendationProvider`, and `ProjectsRecommendationProvider`.
   - **Verification:** Added `test/features/dashboard/recommendation_ranker_test.dart`, `test/features/dashboard/attention_feed_engine_test.dart`, and `test/features/dashboard/feature_recommendation_providers_test.dart`; verified `flutter analyze` (0 issues) and `flutter test -j 2` (all 219 tests passing).
 - **Next:** Prompt 7 (Home screen).
+
+## V2 Entry 7 — 2026-12-22 (V2 Home Screen & Attention Feed)
+
+- **Status:** Built the new V2 Home screen (`HomePage`, `HomeController`) on branch `feature/v2-home-screen`, wired behind `V2FeatureFlag.newHome` in `AppShell`, `StorageKeeperApp`, and `lib/main.dart`:
+  - **Calm Overview & Summary Strip (`HomeController`, `HomePage`, `StatRow`):** Displays a time-appropriate calm greeting (`Good morning` / `Good afternoon` / `Good evening`), **Available storage**, **Potential savings**, and **Updates** status, plus a fixed-size header slot that refreshes in the background without clearing cards or making the screen jump.
+  - **Attention Feed (`RecommendationCard`, `DefaultAttentionFeedEngine`):** Renders up to 4 ranked recommendation cards from the five offline providers (`CleanupRecommendationProvider`, `DuplicatesRecommendationProvider`, `DownloadsRecommendationProvider`, `UpdatesRecommendationProvider`, `ProjectsRecommendationProvider`), each supporting **Review**, **Remind me later**, and **Ignore**.
+  - **Friendly Empty State & Quiet Footer:** Shows `EmptyState` (`Nothing needs your attention`) when the feed is clear, and a quiet footer line (`Auto Care is active · Personal files are protected` / `Auto Care is paused · Personal files are protected`).
+  - **V1 Feature Connections (`AppShell._openRecommendation`):** Connects `Review` actions to existing V1 screens and sub-tabs (`Storage` / `CleanupTab.duplicates`, `Organise` / `MediaReviewSection.downloadsInbox`, `Maintain` / security filter, and `Labs`).
+  - **Verification:** Added `test/features/dashboard/home_controller_test.dart` and `test/features/dashboard/home_page_test.dart`; verified `flutter analyze` (0 issues), `flutter test -j 2` (all 227 tests passing), and `flutter build linux --debug`.
+- **Phase Status:** Phase B is complete.
+- **Next:** Prompt 8 (incremental scanning).

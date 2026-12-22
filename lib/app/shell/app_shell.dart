@@ -12,12 +12,16 @@ import 'package:storage_keeper/features/activity/ui/activity_controller.dart';
 import 'package:storage_keeper/features/activity/ui/activity_page.dart';
 import 'package:storage_keeper/features/automation/ui/automation_controller.dart';
 import 'package:storage_keeper/features/automation/ui/automation_page.dart';
+import 'package:storage_keeper/features/cleanup/domain/file_finder_models.dart';
 import 'package:storage_keeper/features/cleanup/ui/cleanup_controller.dart';
 import 'package:storage_keeper/features/cleanup/ui/cleanup_page.dart';
 import 'package:storage_keeper/features/cleanup/ui/duplicate_controller.dart';
 import 'package:storage_keeper/features/cleanup/ui/file_finder_controller.dart';
+import 'package:storage_keeper/features/dashboard/domain/recommendation_models.dart';
 import 'package:storage_keeper/features/dashboard/ui/dashboard_controller.dart';
 import 'package:storage_keeper/features/dashboard/ui/dashboard_page.dart';
+import 'package:storage_keeper/features/dashboard/ui/home_controller.dart';
+import 'package:storage_keeper/features/dashboard/ui/home_page.dart';
 import 'package:storage_keeper/features/developer/ui/dependency_manager_controller.dart';
 import 'package:storage_keeper/features/developer/ui/developer_cache_controller.dart';
 import 'package:storage_keeper/features/developer/ui/developer_controller.dart';
@@ -43,9 +47,11 @@ class AppShell extends StatefulWidget {
     this.initialDestination = AppDestination.dashboard,
     this.initialV2Destination,
     this.initialV2NavigationEnabled = false,
+    this.initialV2HomeEnabled = false,
     this.initialLabsEnabled = false,
     this.featureFlagService,
     this.settingsService,
+    this.homeController,
     this.dashboardController,
     this.cleanupController,
     this.fileFinderController,
@@ -80,6 +86,9 @@ class AppShell extends StatefulWidget {
   /// Initial state for [V2FeatureFlag.newNavigation] before async load finishes.
   final bool initialV2NavigationEnabled;
 
+  /// Initial state for [V2FeatureFlag.newHome] before async load finishes.
+  final bool initialV2HomeEnabled;
+
   /// Initial state for [V2FeatureFlag.labs] before async load finishes.
   final bool initialLabsEnabled;
 
@@ -88,6 +97,9 @@ class AppShell extends StatefulWidget {
 
   /// Optional settings service used to persist the last visited destination.
   final SettingsService? settingsService;
+
+  /// Optional controller shared with [HomePage].
+  final HomeController? homeController;
 
   /// Optional controller shared with [DashboardPage].
   final DashboardController? dashboardController;
@@ -165,7 +177,9 @@ class _AppShellState extends State<AppShell> {
   late AppDestination _selectedDestination;
   late V2Destination _selectedV2Destination;
   late bool _isV2Navigation;
+  late bool _isV2HomeEnabled;
   late bool _isLabsEnabled;
+  MediaReviewSection? _pendingMediaSection;
   bool _hasUserNavigated = false;
 
   @override
@@ -174,6 +188,7 @@ class _AppShellState extends State<AppShell> {
     _selectedDestination = widget.initialDestination;
     _selectedV2Destination = widget.initialV2Destination ?? V2Destination.home;
     _isV2Navigation = widget.initialV2NavigationEnabled;
+    _isV2HomeEnabled = widget.initialV2HomeEnabled;
     _isLabsEnabled = widget.initialLabsEnabled;
     unawaited(widget.trayService?.initialize(onAction: _handleTrayAction));
     unawaited(_loadShellPreferences());
@@ -184,9 +199,11 @@ class _AppShellState extends State<AppShell> {
     final settingsService = widget.settingsService;
 
     var nextV2Nav = _isV2Navigation;
+    var nextV2Home = _isV2HomeEnabled;
     var nextLabs = _isLabsEnabled;
     if (flagService != null) {
       nextV2Nav = await flagService.isEnabled(V2FeatureFlag.newNavigation);
+      nextV2Home = await flagService.isEnabled(V2FeatureFlag.newHome);
       nextLabs = await flagService.isEnabled(V2FeatureFlag.labs);
     }
 
@@ -209,6 +226,7 @@ class _AppShellState extends State<AppShell> {
 
     setState(() {
       _isV2Navigation = nextV2Nav;
+      _isV2HomeEnabled = nextV2Home;
       _isLabsEnabled = nextLabs;
       if (restoredDestination != null && !_hasUserNavigated) {
         _selectedV2Destination = restoredDestination;
@@ -222,12 +240,14 @@ class _AppShellState extends State<AppShell> {
       return;
     }
     final nextV2Nav = await flagService.isEnabled(V2FeatureFlag.newNavigation);
+    final nextV2Home = await flagService.isEnabled(V2FeatureFlag.newHome);
     final nextLabs = await flagService.isEnabled(V2FeatureFlag.labs);
     if (!mounted) {
       return;
     }
     setState(() {
       _isV2Navigation = nextV2Nav;
+      _isV2HomeEnabled = nextV2Home;
       _isLabsEnabled = nextLabs;
     });
   }
@@ -338,15 +358,49 @@ class _AppShellState extends State<AppShell> {
     };
   }
 
+  void _openRecommendation(RecommendationAction action) {
+    switch (action.destination) {
+      case 'storage':
+        final tab = action.parameters['tab'];
+        if (tab == 'duplicates') {
+          widget.fileFinderController?.setActiveTab(CleanupTab.duplicates);
+        } else if (tab == 'cleanup') {
+          widget.fileFinderController?.setActiveTab(CleanupTab.junk);
+        }
+        _selectV2Destination(V2Destination.storage);
+      case 'organise':
+        final tab = action.parameters['tab'];
+        if (tab == 'downloads') {
+          _pendingMediaSection = MediaReviewSection.downloadsInbox;
+        }
+        _selectV2Destination(V2Destination.organise);
+      case 'maintain':
+        if (action.parameters['filter'] == 'security') {
+          widget.updatesController?.setSecurityOnly(true);
+        }
+        _selectV2Destination(V2Destination.maintain);
+      case 'labs':
+        _selectV2Destination(V2Destination.labs);
+      default:
+        _selectV2Destination(V2Destination.home);
+    }
+  }
+
   Widget _buildV2Page(V2Destination destination) {
     return switch (destination) {
-      V2Destination.home => DashboardPage(
-        key: const ValueKey(V2Destination.home),
-        controller: widget.dashboardController,
-        onCleanNow: () => _selectV2Destination(V2Destination.storage),
-        onUpdateNow: () => _selectV2Destination(V2Destination.maintain),
-        onSortMedia: () => _selectV2Destination(V2Destination.organise),
-      ),
+      V2Destination.home => _isV2HomeEnabled
+          ? HomePage(
+              key: const ValueKey(V2Destination.home),
+              controller: widget.homeController,
+              onOpenRecommendation: _openRecommendation,
+            )
+          : DashboardPage(
+              key: const ValueKey(V2Destination.home),
+              controller: widget.dashboardController,
+              onCleanNow: () => _selectV2Destination(V2Destination.storage),
+              onUpdateNow: () => _selectV2Destination(V2Destination.maintain),
+              onSortMedia: () => _selectV2Destination(V2Destination.organise),
+            ),
       V2Destination.storage => CleanupPage(
         key: const ValueKey(V2Destination.storage),
         controller: widget.cleanupController,
@@ -362,6 +416,7 @@ class _AppShellState extends State<AppShell> {
         audioOrganizerController: widget.audioOrganizerController,
         documentsOrganizerController: widget.documentsOrganizerController,
         downloadsInboxController: widget.downloadsInboxController,
+        initialSection: _pendingMediaSection ?? MediaReviewSection.library,
       ),
       V2Destination.maintain => UpdatesPage(
         key: const ValueKey(V2Destination.maintain),
