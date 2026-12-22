@@ -309,6 +309,14 @@ class _SettingsPageState extends State<SettingsPage> {
                   child: _buildPlacesCard(widget.onOpenPlaces!),
                 ),
               ],
+              if (controller.supportsFileManagerIntegration) ...[
+                const SizedBox(height: AppSpacing.lg),
+                _buildFileManagerIntegrationCard(context, controller),
+              ],
+              if (controller.supportsSettingsBundle) ...[
+                const SizedBox(height: AppSpacing.lg),
+                _buildExportImportCard(context, controller),
+              ],
               if (widget.developerController != null) ...[
                 const SizedBox(height: AppSpacing.lg),
                 KeyedSubtree(
@@ -344,6 +352,93 @@ class _SettingsPageState extends State<SettingsPage> {
       ),
       child: const Text(
         'Favourites appear as filing targets and in the Ctrl+K palette. Protected locations and sensible defaults (system folders, hidden configuration, source code) are never cleaned or moved automatically.',
+      ),
+    );
+  }
+
+  Widget _buildFileManagerIntegrationCard(
+    BuildContext context,
+    SettingsController controller,
+  ) {
+    final status = controller.fileManagerStatus;
+    final isInstalled = status?.isInstalled ?? false;
+    final isSupported = status?.isSupported ?? true;
+
+    return AppCard(
+      title: 'File Manager Integration',
+      subtitle:
+          'Add an "Open in Storage Keeper" action for folders in Ubuntu Files.',
+      trailing: isInstalled
+          ? OutlinedButton.icon(
+              onPressed: controller.isFileManagerBusy
+                  ? null
+                  : controller.uninstallFileManagerIntegration,
+              icon: const Icon(Icons.link_off, size: 18),
+              label: const Text('Remove'),
+            )
+          : FilledButton.tonalIcon(
+              onPressed: (!isSupported || controller.isFileManagerBusy)
+                  ? null
+                  : controller.installFileManagerIntegration,
+              icon: const Icon(Icons.folder_open_outlined, size: 18),
+              label: const Text('Add to Files'),
+            ),
+      child: Text(
+        status?.statusMessage ??
+            'Checking Ubuntu Files (Nautilus) integration status…',
+      ),
+    );
+  }
+
+  Widget _buildExportImportCard(
+    BuildContext context,
+    SettingsController controller,
+  ) {
+    final summary = controller.lastBundleSummary;
+
+    return AppCard(
+      title: 'Export & Import Settings',
+      subtitle:
+          'Save protected locations, favourites, learned preferences, and Auto Care choices to one file and restore them on another computer.',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: AppSpacing.sm,
+            runSpacing: AppSpacing.sm,
+            children: [
+              FilledButton.tonalIcon(
+                onPressed: controller.isBundleBusy
+                    ? null
+                    : controller.exportSettingsBundle,
+                icon: const Icon(Icons.upload_file_outlined, size: 18),
+                label: const Text('Export settings…'),
+              ),
+              OutlinedButton.icon(
+                onPressed: controller.isBundleBusy
+                    ? null
+                    : () => controller.importSettingsBundle(
+                          onAfterImport: () async {
+                            await widget.autoCareController?.initialize();
+                          },
+                        ),
+                icon: const Icon(Icons.download_outlined, size: 18),
+                label: const Text('Import settings…'),
+              ),
+            ],
+          ),
+          if (summary != null && summary.warnings.isNotEmpty) ...[
+            const SizedBox(height: AppSpacing.sm),
+            for (final warning in summary.warnings)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  '• $warning',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+          ],
+        ],
       ),
     );
   }

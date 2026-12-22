@@ -14,6 +14,9 @@ import '../../dashboard/domain/storage_category.dart';
 import '../../developer/ui/developer_cache_controller.dart';
 import '../../developer/ui/developer_controller.dart';
 import '../../developer/ui/project_hibernation_view.dart';
+import '../../external_drives/domain/external_drive_models.dart';
+import '../../external_drives/ui/external_drives_controller.dart';
+import '../../external_drives/ui/external_drives_strip.dart';
 import '../domain/storage_explorer_models.dart';
 import 'explorer_preview_panel.dart';
 import 'recovery_controller.dart';
@@ -55,6 +58,8 @@ class StorageExplorerPage extends StatefulWidget {
     this.recoveryController,
     this.developerController,
     this.hibernationController,
+    this.externalDrivesController,
+    this.onOrganiseExternalDrive,
     this.showHibernation = false,
     this.onManageDevFolders,
     this.initialViewMode = StorageViewMode.explorer,
@@ -80,6 +85,12 @@ class StorageExplorerPage extends StatefulWidget {
 
   /// Optional controller for Project Hibernation.
   final DeveloperCacheController? hibernationController;
+
+  /// Optional controller for connected external drives.
+  final ExternalDrivesController? externalDrivesController;
+
+  /// Optional callback to open an external drive in File Inbox for organising.
+  final ValueChanged<ExternalDrive>? onOrganiseExternalDrive;
 
   /// Whether to surface the optional Project Hibernation module.
   final bool showHibernation;
@@ -428,6 +439,35 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
                   children: [
                     _buildHeader(context, controller),
                     const SizedBox(height: AppSpacing.md),
+                    if (_viewMode == StorageViewMode.explorer &&
+                        widget.externalDrivesController != null)
+                      ListenableBuilder(
+                        listenable: widget.externalDrivesController!,
+                        builder: (context, _) {
+                          final drivesCtrl = widget.externalDrivesController!;
+                          return ExternalDrivesStrip(
+                            drives: drivesCtrl.drives,
+                            activeDrive: drivesCtrl.activeDrive,
+                            disconnectedWarning:
+                                drivesCtrl.disconnectedWarning,
+                            onAnalyseDrive: (drive) {
+                              drivesCtrl.setActiveDrive(drive);
+                              unawaited(
+                                widget.controller.browseRoot(drive.mountPath),
+                              );
+                            },
+                            onOrganiseDrive: (drive) {
+                              drivesCtrl.setActiveDrive(drive);
+                              widget.onOrganiseExternalDrive?.call(drive);
+                            },
+                            onReturnHome: () {
+                              drivesCtrl.clearActiveDrive();
+                              unawaited(widget.controller.browseRoot(null));
+                            },
+                            onRefresh: () => unawaited(drivesCtrl.refresh()),
+                          );
+                        },
+                      ),
                     if (_viewMode == StorageViewMode.smartCleanup &&
                         widget.smartCleanupController != null)
                       Expanded(

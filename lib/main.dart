@@ -10,6 +10,7 @@ import 'package:storage_keeper/app/shell/method_channel_system_tray_service.dart
 import 'package:storage_keeper/app/shell/v2_destination.dart';
 import 'package:storage_keeper/core/database/database.dart';
 import 'package:storage_keeper/core/services/feature_flag_service.dart';
+import 'package:storage_keeper/core/services/file_manager_integration_service.dart';
 import 'package:storage_keeper/core/services/learned_filing_preferences_service.dart';
 import 'package:storage_keeper/core/services/notification_service.dart';
 import 'package:storage_keeper/core/services/safe_file_mover.dart';
@@ -46,6 +47,8 @@ import 'package:storage_keeper/features/developer/data/local_git_maintenance_ser
 import 'package:storage_keeper/features/developer/ui/dependency_manager_controller.dart';
 import 'package:storage_keeper/features/developer/ui/developer_cache_controller.dart';
 import 'package:storage_keeper/features/developer/ui/developer_controller.dart';
+import 'package:storage_keeper/features/external_drives/data/linux_external_drive_service.dart';
+import 'package:storage_keeper/features/external_drives/ui/external_drives_controller.dart';
 import 'package:storage_keeper/features/fast_navigation/data/local_fast_navigation_service.dart';
 import 'package:storage_keeper/features/file_inbox/data/local_file_inbox_service.dart';
 import 'package:storage_keeper/features/file_inbox/data/local_inbox_swipe_review_service.dart';
@@ -65,6 +68,7 @@ import 'package:storage_keeper/features/media_review/ui/media_library_controller
 import 'package:storage_keeper/features/media_review/ui/smart_sessions_controller.dart';
 import 'package:storage_keeper/features/places/data/local_places_service.dart';
 import 'package:storage_keeper/features/places/ui/places_controller.dart';
+import 'package:storage_keeper/features/settings/data/local_settings_bundle_service.dart';
 import 'package:storage_keeper/features/settings/ui/settings_controller.dart';
 import 'package:storage_keeper/features/storage/data/local_smart_cleanup_service.dart';
 import 'package:storage_keeper/features/storage/data/local_storage_explorer_service.dart';
@@ -86,10 +90,11 @@ Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   MediaKit.ensureInitialized();
 
-  await _bootApp();
+  final initialOpenFolder = HeadlessCliParser.parseOpenFolder(args);
+  await _bootApp(initialOpenFolder: initialOpenFolder);
 }
 
-Future<void> _bootApp() async {
+Future<void> _bootApp({String? initialOpenFolder}) async {
   const pathResolver = AppDataPathResolver();
   const backupManager = DatabaseBackupManager();
 
@@ -396,8 +401,13 @@ Future<void> _bootApp() async {
     safeTrashService: safeTrashService,
     settingsService: settingsService,
   );
+  final externalDriveService = LinuxExternalDriveService();
+  final externalDrivesController = ExternalDrivesController(
+    service: externalDriveService,
+  );
   final storageExplorerController = StorageExplorerController(
     service: storageExplorerService,
+    externalDrivesController: externalDrivesController,
   );
   final storageTimelineService = LocalStorageTimelineService(
     snapshotsRepository: scanSnapshotsRepository,
@@ -431,13 +441,26 @@ Future<void> _bootApp() async {
     settingsService: settingsService,
     folderPicker: fileInboxService.pickFolder,
   );
+  final favouriteFoldersRepository = SqliteFavouriteFoldersRepository(database);
+  final fileManagerIntegrationService = LocalFileManagerIntegrationService();
+  final settingsBundleService = LocalSettingsBundleService(
+    protectedLocationsRepository: protectedLocationsRepository,
+    favouriteFoldersRepository: favouriteFoldersRepository,
+    filingPreferencesRepository: filingPreferencesRepository,
+    autoCareSettingsRepository: autoCareSettingsRepository,
+  );
   final settingsController = SettingsController(
     notificationService: notificationService,
     trayService: trayService,
     safeTrashService: safeTrashService,
     learnedPreferencesService: learnedFilingPreferencesService,
+    fileManagerIntegrationService: fileManagerIntegrationService,
+    settingsBundleService: settingsBundleService,
   );
-  final fileInboxController = FileInboxController(service: fileInboxService);
+  final fileInboxController = FileInboxController(
+    service: fileInboxService,
+    externalDrivesController: externalDrivesController,
+  );
   final autoCareService = LocalAutoCareService(
     autoCareSettingsRepository: autoCareSettingsRepository,
     settingsService: settingsService,
@@ -454,7 +477,6 @@ Future<void> _bootApp() async {
         syncSystemdAutoCareUnit(enabled: enabled),
   );
   final autoCareController = AutoCareController(service: autoCareService);
-  final favouriteFoldersRepository = SqliteFavouriteFoldersRepository(database);
   final placesService = LocalPlacesService(
     favouriteFoldersRepository: favouriteFoldersRepository,
     protectedLocationsRepository: protectedLocationsRepository,
@@ -545,6 +567,8 @@ Future<void> _bootApp() async {
       dependencyManagerController: dependencyManagerController,
       settingsController: settingsController,
       placesController: placesController,
+      externalDrivesController: externalDrivesController,
+      initialOpenFolder: initialOpenFolder,
       trayService: trayService,
       fastNavigationService: fastNavigationService,
     ),

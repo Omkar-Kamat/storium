@@ -1,0 +1,216 @@
+import 'dart:io';
+
+/// Status of Storage Keeper's Ubuntu file manager (Nautilus) integration.
+class FileManagerIntegrationStatus {
+  /// Creates a [FileManagerIntegrationStatus].
+  const FileManagerIntegrationStatus({
+    required this.isSupported,
+    required this.isInstalled,
+    required this.nautilusScriptPath,
+    required this.desktopEntryPath,
+    required this.statusMessage,
+  });
+
+  /// Whether a supported Linux file manager (Ubuntu Files / Nautilus) is available.
+  final bool isSupported;
+
+  /// Whether the "Open in Storage Keeper" integration is currently installed.
+  final bool isInstalled;
+
+  /// Path to the Nautilus user script.
+  final String nautilusScriptPath;
+
+  /// Path to the folder `Open With` desktop entry.
+  final String desktopEntryPath;
+
+  /// Plain-language status explanation for Settings UI.
+  final String statusMessage;
+}
+
+/// Manages user-level integration with Ubuntu's file manager (Nautilus).
+abstract interface class FileManagerIntegrationService {
+  /// Inspects whether file manager integration is supported and installed.
+  Future<FileManagerIntegrationStatus> getStatus();
+
+  /// Installs the "Open in Storage Keeper" folder action for the current user.
+  Future<FileManagerIntegrationStatus> install();
+
+  /// Removes the "Open in Storage Keeper" folder action for the current user.
+  Future<FileManagerIntegrationStatus> uninstall();
+}
+
+/// Pure-Dart implementation installing a Nautilus script and XDG desktop entry.
+class LocalFileManagerIntegrationService
+    implements FileManagerIntegrationService {
+  /// Creates a [LocalFileManagerIntegrationService].
+  LocalFileManagerIntegrationService({
+    this.dataHomeOverride,
+    this.executablePathOverride,
+    Future<bool> Function()? checkNautilusInstalled,
+  }) : _checkNautilusInstalled =
+            checkNautilusInstalled ?? _defaultCheckNautilusInstalled;
+
+  /// Optional override for `$XDG_DATA_HOME` (primarily for tests).
+  final String? dataHomeOverride;
+
+  /// Optional override for the app executable path (primarily for tests).
+  final String? executablePathOverride;
+
+  final Future<bool> Function() _checkNautilusInstalled;
+
+  static const String _scriptFileName = 'Open in Storage Keeper';
+  static const String _desktopFileName = 'storage-keeper-folder.desktop';
+
+  @override
+  Future<FileManagerIntegrationStatus> getStatus() async {
+    final supported = await _checkNautilusInstalled();
+    final scriptPath = _resolveScriptPath();
+    final desktopPath = _resolveDesktopPath();
+    final scriptExists = File(scriptPath).existsSync();
+    final desktopExists = File(desktopPath).existsSync();
+    final installed = scriptExists && desktopExists;
+
+    final String message;
+    if (!supported) {
+      message =
+          'Ubuntu Files (Nautilus) was not detected on this system. '
+          'You can still open folders from the command line with --open-folder.';
+    } else if (installed) {
+      message =
+          'Installed. Right-click any folder in Files and choose '
+          'Scripts -> Open in Storage Keeper or Open With -> Open in Storage Keeper.';
+    } else {
+      message =
+          'Not installed. Add "Open in Storage Keeper" to Ubuntu Files '
+          'for one-click folder analysis.';
+    }
+
+    return FileManagerIntegrationStatus(
+      isSupported: supported,
+      isInstalled: installed,
+      nautilusScriptPath: scriptPath,
+      desktopEntryPath: desktopPath,
+      statusMessage: message,
+    );
+  }
+
+  @override
+  Future<FileManagerIntegrationStatus> install() async {
+    final scriptPath = _resolveScriptPath();
+    final desktopPath = _resolveDesktopPath();
+    final executable = _resolveExecutablePath();
+
+    final scriptFile = File(scriptPath);
+    await scriptFile.parent.create(recursive: true);
+    await scriptFile.writeAsString(buildNautilusScript(executable));
+    if (!Platform.isWindows) {
+      await Process.run('chmod', <String>['+x', scriptPath]);
+    }
+
+    final desktopFile = File(desktopPath);
+    await desktopFile.parent.create(recursive: true);
+    await desktopFile.writeAsString(buildDesktopEntry(executable));
+
+    return getStatus();
+  }
+
+  @override
+  Future<FileManagerIntegrationStatus> uninstall() async {
+    final scriptFile = File(_resolveScriptPath());
+    if (scriptFile.existsSync()) {
+      await scriptFile.delete();
+    }
+    final desktopFile = File(_resolveDesktopPath());
+    if (desktopFile.existsSync()) {
+      await desktopFile.delete();
+    }
+    return getStatus();
+  }
+
+  /// Generates the Nautilus user script contents for [executablePath].
+  static String buildNautilusScript(String executablePath) {
+    final escapedExec = _shellEscape(executablePath);
+    return '''#!/usr/bin/env bash
+set -euo pipefail
+
+TARGET=""
+if [ -n "\${NAUTILUS_SCRIPT_SELECTED_FILE_PATHS:-}" ]; then
+  TARGET="\$(printf '%s\\n' "\$NAUTILUS_SCRIPT_SELECTED_FILE_PATHS" | head -n 1)"
+elif [ "\$#" -ge 1 ]; then
+  TARGET="\$1"
+elif [ -n "\${NAUTILUS_SCRIPT_CURRENT_URI:-}" ]; then
+  TARGET="\${NAUTILUS_SCRIPT_CURRENT_URI#file://}"
+fi
+
+if [ -z "\$TARGET" ]; then
+  exit 0
+fi
+
+if [ -f "\$TARGET" ]; then
+  TARGET="\$(dirname "\$TARGET")"
+fi
+
+if [ -d "\$TARGET" ]; then
+  nohup $escapedExec --open-folder="\$TARGET" >/dev/null 2>&1 &
+fi
+''';
+  }
+
+  /// Generates the XDG `.desktop` entry contents for [executablePath].
+  static String buildDesktopEntry(String executablePath) {
+    final quotedExec = '"${executablePath.replaceAll('"', '\\"')}"';
+    return '''[Desktop Entry]
+Type=Application
+Name=Open in Storage Keeper
+Comment=Analyse or organise this folder in Storage Keeper
+Exec=$quotedExec --open-folder=%f
+Icon=drive-harddisk
+Terminal=false
+NoDisplay=true
+MimeType=inode/directory;
+Categories=Utility;FileManager;
+''';
+  }
+
+  String _resolveDataHome() {
+    final override = dataHomeOverride;
+    if (override != null && override.trim().isNotEmpty) {
+      return override.trim();
+    }
+    final xdg = Platform.environment['XDG_DATA_HOME'];
+    if (xdg != null && xdg.trim().isNotEmpty) {
+      return xdg.trim();
+    }
+    final home = Platform.environment['HOME'] ?? Directory.current.path;
+    return '$home/.local/share';
+  }
+
+  String _resolveScriptPath() {
+    return '${_resolveDataHome()}/nautilus/scripts/$_scriptFileName';
+  }
+
+  String _resolveDesktopPath() {
+    return '${_resolveDataHome()}/applications/$_desktopFileName';
+  }
+
+  String _resolveExecutablePath() {
+    final override = executablePathOverride;
+    if (override != null && override.trim().isNotEmpty) {
+      return override.trim();
+    }
+    return Platform.resolvedExecutable;
+  }
+
+  static String _shellEscape(String value) {
+    return "'${value.replaceAll("'", "'\\''")}'";
+  }
+
+  static Future<bool> _defaultCheckNautilusInstalled() async {
+    try {
+      final result = await Process.run('which', const <String>['nautilus']);
+      return result.exitCode == 0;
+    } catch (_) {
+      return false;
+    }
+  }
+}

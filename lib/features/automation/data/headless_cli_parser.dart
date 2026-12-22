@@ -97,6 +97,38 @@ class HeadlessCliParser {
     );
   }
 
+  /// Extracts an optional folder path passed via `--open-folder=<path>` or
+  /// `--open-folder <path>` (including `file://` URIs from file managers).
+  static String? parseOpenFolder(List<String> args) {
+    for (var i = 0; i < args.length; i++) {
+      final arg = args[i].trim();
+      if (arg.startsWith('--open-folder=')) {
+        return _normalizeOpenFolderArg(
+          arg.substring('--open-folder='.length),
+        );
+      }
+      if (arg == '--open-folder' && i + 1 < args.length) {
+        return _normalizeOpenFolderArg(args[i + 1]);
+      }
+    }
+    return null;
+  }
+
+  static String? _normalizeOpenFolderArg(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) {
+      return null;
+    }
+    if (trimmed.startsWith('file://')) {
+      final uri = Uri.tryParse(trimmed);
+      if (uri != null && uri.scheme == 'file') {
+        final path = uri.toFilePath();
+        return path.isEmpty ? null : path;
+      }
+    }
+    return trimmed;
+  }
+
   /// Returns plain-text usage instructions for `--help`.
   static String usageText() {
     final buffer = StringBuffer()

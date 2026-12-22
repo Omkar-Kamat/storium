@@ -3,16 +3,23 @@ import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../external_drives/ui/external_drives_controller.dart';
 import '../domain/file_inbox_models.dart';
 import '../domain/file_inbox_service.dart';
 
 /// View-model controller for the unified V2 File Inbox screen.
 class FileInboxController extends ChangeNotifier {
   /// Creates a [FileInboxController] backed by [service].
-  FileInboxController({required this.service});
+  FileInboxController({
+    required this.service,
+    this.externalDrivesController,
+  });
 
   /// Underlying pure-Dart File Inbox service.
   final FileInboxService service;
+
+  /// Optional external drives controller for disconnect-safe operations.
+  final ExternalDrivesController? externalDrivesController;
 
   static const int _maxCachedPreviews = 200;
   final LinkedHashMap<String, Uint8List?> _previewCache =
@@ -110,10 +117,22 @@ class FileInboxController extends ChangeNotifier {
     notifyListeners();
 
     try {
+      final stillConnected =
+          await externalDrivesController?.verifyActiveDriveConnected() ?? true;
+      if (!stillConnected) {
+        _errorMessage = externalDrivesController?.disconnectedWarning;
+        return;
+      }
       final snapshot = await service.scanInbox();
       _applySnapshot(snapshot);
     } catch (error) {
-      _errorMessage = 'Could not scan folders: $error';
+      final stillConnected =
+          await externalDrivesController?.verifyActiveDriveConnected() ?? true;
+      if (!stillConnected) {
+        _errorMessage = externalDrivesController?.disconnectedWarning;
+      } else {
+        _errorMessage = 'Could not scan folders: $error';
+      }
     } finally {
       _isScanning = false;
       notifyListeners();
@@ -191,6 +210,13 @@ class FileInboxController extends ChangeNotifier {
   /// Keeps [item] where it is and marks it reviewed.
   Future<bool> keepInPlace(FileInboxItem item) async {
     try {
+      final stillConnected =
+          await externalDrivesController?.verifyActiveDriveConnected() ?? true;
+      if (!stillConnected) {
+        _errorMessage = externalDrivesController?.disconnectedWarning;
+        notifyListeners();
+        return false;
+      }
       final token = await service.keepInPlace(item);
       _lastUndoToken = token;
       if (_activeAudioPath == item.path) {
@@ -213,6 +239,13 @@ class FileInboxController extends ChangeNotifier {
   /// Moves [item] to Recovery (Safe Trash) and removes it from the inbox.
   Future<bool> moveToRecovery(FileInboxItem item) async {
     try {
+      final stillConnected =
+          await externalDrivesController?.verifyActiveDriveConnected() ?? true;
+      if (!stillConnected) {
+        _errorMessage = externalDrivesController?.disconnectedWarning;
+        notifyListeners();
+        return false;
+      }
       final token = await service.moveToRecovery(item);
       _lastUndoToken = token;
       if (_activeAudioPath == item.path) {

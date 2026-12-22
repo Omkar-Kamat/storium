@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import '../../../core/database/models/trash_index_entry.dart';
 import '../../../core/services/safe_trash_models.dart';
 import '../../dashboard/domain/storage_category.dart';
+import '../../external_drives/ui/external_drives_controller.dart';
 import '../domain/storage_explorer_models.dart';
 import '../domain/storage_explorer_service.dart';
 
@@ -11,9 +12,13 @@ class StorageExplorerController extends ChangeNotifier {
   /// Creates a [StorageExplorerController].
   StorageExplorerController({
     required this._service,
+    this.externalDrivesController,
   });
 
   final StorageExplorerService _service;
+
+  /// Optional controller tracking connected external drives.
+  final ExternalDrivesController? externalDrivesController;
 
   ExplorerViewSnapshot? _snapshot;
   ExplorerEntry? _selectedEntry;
@@ -89,6 +94,12 @@ class StorageExplorerController extends ChangeNotifier {
     notifyListeners();
 
     try {
+      final stillConnected =
+          await externalDrivesController?.verifyActiveDriveConnected() ?? true;
+      if (!stillConnected) {
+        _errorMessage = externalDrivesController?.disconnectedWarning;
+        return;
+      }
       final snap = await _service.browse(
         rootPath: _rootPath,
         folderPath: _currentPath,
@@ -103,11 +114,32 @@ class StorageExplorerController extends ChangeNotifier {
       _currentPath = snap.currentPath;
       _syncSelectedEntryWithSnapshot(snap);
     } catch (error) {
-      _errorMessage = 'Could not load storage explorer: $error';
+      final stillConnected =
+          await externalDrivesController?.verifyActiveDriveConnected() ?? true;
+      if (!stillConnected) {
+        _errorMessage = externalDrivesController?.disconnectedWarning;
+      } else {
+        _errorMessage = 'Could not load storage explorer: $error';
+      }
     } finally {
       _isLoading = false;
       notifyListeners();
     }
+  }
+
+  /// Switches the explorer root to [rootPath] (or back to default Home when `null`).
+  Future<void> browseRoot(
+    String? rootPath, {
+    String? initialFolderPath,
+  }) async {
+    _rootPath = rootPath;
+    _currentPath = initialFolderPath ?? rootPath;
+    _selectedEntry = null;
+    _previewData = null;
+    _isQuickLookOpen = false;
+    _selectedCategory = null;
+    _searchQuery = '';
+    await load(forceReloadIndex: true);
   }
 
   /// Navigates into [folderPath].
@@ -293,6 +325,12 @@ class StorageExplorerController extends ChangeNotifier {
     notifyListeners();
 
     try {
+      final stillConnected =
+          await externalDrivesController?.verifyActiveDriveConnected() ?? true;
+      if (!stillConnected) {
+        _errorMessage = externalDrivesController?.disconnectedWarning;
+        return null;
+      }
       final trashed = await _service.moveToRecovery(entry.path);
       if (_selectedEntry?.path == entry.path) {
         _selectedEntry = null;
@@ -302,7 +340,13 @@ class StorageExplorerController extends ChangeNotifier {
       await load();
       return trashed;
     } catch (error) {
-      _errorMessage = 'Could not move to Recovery: $error';
+      final stillConnected =
+          await externalDrivesController?.verifyActiveDriveConnected() ?? true;
+      if (!stillConnected) {
+        _errorMessage = externalDrivesController?.disconnectedWarning;
+      } else {
+        _errorMessage = 'Could not move to Recovery: $error';
+      }
       return null;
     } finally {
       _isMutating = false;

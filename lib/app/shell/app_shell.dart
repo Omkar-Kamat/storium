@@ -27,6 +27,7 @@ import 'package:storage_keeper/features/developer/ui/dependency_manager_controll
 import 'package:storage_keeper/features/developer/ui/developer_cache_controller.dart';
 import 'package:storage_keeper/features/developer/ui/developer_controller.dart';
 import 'package:storage_keeper/features/developer/ui/developer_page.dart';
+import 'package:storage_keeper/features/external_drives/ui/external_drives_controller.dart';
 import 'package:storage_keeper/features/fast_navigation/data/local_fast_navigation_service.dart';
 import 'package:storage_keeper/features/fast_navigation/domain/fast_navigation_models.dart';
 import 'package:storage_keeper/features/fast_navigation/domain/fast_navigation_service.dart';
@@ -99,6 +100,8 @@ class AppShell extends StatefulWidget {
     this.dependencyManagerController,
     this.settingsController,
     this.placesController,
+    this.externalDrivesController,
+    this.initialOpenFolder,
     this.trayService,
     this.fastNavigationService,
     super.key,
@@ -218,6 +221,12 @@ class AppShell extends StatefulWidget {
   /// Optional controller managing Favourite Folders and Protected Locations.
   final PlacesController? placesController;
 
+  /// Optional controller tracking connected external drives.
+  final ExternalDrivesController? externalDrivesController;
+
+  /// Optional folder path passed at launch (e.g. from Ubuntu Files).
+  final String? initialOpenFolder;
+
   /// Optional desktop system tray & window bridge.
   final SystemTrayService? trayService;
 
@@ -268,6 +277,13 @@ class _AppShellState extends State<AppShell> {
     _isLabsEnabled = widget.initialLabsEnabled;
     unawaited(widget.trayService?.initialize(onAction: _handleTrayAction));
     unawaited(widget.developerController?.initialize());
+    unawaited(widget.externalDrivesController?.initialize());
+    final openFolder = widget.initialOpenFolder?.trim();
+    if (openFolder != null && openFolder.isNotEmpty) {
+      _selectedV2Destination = V2Destination.storage;
+      _hasUserNavigated = true;
+      unawaited(widget.storageExplorerController?.browseRoot(openFolder));
+    }
     unawaited(_loadShellPreferences());
   }
 
@@ -542,6 +558,13 @@ class _AppShellState extends State<AppShell> {
                     : null,
                 developerController: widget.developerController,
                 hibernationController: widget.developerCacheController,
+                externalDrivesController: widget.externalDrivesController,
+                onOrganiseExternalDrive: (drive) {
+                  _selectV2Destination(V2Destination.organise);
+                  unawaited(
+                    widget.fileInboxController?.addWatchedFolder(drive.mountPath),
+                  );
+                },
                 showHibernation: _isV2HibernationEnabled ||
                     (widget.developerController?.scanFolders.isNotEmpty ??
                         false),

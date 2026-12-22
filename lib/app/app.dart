@@ -16,6 +16,7 @@ import 'package:storage_keeper/features/dashboard/ui/home_controller.dart';
 import 'package:storage_keeper/features/developer/ui/dependency_manager_controller.dart';
 import 'package:storage_keeper/features/developer/ui/developer_cache_controller.dart';
 import 'package:storage_keeper/features/developer/ui/developer_controller.dart';
+import 'package:storage_keeper/features/external_drives/ui/external_drives_controller.dart';
 import 'package:storage_keeper/features/fast_navigation/domain/fast_navigation_service.dart';
 import 'package:storage_keeper/features/file_inbox/domain/inbox_swipe_review_service.dart';
 import 'package:storage_keeper/features/file_inbox/ui/file_inbox_controller.dart';
@@ -75,6 +76,8 @@ class StorageKeeperApp extends StatelessWidget {
     this.dependencyManagerController,
     this.settingsController,
     this.placesController,
+    this.externalDrivesController,
+    this.initialOpenFolder,
     this.trayService,
     this.fastNavigationService,
     super.key,
@@ -191,6 +194,12 @@ class StorageKeeperApp extends StatelessWidget {
   /// Optional controller wired to the Places screen.
   final PlacesController? placesController;
 
+  /// Optional controller tracking connected external drives.
+  final ExternalDrivesController? externalDrivesController;
+
+  /// Optional folder path passed at launch (e.g. from Ubuntu Files).
+  final String? initialOpenFolder;
+
   /// Optional desktop system tray & window bridge.
   final SystemTrayService? trayService;
 
@@ -242,6 +251,8 @@ class StorageKeeperApp extends StatelessWidget {
         dependencyManagerController: dependencyManagerController,
         settingsController: settingsController,
         placesController: placesController,
+        externalDrivesController: externalDrivesController,
+        initialOpenFolder: initialOpenFolder,
         trayService: trayService,
         fastNavigationService: fastNavigationService,
       ),
