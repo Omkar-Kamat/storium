@@ -616,3 +616,18 @@ lib/
   - **Kept Labs Intact:** `LabsPage` (`DeveloperPage`, `DeveloperToolchainsView`, `AutomationPage`, and `Feature Flags` for `V2FeatureFlag.labs`) remains intact and accessible from Settings, `Ctrl+K`, and `Alt+Shift+L`.
   - **Verification:** Updated shell, navigation, accessibility, recommendation, and duplicate tests and removed V1-only screen/controller tests; verified `flutter analyze --no-pub` (0 issues) and `flutter test -j 2 --no-pub` (all 296 tests passing).
 - **Next:** Prompt 26 (accessibility and performance).
+
+## V2 Entry 26 — 2026-12-22 (Accessibility & 100,000-File Performance)
+
+- **Status:** Completed quality, accessibility, and 100,000-file performance hardening without adding features across two separate branches (`fix/v2-accessibility` and `fix/v2-performance-100k`) merged into `feature/v2-accessibility-performance`:
+  - **Accessibility (`fix/v2-accessibility`):**
+    - **Contrast (`AppTheme`):** Updated dark-theme `primary` (`#2B6CB0 -> #68A4E6`, `onPrimary #0D1B2A`), dark-theme `error` (`#B03A3A -> #E57373`, `onError #2B0B0B`), and light-theme `warningLight` (`#9C6B16 -> #855A0E`) so all foreground/background pairs meet WCAG AA (>= 4.5:1) in both light and dark themes; updated `test/core/widgets/goldens/v2_design_dark.png`.
+    - **Keyboard Navigation (`StorageExplorerPage`):** Added `ArrowUp`/`ArrowDown` list selection, `Enter` to open folders or toggle Quick Look, and `Backspace` to navigate up one folder.
+    - **Scalable Text (`CommandPaletteDialog`, `StorageExplorerPage`):** Scaled `CommandPaletteDialog` row height (`_scaledRowExtent`) with `MediaQuery.textScalerOf` and replaced fixed `height: 38` on the Storage Explorer search field with `ConstrainedBox(minHeight: 38)`.
+    - **Screen Reader Labels (`V2Sidebar`, `FileRow`, `StorageCategoryOverviewBar`, `UpdatesPage`, `StorageExplorerPage`):** Added `Semantics` labels/buttons/selected states on the sidebar search trigger, `FileRow`, and category overview bar segments, plus `tooltip: 'Clear search'` on `UpdatesPage` and `'Sort ascending'`/`'Sort descending'` on `StorageExplorerPage`.
+  - **100,000-File Performance (`fix/v2-performance-100k`):**
+    - Benchmarked `~/StorageKeeperSandbox/perf_100k` (100,000 files across 100 folders) and recorded before/after numbers in [`docs/PERFORMANCE.md`](PERFORMANCE.md).
+    - Replaced $O(N^2)$ `OFFSET` pagination in `ScanCacheRepository`, `IsolateStorageScanner`, `LocalStorageExplorerService`, and `LocalSmartCleanupService` with $O(\log N)$ keyset pagination (`getPageAfter`), switched `_mapRow` to positional `row.columnAt(i)`, avoided redundant `ScanCacheEntry` allocations in `_rebuildIndex`, and switched `StorageExplorerPage._ExplorerRow` to lazy `contextMenuItemsBuilder`.
+    - Results on 100,000 files: full scan `2,981 ms -> 2,630 ms` (-11.8%), startup cache load `327 ms -> 247 ms` (-24.5%), explorer root index `409 ms -> 328 ms` (-19.8%), peak RSS `232.3 MiB`.
+  - **Verification:** Extended [`test/accessibility_test.dart`](../test/accessibility_test.dart); verified `flutter analyze --no-pub` (0 issues) and `flutter test -j 2 --no-pub` (all 297 tests passing).
+- **Next:** Prompt 27 (safety and failure audit).
