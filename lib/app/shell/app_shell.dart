@@ -37,6 +37,8 @@ import 'package:storage_keeper/features/media_review/ui/media_review_page.dart';
 import 'package:storage_keeper/features/media_review/ui/smart_sessions_controller.dart';
 import 'package:storage_keeper/features/settings/ui/settings_controller.dart';
 import 'package:storage_keeper/features/settings/ui/settings_page.dart';
+import 'package:storage_keeper/features/storage/domain/smart_cleanup_models.dart';
+import 'package:storage_keeper/features/storage/ui/smart_cleanup_controller.dart';
 import 'package:storage_keeper/features/storage/ui/storage_explorer_controller.dart';
 import 'package:storage_keeper/features/storage/ui/storage_explorer_page.dart';
 import 'package:storage_keeper/features/storage/ui/storage_timeline_controller.dart';
@@ -57,6 +59,7 @@ class AppShell extends StatefulWidget {
     this.settingsService,
     this.homeController,
     this.storageExplorerController,
+    this.smartCleanupController,
     this.storageTimelineController,
     this.dashboardController,
     this.cleanupController,
@@ -112,6 +115,9 @@ class AppShell extends StatefulWidget {
 
   /// Optional controller shared with [StorageExplorerPage].
   final StorageExplorerController? storageExplorerController;
+
+  /// Optional controller shared with [StorageExplorerPage] Smart Cleanup mode.
+  final SmartCleanupController? smartCleanupController;
 
   /// Optional controller shared with [StorageExplorerPage] timeline mode.
   final StorageTimelineController? storageTimelineController;
@@ -196,6 +202,7 @@ class _AppShellState extends State<AppShell> {
   late bool _isV2StorageEnabled;
   late bool _isLabsEnabled;
   MediaReviewSection? _pendingMediaSection;
+  StorageViewMode? _pendingStorageViewMode;
   bool _hasUserNavigated = false;
 
   @override
@@ -384,10 +391,32 @@ class _AppShellState extends State<AppShell> {
     switch (action.destination) {
       case 'storage':
         final tab = action.parameters['tab'];
-        if (tab == 'duplicates') {
-          widget.fileFinderController?.setActiveTab(CleanupTab.duplicates);
-        } else if (tab == 'cleanup') {
-          widget.fileFinderController?.setActiveTab(CleanupTab.junk);
+        final mode = action.parameters['mode'];
+        if (_isV2StorageEnabled && widget.smartCleanupController != null) {
+          if (mode == 'smart_cleanup' ||
+              tab == 'duplicates' ||
+              tab == 'cleanup') {
+            _pendingStorageViewMode = StorageViewMode.smartCleanup;
+            final group = _parseSmartCleanupGroup(action.parameters['group']);
+            final filter = _parseSmartCleanupFilter(
+              action.parameters['filter'] ??
+                  (tab == 'duplicates'
+                      ? 'duplicates'
+                      : tab == 'cleanup'
+                          ? 'cachesAndBuildOutput'
+                          : null),
+            );
+            widget.smartCleanupController!.setGroupAndFilter(
+              group: group,
+              filter: filter,
+            );
+          }
+        } else {
+          if (tab == 'duplicates') {
+            widget.fileFinderController?.setActiveTab(CleanupTab.duplicates);
+          } else if (tab == 'cleanup') {
+            widget.fileFinderController?.setActiveTab(CleanupTab.junk);
+          }
         }
         _selectV2Destination(V2Destination.storage);
       case 'organise':
@@ -428,7 +457,10 @@ class _AppShellState extends State<AppShell> {
             ? StorageExplorerPage(
                 key: const ValueKey(V2Destination.storage),
                 controller: widget.storageExplorerController!,
+                smartCleanupController: widget.smartCleanupController,
                 timelineController: widget.storageTimelineController,
+                initialViewMode:
+                    _pendingStorageViewMode ?? StorageViewMode.explorer,
                 onRefreshStorage: widget.dashboardController == null
                     ? null
                     : () => widget.dashboardController!.startScan(
@@ -552,7 +584,7 @@ class _AppShellState extends State<AppShell> {
                         ),
                       );
                     },
-                    child: activePage,
+                      child: activePage,
                   ),
                 ),
               ),
@@ -562,5 +594,29 @@ class _AppShellState extends State<AppShell> {
       ),
       ),
     );
+  }
+
+  SmartCleanupGroup? _parseSmartCleanupGroup(String? name) {
+    if (name == null) {
+      return null;
+    }
+    for (final group in SmartCleanupGroup.values) {
+      if (group.name == name) {
+        return group;
+      }
+    }
+    return null;
+  }
+
+  SmartCleanupFilter? _parseSmartCleanupFilter(String? name) {
+    if (name == null) {
+      return null;
+    }
+    for (final filter in SmartCleanupFilter.values) {
+      if (filter.name == name) {
+        return filter;
+      }
+    }
+    return null;
   }
 }

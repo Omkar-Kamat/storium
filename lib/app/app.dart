@@ -23,6 +23,7 @@ import 'package:storage_keeper/features/media_review/ui/folder_targets_controlle
 import 'package:storage_keeper/features/media_review/ui/media_library_controller.dart';
 import 'package:storage_keeper/features/media_review/ui/smart_sessions_controller.dart';
 import 'package:storage_keeper/features/settings/ui/settings_controller.dart';
+import 'package:storage_keeper/features/storage/ui/smart_cleanup_controller.dart';
 import 'package:storage_keeper/features/storage/ui/storage_explorer_controller.dart';
 import 'package:storage_keeper/features/storage/ui/storage_timeline_controller.dart';
 import 'package:storage_keeper/features/updates/ui/updates_controller.dart';
@@ -41,6 +42,7 @@ class StorageKeeperApp extends StatelessWidget {
     this.initialV2Destination,
     this.homeController,
     this.storageExplorerController,
+    this.smartCleanupController,
     this.storageTimelineController,
     this.dashboardController,
     this.cleanupController,
@@ -93,6 +95,9 @@ class StorageKeeperApp extends StatelessWidget {
 
   /// Optional controller wired to the V2 Storage Explorer screen.
   final StorageExplorerController? storageExplorerController;
+
+  /// Optional controller wired to the V2 Smart Cleanup view.
+  final SmartCleanupController? smartCleanupController;
 
   /// Optional controller wired to the V2 Storage Timeline view.
   final StorageTimelineController? storageTimelineController;
@@ -172,6 +177,7 @@ class StorageKeeperApp extends StatelessWidget {
         initialV2Destination: initialV2Destination,
         homeController: homeController,
         storageExplorerController: storageExplorerController,
+        smartCleanupController: smartCleanupController,
         storageTimelineController: storageTimelineController,
         dashboardController: dashboardController,
         cleanupController: cleanupController,

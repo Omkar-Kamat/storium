@@ -30,10 +30,9 @@ import 'package:storage_keeper/features/cleanup/ui/duplicate_controller.dart';
 import 'package:storage_keeper/features/cleanup/ui/file_finder_controller.dart';
 import 'package:storage_keeper/features/dashboard/data/default_attention_feed_engine.dart';
 import 'package:storage_keeper/features/dashboard/data/isolate_storage_scanner.dart';
-import 'package:storage_keeper/features/dashboard/data/providers/cleanup_recommendation_provider.dart';
 import 'package:storage_keeper/features/dashboard/data/providers/downloads_recommendation_provider.dart';
-import 'package:storage_keeper/features/dashboard/data/providers/duplicates_recommendation_provider.dart';
 import 'package:storage_keeper/features/dashboard/data/providers/projects_recommendation_provider.dart';
+import 'package:storage_keeper/features/dashboard/data/providers/smart_cleanup_recommendation_provider.dart';
 import 'package:storage_keeper/features/dashboard/data/providers/updates_recommendation_provider.dart';
 import 'package:storage_keeper/features/dashboard/domain/recommendation_provider.dart';
 import 'package:storage_keeper/features/dashboard/ui/dashboard_controller.dart';
@@ -59,8 +58,10 @@ import 'package:storage_keeper/features/media_review/ui/folder_targets_controlle
 import 'package:storage_keeper/features/media_review/ui/media_library_controller.dart';
 import 'package:storage_keeper/features/media_review/ui/smart_sessions_controller.dart';
 import 'package:storage_keeper/features/settings/ui/settings_controller.dart';
+import 'package:storage_keeper/features/storage/data/local_smart_cleanup_service.dart';
 import 'package:storage_keeper/features/storage/data/local_storage_explorer_service.dart';
 import 'package:storage_keeper/features/storage/data/local_storage_timeline_service.dart';
+import 'package:storage_keeper/features/storage/ui/smart_cleanup_controller.dart';
 import 'package:storage_keeper/features/storage/ui/storage_explorer_controller.dart';
 import 'package:storage_keeper/features/storage/ui/storage_timeline_controller.dart';
 import 'package:storage_keeper/features/updates/data/local_update_service.dart';
@@ -339,15 +340,26 @@ Future<void> _bootApp() async {
     ),
   );
 
+  final smartCleanupService = LocalSmartCleanupService(
+    safeTrashService: safeTrashService,
+    cleanupService: cleanupService,
+    duplicateService: duplicateService,
+    scanCacheRepository: scanCacheRepository,
+    protectedLocationsRepository: protectedLocationsRepository,
+    settingsService: settingsService,
+  );
+  final smartCleanupController = SmartCleanupController(
+    service: smartCleanupService,
+  );
+
   final recommendationsRepository = SqliteRecommendationsRepository(database);
   final ignoredItemsRepository = SqliteIgnoredItemsRepository(database);
   final autoCareSettingsRepository = SqliteAutoCareSettingsRepository(database);
   final attentionFeedEngine = DefaultAttentionFeedEngine(
     providers: <RecommendationProvider>[
-      CleanupRecommendationProvider(cleanupService),
-      DuplicatesRecommendationProvider(
-        duplicateService,
-        cachedResultLoader: () async => duplicateController.scanResult,
+      SmartCleanupRecommendationProvider(
+        smartCleanupService,
+        cachedResultLoader: () async => smartCleanupController.scanResult,
       ),
       DownloadsRecommendationProvider(downloadsInboxService),
       UpdatesRecommendationProvider(updateService),
@@ -413,6 +425,7 @@ Future<void> _bootApp() async {
       initialV2Destination: initialV2Destination,
       homeController: homeController,
       storageExplorerController: storageExplorerController,
+      smartCleanupController: smartCleanupController,
       storageTimelineController: storageTimelineController,
       dashboardController: dashboardController,
       cleanupController: cleanupController,

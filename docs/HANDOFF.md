@@ -458,3 +458,15 @@ lib/
   - **Friendly Insufficient-History Handling & Auto-Recording:** When fewer than two snapshot dates exist (`none` or `singleSnapshot`), displays a plain-language empty state (`Not enough history yet` / `Recording started`) and automatically starts recording the first baseline snapshot via `dashboardController.startScan`.
   - **Verification:** Added `test/features/storage/local_storage_timeline_service_test.dart` and `test/features/storage/storage_timeline_view_test.dart`; verified `flutter analyze` (0 issues), `flutter test -j 2` (all 247 tests passing), and `flutter build linux --debug`.
 - **Next:** Prompt 11 (Smart Cleanup).
+
+## V2 Entry 11 — 2026-12-22 (Smart Cleanup in Storage)
+
+- **Status:** Replaced the separate cleanup, large files, old files, and duplicates tools with one unified **Smart Cleanup** view (`SmartCleanupView`, `SmartCleanupController`, `LocalSmartCleanupService`, `SmartCleanupService`, and `smart_cleanup_models.dart`) inside `StorageExplorerPage` (`StorageViewMode.smartCleanup`) on branch `feature/v2-smart-cleanup`, wired into `AppShell`, `StorageKeeperApp`, and `lib/main.dart`:
+  - **Three Safety Groups (`SmartCleanupGroup`):**
+    - **Regenerable:** Verified user caches (`CleanupService`) and project build outputs (`ArtifactCatalog`), with a one-click **Preview & Clean** flow that shows exact items/sizes before moving to `SafeTrashService` and offering Undo.
+    - **Needs review:** Exact duplicates and similar photos (`DuplicateService`), old downloads, and large files requiring explicit user approval before moving to Recovery.
+    - **Protected:** Source code files, `.git` metadata, user-configured `ProtectedLocationsRepository` folders, and system paths (`ProtectedLocationFilter`), excluded by default and non-selectable.
+  - **Inline Filters & Honest Last-Opened Handling:** Turned `Caches & build output`, `Large files`, `Old files`, `Duplicates`, and `Protected` into inline `FilterChip` filters with search and sorting (`Size`, `Last opened`, `Name`). Uses `FileStat.accessed` where reliably distinct from `modified`, never treats a recently opened file as unused solely because its modified date is old, and displays an explicit **`Unsure when last opened`** badge and note when `atime` is uncertain (`relatime` / cache-only).
+  - **Recommendation Engine Integration (`SmartCleanupRecommendationProvider`):** Feeds `Regenerable` and `Needs review` groups into `DefaultAttentionFeedEngine` with deep links (`AppShell._openRecommendation`) directly to `StorageViewMode.smartCleanup` and the corresponding group/filter, while never recommending `Protected` items.
+  - **Verification:** Added `test/features/storage/local_smart_cleanup_service_test.dart`, `test/features/dashboard/smart_cleanup_recommendation_provider_test.dart`, and `test/features/storage/smart_cleanup_view_test.dart`; verified `flutter analyze` (0 issues), `flutter test -j 2` (all 250 tests passing), and `flutter build linux --debug`.
+- **Next:** Prompt 12 (Recovery).

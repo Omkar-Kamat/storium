@@ -13,6 +13,8 @@ import '../../../core/widgets/stat_row.dart';
 import '../../dashboard/domain/storage_category.dart';
 import '../domain/storage_explorer_models.dart';
 import 'explorer_preview_panel.dart';
+import 'smart_cleanup_controller.dart';
+import 'smart_cleanup_view.dart';
 import 'storage_category_overview_bar.dart';
 import 'storage_explorer_controller.dart';
 import 'storage_timeline_controller.dart';
@@ -23,16 +25,21 @@ enum StorageViewMode {
   /// Interactive drive/folder/file browser.
   explorer,
 
+  /// Unified Smart Cleanup view (Regenerable, Needs review, Protected).
+  smartCleanup,
+
   /// Historical "Where did my free space go?" snapshot timeline.
   timeline,
 }
 
 /// Unified V2 Storage Explorer: drive category overview, folder/file drill-down,
-/// search, sorting, inline preview, Space Quick Look, and right-click actions.
+/// Smart Cleanup, Storage Timeline, search, sorting, inline preview, Space Quick Look,
+/// and right-click actions.
 class StorageExplorerPage extends StatefulWidget {
   /// Creates a [StorageExplorerPage].
   const StorageExplorerPage({
     required this.controller,
+    this.smartCleanupController,
     this.timelineController,
     this.initialViewMode = StorageViewMode.explorer,
     this.onRefreshStorage,
@@ -42,6 +49,9 @@ class StorageExplorerPage extends StatefulWidget {
 
   /// Controller managing explorer state and safe actions.
   final StorageExplorerController controller;
+
+  /// Optional controller for the unified Smart Cleanup view.
+  final SmartCleanupController? smartCleanupController;
 
   /// Optional controller for the "Where did my free space go?" timeline view.
   final StorageTimelineController? timelineController;
@@ -71,13 +81,34 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
   @override
   void initState() {
     super.initState();
-    _viewMode = widget.timelineController == null
-        ? StorageViewMode.explorer
-        : widget.initialViewMode;
+    _viewMode = _resolveInitialMode(widget.initialViewMode);
     unawaited(widget.controller.load());
     if (_viewMode == StorageViewMode.timeline &&
         widget.timelineController != null) {
       unawaited(widget.timelineController!.load());
+    } else if (_viewMode == StorageViewMode.smartCleanup &&
+        widget.smartCleanupController != null) {
+      unawaited(widget.smartCleanupController!.load());
+    }
+  }
+
+  StorageViewMode _resolveInitialMode(StorageViewMode requested) {
+    if (requested == StorageViewMode.timeline &&
+        widget.timelineController == null) {
+      return StorageViewMode.explorer;
+    }
+    if (requested == StorageViewMode.smartCleanup &&
+        widget.smartCleanupController == null) {
+      return StorageViewMode.explorer;
+    }
+    return requested;
+  }
+
+  @override
+  void didUpdateWidget(covariant StorageExplorerPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialViewMode != widget.initialViewMode) {
+      _setViewMode(_resolveInitialMode(widget.initialViewMode));
     }
   }
 
@@ -100,6 +131,11 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
   }
 
   Future<void> _handleRefresh() async {
+    if (_viewMode == StorageViewMode.smartCleanup &&
+        widget.smartCleanupController != null) {
+      await widget.smartCleanupController!.load(forceRefresh: true);
+      return;
+    }
     if (widget.onRefreshStorage != null) {
       await widget.onRefreshStorage!();
     }
@@ -118,6 +154,9 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
     });
     if (mode == StorageViewMode.timeline && widget.timelineController != null) {
       unawaited(widget.timelineController!.load());
+    } else if (mode == StorageViewMode.smartCleanup &&
+        widget.smartCleanupController != null) {
+      unawaited(widget.smartCleanupController!.load());
     }
   }
 
@@ -308,7 +347,14 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
                   children: [
                     _buildHeader(context, controller),
                     const SizedBox(height: AppSpacing.md),
-                    if (_viewMode == StorageViewMode.timeline &&
+                    if (_viewMode == StorageViewMode.smartCleanup &&
+                        widget.smartCleanupController != null)
+                      Expanded(
+                        child: SmartCleanupView(
+                          controller: widget.smartCleanupController!,
+                        ),
+                      )
+                    else if (_viewMode == StorageViewMode.timeline &&
                         widget.timelineController != null)
                       Expanded(
                         child: StorageTimelineView(
@@ -412,19 +458,27 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
             ],
           ),
         ),
-        if (widget.timelineController != null) ...[
+        if (widget.smartCleanupController != null ||
+            widget.timelineController != null) ...[
           SegmentedButton<StorageViewMode>(
-            segments: const <ButtonSegment<StorageViewMode>>[
-              ButtonSegment<StorageViewMode>(
+            segments: <ButtonSegment<StorageViewMode>>[
+              const ButtonSegment<StorageViewMode>(
                 value: StorageViewMode.explorer,
                 icon: Icon(Icons.folder_open, size: 16),
                 label: Text('Explorer'),
               ),
-              ButtonSegment<StorageViewMode>(
-                value: StorageViewMode.timeline,
-                icon: Icon(Icons.timeline, size: 16),
-                label: Text('Where space went'),
-              ),
+              if (widget.smartCleanupController != null)
+                const ButtonSegment<StorageViewMode>(
+                  value: StorageViewMode.smartCleanup,
+                  icon: Icon(Icons.cleaning_services_outlined, size: 16),
+                  label: Text('Smart Cleanup'),
+                ),
+              if (widget.timelineController != null)
+                const ButtonSegment<StorageViewMode>(
+                  value: StorageViewMode.timeline,
+                  icon: Icon(Icons.timeline, size: 16),
+                  label: Text('Where space went'),
+                ),
             ],
             selected: <StorageViewMode>{_viewMode},
             onSelectionChanged: (selection) {
