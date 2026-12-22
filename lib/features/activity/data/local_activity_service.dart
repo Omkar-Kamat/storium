@@ -497,6 +497,14 @@ class LocalActivityService implements ActivityService {
       category = ActivityCategory.updates;
       title = 'Post-update system cleanup';
       subtitle = entry.targetPath;
+    } else if (entry.actionType == 'auto_care_run') {
+      category = ActivityCategory.automation;
+      title = 'Auto Care run';
+      subtitle = (data['summary'] as String?) ?? 'Completed Auto Care check';
+    } else if (entry.actionType == 'auto_care_migrate_v1') {
+      category = ActivityCategory.automation;
+      title = 'Migrated schedules to Auto Care';
+      subtitle = 'Previous V1 schedule settings were carried over';
     } else if (entry.actionType.startsWith('automation_')) {
       category = ActivityCategory.automation;
       final taskName = entry.actionType.substring('automation_'.length);

@@ -30,9 +30,9 @@ enum AppDestination {
     selectedIcon: Icons.system_update_alt,
   ),
 
-  /// Scheduled maintenance and safe staging rules.
+  /// Optional background Auto Care maintenance.
   automation(
-    label: 'Automation',
+    label: 'Auto Care',
     icon: Icons.auto_awesome_outlined,
     selectedIcon: Icons.auto_awesome,
   ),

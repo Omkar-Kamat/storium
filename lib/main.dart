@@ -17,6 +17,8 @@ import 'package:storage_keeper/core/services/safe_trash_service.dart';
 import 'package:storage_keeper/core/services/settings_service.dart';
 import 'package:storage_keeper/features/activity/data/local_activity_service.dart';
 import 'package:storage_keeper/features/activity/ui/activity_controller.dart';
+import 'package:storage_keeper/features/auto_care/data/local_auto_care_service.dart';
+import 'package:storage_keeper/features/auto_care/ui/auto_care_controller.dart';
 import 'package:storage_keeper/features/automation/data/headless_cli_parser.dart';
 import 'package:storage_keeper/features/automation/data/headless_task_runner.dart';
 import 'package:storage_keeper/features/automation/data/local_automation_service.dart';
@@ -426,6 +428,22 @@ Future<void> _bootApp() async {
     learnedPreferencesService: learnedFilingPreferencesService,
   );
   final fileInboxController = FileInboxController(service: fileInboxService);
+  final autoCareService = LocalAutoCareService(
+    autoCareSettingsRepository: autoCareSettingsRepository,
+    settingsService: settingsService,
+    actionLogRepository: actionLogRepository,
+    notificationService: notificationService,
+    schedulerService: SystemdSchedulerService(),
+    smartCleanupService: smartCleanupService,
+    cleanupService: cleanupService,
+    safeTrashService: safeTrashService,
+    protectedLocationsRepository: protectedLocationsRepository,
+    updateService: updateService,
+    fileInboxService: fileInboxService,
+    onSyncSystemdAutoCare: (enabled) =>
+        syncSystemdAutoCareUnit(enabled: enabled),
+  );
+  final autoCareController = AutoCareController(service: autoCareService);
   final inboxSwipeReviewService = LocalInboxSwipeReviewService(
     fileInboxService: fileInboxService,
     favouriteFoldersRepository: SqliteFavouriteFoldersRepository(database),
@@ -492,6 +510,7 @@ Future<void> _bootApp() async {
       audioOrganizerController: audioOrganizerController,
       documentsOrganizerController: documentsOrganizerController,
       downloadsInboxController: downloadsInboxController,
+      autoCareController: autoCareController,
       automationController: automationController,
       updatesController: updatesController,
       activityController: activityController,

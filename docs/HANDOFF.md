@@ -555,3 +555,14 @@ lib/
   - **Documentation (`docs/LABS.md`):** Documented all features moved to Labs, how they are gated, and the promotion criteria/process for graduating any Labs feature later.
   - **Verification:** Added `test/features/labs/labs_page_test.dart`; verified `flutter analyze --no-pub` (0 issues), `flutter test -j 2 --no-pub` (all 285 tests passing), and `flutter build linux --debug`.
 - **Next:** Prompt 20 (Auto Care).
+
+## V2 Entry 20 — 2026-12-22 (Auto Care)
+
+- **Status:** Replaced the Automation screen with the optional **Auto Care** feature (`AutoCarePage`, `AutoCareCard`, `AutoCareController`, `LocalAutoCareService`, `AutoCareService`, `LinuxPowerIdleStateProvider`, and `auto_care_models.dart`) on branch `feature/v2-auto-care`, wired into `AppShell` (`AppDestination.automation` -> `Auto Care`), `SettingsPage`, `ActivityPage`, `HeadlessCliParser`/`HeadlessTaskRunner` (`--task=auto-care`), `StorageKeeperApp`, and `lib/main.dart`:
+  - **Five Plain Switches & Sensible Defaults (`AutoCareSwitchKind`, `AutoCareCard`):** Replaced the schedule builder with an optional `Enable Auto Care` toggle and five plain switches with one-line descriptions: `Scan for clutter` (weekly recommendations, default on), `Check for updates` (default on), `Clean verified temporary files` (approved low-risk categories only, default off), `Prepare the File Inbox` (default on), and `Install security updates` (native mechanisms, default off).
+  - **Idle/Battery Awareness & One Combined Notification (`LinuxPowerIdleStateProvider`, `LocalAutoCareService`):** Runs light work when idle, skips heavy work (`scanForClutter`, `cleanTempFiles`, `installSecurityUpdates`) when on battery, never removes personal files or source code automatically (approved low-risk caches move to Recovery via `SafeTrashService` with `ProtectedLocationFilter` and source-extension guards), and dispatches one combined notification only when something needs attention.
+  - **Short Auto Care History in Activity (`LocalActivityService`, `ActivityController`, `ActivityPage`):** Logs `auto_care_run` entries to `action_log` and displays a compact **Auto Care history** card in `ActivityPage`.
+  - **V1 Schedule Migration (`LocalAutoCareService._migrateV1SchedulesIfNeeded`):** Idempotently migrates V1 `automation_jobs_v1` settings into `auto_care_settings`, disables legacy V1 systemd timers, syncs the single idle `storage-keeper-auto-care` timer, and logs `auto_care_migrate_v1`.
+  - **Verification:** Added `test/features/auto_care/local_auto_care_service_test.dart` and `test/features/auto_care/auto_care_page_test.dart` and updated shell/navigation tests; verified `flutter analyze --no-pub` (0 issues), `flutter test -j 2 --no-pub` (all 294 tests passing), and `flutter build linux --debug`.
+- **Phase Status:** Phase E is complete.
+- **Next:** Prompt 21 (search and command palette).

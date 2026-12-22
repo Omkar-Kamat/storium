@@ -55,7 +55,7 @@ void main() {
       expect(find.text('Cleanup'), findsWidgets);
       expect(find.text('Media Review'), findsWidgets);
       expect(find.text('Updates'), findsWidgets);
-      expect(find.text('Automation'), findsWidgets);
+      expect(find.text('Auto Care'), findsWidgets);
       expect(find.text('Activity'), findsWidgets);
       expect(find.text('Developer'), findsWidgets);
       expect(find.text('Settings'), findsWidgets);

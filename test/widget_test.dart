@@ -19,7 +19,7 @@ void main() {
       ('Cleanup', 'Ready to scan for safe cleanup items'),
       ('Media Review', 'Media index not configured'),
       ('Updates', 'Update service not wired'),
-      ('Automation', 'No automation rules active'),
+      ('Auto Care', 'Auto Care unavailable'),
       ('Activity', 'Activity log unavailable'),
       ('Developer', 'Developer service unavailable'),
       ('Settings', 'Preferences unavailable'),

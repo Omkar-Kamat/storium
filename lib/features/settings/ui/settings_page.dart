@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:storage_keeper/core/services/notification_service.dart';
 import 'package:storage_keeper/core/theme/app_spacing.dart';
 import 'package:storage_keeper/core/widgets/widgets.dart';
+import 'package:storage_keeper/features/auto_care/ui/auto_care_card.dart';
+import 'package:storage_keeper/features/auto_care/ui/auto_care_controller.dart';
 import 'package:storage_keeper/features/developer/ui/developer_controller.dart';
 
 import 'learned_preferences_card.dart';
@@ -13,6 +15,7 @@ class SettingsPage extends StatefulWidget {
   /// Creates the [SettingsPage].
   const SettingsPage({
     this.controller,
+    this.autoCareController,
     this.developerController,
     this.onOpenLabs,
     super.key,
@@ -20,6 +23,9 @@ class SettingsPage extends StatefulWidget {
 
   /// Optional controller backing the Settings screen.
   final SettingsController? controller;
+
+  /// Optional controller for optional Auto Care switches.
+  final AutoCareController? autoCareController;
 
   /// Optional controller for choosing development folders (enables Project Hibernation).
   final DeveloperController? developerController;
@@ -38,6 +44,7 @@ class _SettingsPageState extends State<SettingsPage> {
   void initState() {
     super.initState();
     widget.controller?.initialize();
+    widget.autoCareController?.initialize();
     widget.developerController?.initialize();
   }
 
@@ -223,6 +230,15 @@ class _SettingsPageState extends State<SettingsPage> {
                   ],
                 ),
               ),
+              if (widget.autoCareController != null) ...[
+                const SizedBox(height: AppSpacing.lg),
+                ListenableBuilder(
+                  listenable: widget.autoCareController!,
+                  builder: (context, _) => AutoCareCard(
+                    controller: widget.autoCareController!,
+                  ),
+                ),
+              ],
               if (controller.supportsLearnedPreferences) ...[
                 const SizedBox(height: AppSpacing.lg),
                 LearnedPreferencesCard(controller: controller),

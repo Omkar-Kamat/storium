@@ -6,6 +6,7 @@ import 'package:storage_keeper/core/services/settings_service.dart';
 import 'package:storage_keeper/core/services/system_tray_service.dart';
 import 'package:storage_keeper/core/theme/app_theme.dart';
 import 'package:storage_keeper/features/activity/ui/activity_controller.dart';
+import 'package:storage_keeper/features/auto_care/ui/auto_care_controller.dart';
 import 'package:storage_keeper/features/automation/ui/automation_controller.dart';
 import 'package:storage_keeper/features/cleanup/ui/cleanup_controller.dart';
 import 'package:storage_keeper/features/cleanup/ui/duplicate_controller.dart';
@@ -63,6 +64,7 @@ class StorageKeeperApp extends StatelessWidget {
     this.audioOrganizerController,
     this.documentsOrganizerController,
     this.downloadsInboxController,
+    this.autoCareController,
     this.automationController,
     this.updatesController,
     this.activityController,
@@ -158,7 +160,10 @@ class StorageKeeperApp extends StatelessWidget {
   /// Optional controller wired to Downloads Inbox.
   final DownloadsInboxController? downloadsInboxController;
 
-  /// Optional controller wired to Automation rules.
+  /// Optional controller wired to the optional Auto Care feature.
+  final AutoCareController? autoCareController;
+
+  /// Optional controller wired to legacy Automation rules in Labs.
   final AutomationController? automationController;
 
   /// Optional controller wired to the Updates screen.
@@ -218,6 +223,7 @@ class StorageKeeperApp extends StatelessWidget {
         audioOrganizerController: audioOrganizerController,
         documentsOrganizerController: documentsOrganizerController,
         downloadsInboxController: downloadsInboxController,
+        autoCareController: autoCareController,
         automationController: automationController,
         updatesController: updatesController,
         activityController: activityController,

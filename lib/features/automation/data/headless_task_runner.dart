@@ -2,6 +2,7 @@ import '../../../core/database/database.dart';
 import '../../../core/services/notification_service.dart';
 import '../../../core/services/safe_trash_service.dart';
 import '../../../core/services/settings_service.dart';
+import '../../auto_care/data/local_auto_care_service.dart';
 import '../../cleanup/data/local_cleanup_service.dart';
 import '../../developer/data/local_dependency_manager_service.dart';
 import '../../developer/data/local_developer_cache_service.dart';
@@ -64,10 +65,57 @@ class HeadlessTaskRunner {
     }
 
     if (options.listTasks) {
+      _out('auto-care\tAuto Care (background care)');
       for (final task in AutomationTaskKind.values) {
         _out('${task.cliName}\t${task.title}');
       }
       return 0;
+    }
+
+    if (options.isAutoCareTask) {
+      AppDatabase? ownedDatabase;
+      try {
+        final db = AppDatabase.open();
+        ownedDatabase = db;
+        final settingsRepo = SqliteSettingsRepository(db);
+        final trashRepo = SqliteTrashIndexRepository(db);
+        final actionLogRepo = SqliteActionLogRepository(db);
+        final autoCareRepo = SqliteAutoCareSettingsRepository(db);
+        final protectedRepo = SqliteProtectedLocationsRepository(db);
+        final settings = DefaultSettingsService(settingsRepo);
+        final safeTrash = DefaultSafeTrashService(
+          trashIndexRepository: trashRepo,
+          actionLogRepository: actionLogRepo,
+          settingsService: settings,
+        );
+        final cleanup = LocalCleanupService(safeTrashService: safeTrash);
+        final updates = LocalUpdateService(
+          settingsService: settings,
+          actionLogRepository: actionLogRepo,
+          cleanupService: cleanup,
+        );
+        final autoCare = LocalAutoCareService(
+          autoCareSettingsRepository: autoCareRepo,
+          settingsService: settings,
+          actionLogRepository: actionLogRepo,
+          notificationService: LocalDesktopNotificationService(
+            settingsService: settings,
+          ),
+          schedulerService: SystemdSchedulerService(),
+          cleanupService: cleanup,
+          safeTrashService: safeTrash,
+          protectedLocationsRepository: protectedRepo,
+          updateService: updates,
+        );
+        final result = await autoCare.runAutoCare(ignoreIdle: false);
+        _out('[auto-care] ${result.summary}');
+        return 0;
+      } catch (error) {
+        _err('Auto Care failed: $error');
+        return 1;
+      } finally {
+        ownedDatabase?.close();
+      }
     }
 
     final task = options.taskKind;

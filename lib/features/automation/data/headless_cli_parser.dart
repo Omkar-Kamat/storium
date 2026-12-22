@@ -72,6 +72,15 @@ class HeadlessCliParser {
       );
     }
 
+    final normalized = rawTask.trim().toLowerCase().replaceAll('_', '-');
+    if (normalized == 'auto-care') {
+      return HeadlessCliOptions(
+        isHeadless: true,
+        isAutoCareTask: true,
+        dryRun: dryRun,
+      );
+    }
+
     final taskKind = AutomationTaskKind.fromCliName(rawTask);
     if (taskKind == null) {
       return HeadlessCliOptions(

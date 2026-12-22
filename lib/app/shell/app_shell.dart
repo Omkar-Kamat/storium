@@ -10,8 +10,9 @@ import 'package:storage_keeper/core/services/settings_service.dart';
 import 'package:storage_keeper/core/services/system_tray_service.dart';
 import 'package:storage_keeper/features/activity/ui/activity_controller.dart';
 import 'package:storage_keeper/features/activity/ui/activity_page.dart';
+import 'package:storage_keeper/features/auto_care/ui/auto_care_controller.dart';
+import 'package:storage_keeper/features/auto_care/ui/auto_care_page.dart';
 import 'package:storage_keeper/features/automation/ui/automation_controller.dart';
-import 'package:storage_keeper/features/automation/ui/automation_page.dart';
 import 'package:storage_keeper/features/cleanup/domain/file_finder_models.dart';
 import 'package:storage_keeper/features/cleanup/ui/cleanup_controller.dart';
 import 'package:storage_keeper/features/cleanup/ui/cleanup_page.dart';
@@ -81,6 +82,7 @@ class AppShell extends StatefulWidget {
     this.audioOrganizerController,
     this.documentsOrganizerController,
     this.downloadsInboxController,
+    this.autoCareController,
     this.automationController,
     this.updatesController,
     this.activityController,
@@ -179,7 +181,10 @@ class AppShell extends StatefulWidget {
   /// Optional controller managing the Downloads Inbox view.
   final DownloadsInboxController? downloadsInboxController;
 
-  /// Optional controller managing sorting rules in [AutomationPage].
+  /// Optional controller managing the optional Auto Care feature.
+  final AutoCareController? autoCareController;
+
+  /// Optional controller managing legacy sorting rules in Labs.
   final AutomationController? automationController;
 
   /// Optional controller managing read-only update checks in [UpdatesPage].
@@ -412,9 +417,9 @@ class _AppShellState extends State<AppShell> {
         key: const ValueKey(AppDestination.updates),
         controller: widget.updatesController,
       ),
-      AppDestination.automation => AutomationPage(
+      AppDestination.automation => AutoCarePage(
         key: const ValueKey(AppDestination.automation),
-        controller: widget.automationController,
+        controller: widget.autoCareController,
       ),
       AppDestination.activity => ActivityPage(
         key: const ValueKey(AppDestination.activity),
@@ -429,6 +434,7 @@ class _AppShellState extends State<AppShell> {
       AppDestination.settings => SettingsPage(
         key: const ValueKey(AppDestination.settings),
         controller: widget.settingsController,
+        autoCareController: widget.autoCareController,
       ),
     };
   }
@@ -567,6 +573,7 @@ class _AppShellState extends State<AppShell> {
       V2Destination.settings => SettingsPage(
         key: const ValueKey(V2Destination.settings),
         controller: widget.settingsController,
+        autoCareController: widget.autoCareController,
         developerController: widget.developerController,
         onOpenLabs: () => _selectV2Destination(V2Destination.labs),
       ),
