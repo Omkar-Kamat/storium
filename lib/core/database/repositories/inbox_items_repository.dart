@@ -9,6 +9,9 @@ abstract interface class InboxItemsRepository {
   /// Inserts or updates an inbox [item] keyed by [InboxItemEntry.path].
   Future<InboxItemEntry> upsert(InboxItemEntry item);
 
+  /// Returns the inbox item at [path], or `null` if not found.
+  Future<InboxItemEntry?> getByPath(String path);
+
   /// Returns inbox items filtered by [reviewStatus] (or all if `null`).
   Future<List<InboxItemEntry>> getItems({String? reviewStatus});
 
@@ -20,6 +23,13 @@ abstract interface class InboxItemsRepository {
     required String reviewAction,
     DateTime? reviewedAt,
   });
+
+  /// Resets the inbox item at [path] back to `'pending'`.
+  Future<void> markPending(String path);
+
+  /// Resets all `'kept'` inbox items back to `'pending'`. Returns the count
+  /// of rows updated.
+  Future<int> resetKeptToPending();
 
   /// Deletes the inbox item at [path].
   Future<void> deleteByPath(String path);
@@ -73,6 +83,21 @@ class SqliteInboxItemsRepository implements InboxItemsRepository {
   }
 
   @override
+  Future<InboxItemEntry?> getByPath(String path) async {
+    final rows = _database.raw.select(
+      'SELECT id, path, source, name, media_type, size_bytes, '
+      'modified_at, detected_at, review_status, reviewed_at, '
+      'review_action, suggested_destination '
+      'FROM ${AppDatabaseSchema.inboxItemsTable} WHERE path = ?',
+      <Object?>[path],
+    );
+    if (rows.isEmpty) {
+      return null;
+    }
+    return _mapRow(rows.first);
+  }
+
+  @override
   Future<List<InboxItemEntry>> getItems({String? reviewStatus}) async {
     final rows = reviewStatus == null
         ? _database.raw.select(
@@ -111,6 +136,35 @@ class SqliteInboxItemsRepository implements InboxItemsRepository {
     );
     try {
       statement.execute(<Object?>[reviewStatus, reviewAction, timestamp, path]);
+    } finally {
+      statement.close();
+    }
+  }
+
+  @override
+  Future<void> markPending(String path) async {
+    final statement = _database.raw.prepare(
+      'UPDATE ${AppDatabaseSchema.inboxItemsTable} '
+      "SET review_status = 'pending', review_action = NULL, reviewed_at = NULL "
+      'WHERE path = ?',
+    );
+    try {
+      statement.execute(<Object?>[path]);
+    } finally {
+      statement.close();
+    }
+  }
+
+  @override
+  Future<int> resetKeptToPending() async {
+    final statement = _database.raw.prepare(
+      'UPDATE ${AppDatabaseSchema.inboxItemsTable} '
+      "SET review_status = 'pending', review_action = NULL, reviewed_at = NULL "
+      "WHERE review_status = 'kept'",
+    );
+    try {
+      statement.execute();
+      return _database.raw.updatedRows;
     } finally {
       statement.close();
     }

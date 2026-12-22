@@ -26,6 +26,8 @@ import 'package:storage_keeper/features/developer/ui/dependency_manager_controll
 import 'package:storage_keeper/features/developer/ui/developer_cache_controller.dart';
 import 'package:storage_keeper/features/developer/ui/developer_controller.dart';
 import 'package:storage_keeper/features/developer/ui/developer_page.dart';
+import 'package:storage_keeper/features/file_inbox/ui/file_inbox_controller.dart';
+import 'package:storage_keeper/features/file_inbox/ui/file_inbox_page.dart';
 import 'package:storage_keeper/features/labs/ui/labs_page.dart';
 import 'package:storage_keeper/features/media_review/domain/swipe_review_service.dart';
 import 'package:storage_keeper/features/media_review/ui/audio_organizer_controller.dart';
@@ -55,6 +57,7 @@ class AppShell extends StatefulWidget {
     this.initialV2NavigationEnabled = false,
     this.initialV2HomeEnabled = false,
     this.initialV2StorageEnabled = false,
+    this.initialV2FileInboxEnabled = false,
     this.initialV2RecoveryEnabled = false,
     this.initialLabsEnabled = false,
     this.featureFlagService,
@@ -64,6 +67,7 @@ class AppShell extends StatefulWidget {
     this.smartCleanupController,
     this.storageTimelineController,
     this.recoveryController,
+    this.fileInboxController,
     this.dashboardController,
     this.cleanupController,
     this.fileFinderController,
@@ -104,6 +108,9 @@ class AppShell extends StatefulWidget {
   /// Initial state for [V2FeatureFlag.newStorage] before async load finishes.
   final bool initialV2StorageEnabled;
 
+  /// Initial state for [V2FeatureFlag.fileInbox] before async load finishes.
+  final bool initialV2FileInboxEnabled;
+
   /// Initial state for [V2FeatureFlag.recovery] before async load finishes.
   final bool initialV2RecoveryEnabled;
 
@@ -130,6 +137,9 @@ class AppShell extends StatefulWidget {
 
   /// Optional controller shared with [StorageExplorerPage] Recovery mode.
   final RecoveryController? recoveryController;
+
+  /// Optional controller shared with [FileInboxPage] in V2 Organise.
+  final FileInboxController? fileInboxController;
 
   /// Optional controller shared with [DashboardPage].
   final DashboardController? dashboardController;
@@ -209,6 +219,7 @@ class _AppShellState extends State<AppShell> {
   late bool _isV2Navigation;
   late bool _isV2HomeEnabled;
   late bool _isV2StorageEnabled;
+  late bool _isV2FileInboxEnabled;
   late bool _isV2RecoveryEnabled;
   late bool _isLabsEnabled;
   MediaReviewSection? _pendingMediaSection;
@@ -223,6 +234,7 @@ class _AppShellState extends State<AppShell> {
     _isV2Navigation = widget.initialV2NavigationEnabled;
     _isV2HomeEnabled = widget.initialV2HomeEnabled;
     _isV2StorageEnabled = widget.initialV2StorageEnabled;
+    _isV2FileInboxEnabled = widget.initialV2FileInboxEnabled;
     _isV2RecoveryEnabled = widget.initialV2RecoveryEnabled;
     _isLabsEnabled = widget.initialLabsEnabled;
     unawaited(widget.trayService?.initialize(onAction: _handleTrayAction));
@@ -236,12 +248,14 @@ class _AppShellState extends State<AppShell> {
     var nextV2Nav = _isV2Navigation;
     var nextV2Home = _isV2HomeEnabled;
     var nextV2Storage = _isV2StorageEnabled;
+    var nextV2FileInbox = _isV2FileInboxEnabled;
     var nextV2Recovery = _isV2RecoveryEnabled;
     var nextLabs = _isLabsEnabled;
     if (flagService != null) {
       nextV2Nav = await flagService.isEnabled(V2FeatureFlag.newNavigation);
       nextV2Home = await flagService.isEnabled(V2FeatureFlag.newHome);
       nextV2Storage = await flagService.isEnabled(V2FeatureFlag.newStorage);
+      nextV2FileInbox = await flagService.isEnabled(V2FeatureFlag.fileInbox);
       nextV2Recovery = await flagService.isEnabled(V2FeatureFlag.recovery);
       nextLabs = await flagService.isEnabled(V2FeatureFlag.labs);
     }
@@ -267,6 +281,7 @@ class _AppShellState extends State<AppShell> {
       _isV2Navigation = nextV2Nav;
       _isV2HomeEnabled = nextV2Home;
       _isV2StorageEnabled = nextV2Storage;
+      _isV2FileInboxEnabled = nextV2FileInbox;
       _isV2RecoveryEnabled = nextV2Recovery;
       _isLabsEnabled = nextLabs;
       if (restoredDestination != null && !_hasUserNavigated) {
@@ -283,6 +298,7 @@ class _AppShellState extends State<AppShell> {
     final nextV2Nav = await flagService.isEnabled(V2FeatureFlag.newNavigation);
     final nextV2Home = await flagService.isEnabled(V2FeatureFlag.newHome);
     final nextV2Storage = await flagService.isEnabled(V2FeatureFlag.newStorage);
+    final nextV2FileInbox = await flagService.isEnabled(V2FeatureFlag.fileInbox);
     final nextV2Recovery = await flagService.isEnabled(V2FeatureFlag.recovery);
     final nextLabs = await flagService.isEnabled(V2FeatureFlag.labs);
     if (!mounted) {
@@ -292,6 +308,7 @@ class _AppShellState extends State<AppShell> {
       _isV2Navigation = nextV2Nav;
       _isV2HomeEnabled = nextV2Home;
       _isV2StorageEnabled = nextV2Storage;
+      _isV2FileInboxEnabled = nextV2FileInbox;
       _isV2RecoveryEnabled = nextV2Recovery;
       _isLabsEnabled = nextLabs;
     });
@@ -492,17 +509,25 @@ class _AppShellState extends State<AppShell> {
                 fileFinderController: widget.fileFinderController,
                 duplicateController: widget.duplicateController,
               ),
-      V2Destination.organise => MediaReviewPage(
-        key: const ValueKey(V2Destination.organise),
-        controller: widget.mediaLibraryController,
-        swipeReviewService: widget.swipeReviewService,
-        folderTargetsController: widget.folderTargetsController,
-        smartSessionsController: widget.smartSessionsController,
-        audioOrganizerController: widget.audioOrganizerController,
-        documentsOrganizerController: widget.documentsOrganizerController,
-        downloadsInboxController: widget.downloadsInboxController,
-        initialSection: _pendingMediaSection ?? MediaReviewSection.library,
-      ),
+      V2Destination.organise =>
+        (_isV2FileInboxEnabled && widget.fileInboxController != null)
+            ? FileInboxPage(
+                key: const ValueKey(V2Destination.organise),
+                controller: widget.fileInboxController!,
+              )
+            : MediaReviewPage(
+                key: const ValueKey(V2Destination.organise),
+                controller: widget.mediaLibraryController,
+                swipeReviewService: widget.swipeReviewService,
+                folderTargetsController: widget.folderTargetsController,
+                smartSessionsController: widget.smartSessionsController,
+                audioOrganizerController: widget.audioOrganizerController,
+                documentsOrganizerController:
+                    widget.documentsOrganizerController,
+                downloadsInboxController: widget.downloadsInboxController,
+                initialSection:
+                    _pendingMediaSection ?? MediaReviewSection.library,
+              ),
       V2Destination.maintain => UpdatesPage(
         key: const ValueKey(V2Destination.maintain),
         controller: widget.updatesController,

@@ -481,3 +481,13 @@ lib/
   - **Verification & Safety Audit:** Added `test/core/services/recovery_service_test.dart` and `test/features/storage/recovery_view_test.dart` and updated accounting assertions in `local_activity_service_test.dart`, `developer_weekly_report_test.dart`, and `home_page_test.dart`. Ran **Safety Auditor** (**PASS**), `flutter analyze` (0 issues), `flutter test -j 2 --no-pub` (all 256 tests passing), and `flutter build linux --debug`.
 - **Phase Status:** Phase C is complete.
 - **Next:** Prompt 13 (File Inbox).
+
+## V2 Entry 13 — 2026-12-22 (Unified File Inbox)
+
+- **Status:** Built the unified V2 **File Inbox** (`FileInboxPage`, `FileInboxController`, `FileInboxRow`, `FileInboxAudioPlayer`, `FileInboxFoldersDialog`, `LocalFileInboxService`, `FileInboxService`, and `file_inbox_models.dart`) on branch `feature/v2-file-inbox`, wired behind `V2FeatureFlag.fileInbox` in `AppShell` (`V2Destination.organise`), `StorageKeeperApp`, and `lib/main.dart`:
+  - **Unified Discovery Across Chosen Folders:** Background-isolate scanner (`Isolate.run`) discovers files waiting to be organised across user-selected folders (`file_inbox_watched_folders` in `SettingsService`, migrating from `media_included_folders` or defaulting to `~/Downloads`), classifying photos, videos, audio, documents, archives, and other files while skipping hidden files and `ProtectedLocationFilter` / `ProtectedLocationsRepository` paths.
+  - **Filter Chips, Counts, Sort & Search:** Displays filter chips with live counts (`All`, `Photos`, `Videos`, `Files`), search by name or folder, and sorting by `Newest`, `Largest`, or `Type`.
+  - **Keep-in-Place Reviewed Markers & Re-Review:** Keeping a file where it is marks it reviewed in `inbox_items` (`SqliteInboxItemsRepository`) and `reviewed_markers` (`SqliteReviewedMarkersRepository`) so it does not reappear on rescan unless its size or modification timestamp changes on disk or the user clicks `Review kept (N)` (`requestAnotherReview`). Supports `Undo` and confirmation-gated `Move to Recovery` (`SafeTrashService`).
+  - **Row Details & Retired Audio Screen:** Each row shows file name, source folder label, formatted size, and a small preview (cached photo/video/audio-art thumbnail via `MediaThumbnailGenerator` or category icon). Retired the dedicated audio library screen in V2; audio files appear directly in the inbox with a compact inline `FileInboxAudioPlayer`.
+  - **Verification:** Added `test/features/file_inbox/local_file_inbox_service_test.dart` and `test/features/file_inbox/file_inbox_page_test.dart`; verified `flutter analyze` (0 issues), `flutter test -j 2 --no-pub` (all 261 tests passing), and `flutter build linux --debug`.
+- **Next:** Prompt 14 (Swipe Review 2.0).

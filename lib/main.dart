@@ -44,6 +44,8 @@ import 'package:storage_keeper/features/developer/data/local_git_maintenance_ser
 import 'package:storage_keeper/features/developer/ui/dependency_manager_controller.dart';
 import 'package:storage_keeper/features/developer/ui/developer_cache_controller.dart';
 import 'package:storage_keeper/features/developer/ui/developer_controller.dart';
+import 'package:storage_keeper/features/file_inbox/data/local_file_inbox_service.dart';
+import 'package:storage_keeper/features/file_inbox/ui/file_inbox_controller.dart';
 import 'package:storage_keeper/features/media_review/data/local_audio_organizer_service.dart';
 import 'package:storage_keeper/features/media_review/data/local_document_organizer_service.dart';
 import 'package:storage_keeper/features/media_review/data/local_downloads_inbox_service.dart';
@@ -162,6 +164,8 @@ Future<void> _bootApp() async {
   final scanSnapshotsRepository = SqliteScanSnapshotsRepository(database);
   final protectedLocationsRepository =
       SqliteProtectedLocationsRepository(database);
+  final inboxItemsRepository = SqliteInboxItemsRepository(database);
+  final reviewedMarkersRepository = SqliteReviewedMarkersRepository(database);
   final storageScanner = IsolateStorageScanner(
     scanCacheRepository: scanCacheRepository,
     settingsService: settingsService,
@@ -404,6 +408,14 @@ Future<void> _bootApp() async {
           .fold<int>(0, (sum, item) => sum + item.sizeBytes);
     },
   );
+  final fileInboxService = LocalFileInboxService(
+    inboxItemsRepository: inboxItemsRepository,
+    reviewedMarkersRepository: reviewedMarkersRepository,
+    settingsService: settingsService,
+    safeTrashService: safeTrashService,
+    protectedLocationsRepository: protectedLocationsRepository,
+  );
+  final fileInboxController = FileInboxController(service: fileInboxService);
 
   final featureFlagService = DefaultFeatureFlagService(settingsService);
   final initialV2NavigationEnabled = await featureFlagService.isEnabled(
@@ -414,6 +426,9 @@ Future<void> _bootApp() async {
   );
   final initialV2StorageEnabled = await featureFlagService.isEnabled(
     V2FeatureFlag.newStorage,
+  );
+  final initialV2FileInboxEnabled = await featureFlagService.isEnabled(
+    V2FeatureFlag.fileInbox,
   );
   final initialV2RecoveryEnabled = await featureFlagService.isEnabled(
     V2FeatureFlag.recovery,
@@ -436,6 +451,7 @@ Future<void> _bootApp() async {
       initialV2NavigationEnabled: initialV2NavigationEnabled,
       initialV2HomeEnabled: initialV2HomeEnabled,
       initialV2StorageEnabled: initialV2StorageEnabled,
+      initialV2FileInboxEnabled: initialV2FileInboxEnabled,
       initialV2RecoveryEnabled: initialV2RecoveryEnabled,
       initialLabsEnabled: initialLabsEnabled,
       initialV2Destination: initialV2Destination,
@@ -444,6 +460,7 @@ Future<void> _bootApp() async {
       smartCleanupController: smartCleanupController,
       storageTimelineController: storageTimelineController,
       recoveryController: recoveryController,
+      fileInboxController: fileInboxController,
       dashboardController: dashboardController,
       cleanupController: cleanupController,
       fileFinderController: fileFinderController,
