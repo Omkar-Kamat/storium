@@ -7,18 +7,26 @@ class SourceStatusBanner extends StatelessWidget {
   /// Creates a [SourceStatusBanner].
   const SourceStatusBanner({
     required this.snapshot,
+    this.includeDeveloper = true,
     super.key,
   });
 
   /// Snapshot containing per-source statuses.
   final UpdateCheckSnapshot snapshot;
 
+  /// Whether to include the developer toolchain source chip.
+  final bool includeDeveloper;
+
   @override
   Widget build(BuildContext context) {
+    final statuses = includeDeveloper
+        ? snapshot.sourceStatuses
+        : snapshot.sourceStatuses
+            .where((status) => status.source != UpdateSource.developer);
     return Wrap(
       spacing: AppSpacing.sm,
       runSpacing: AppSpacing.sm,
-      children: snapshot.sourceStatuses
+      children: statuses
           .map((status) => _SourceChip(status: status))
           .toList(growable: false),
     );

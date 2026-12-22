@@ -1,3 +1,4 @@
+import 'package:storage_keeper/features/updates/domain/update_models.dart';
 import 'package:storage_keeper/features/updates/domain/update_service.dart';
 
 import '../../domain/recommendation_models.dart';
@@ -44,10 +45,13 @@ class UpdatesRecommendationProvider implements RecommendationProvider {
       );
     }
 
+    final maintainUpdates = snapshot.updates
+        .where((u) => u.source != UpdateSource.developer)
+        .toList(growable: false);
     final securityUpdates =
-        snapshot.updates.where((u) => u.isSecurity).toList(growable: false);
+        maintainUpdates.where((u) => u.isSecurity).toList(growable: false);
     final regularUpdates =
-        snapshot.updates.where((u) => !u.isSecurity).toList(growable: false);
+        maintainUpdates.where((u) => !u.isSecurity).toList(growable: false);
 
     if (securityUpdates.isNotEmpty) {
       final totalBytes = securityUpdates.fold<int>(

@@ -464,9 +464,9 @@ class _AppShellState extends State<AppShell> {
         }
         _selectV2Destination(V2Destination.organise);
       case 'maintain':
-        if (action.parameters['filter'] == 'security') {
-          widget.updatesController?.setSecurityOnly(true);
-        }
+        widget.updatesController?.setSecurityOnly(
+          action.parameters['filter'] == 'security',
+        );
         _selectV2Destination(V2Destination.maintain);
       case 'labs':
         _selectV2Destination(V2Destination.labs);
@@ -537,6 +537,7 @@ class _AppShellState extends State<AppShell> {
       V2Destination.maintain => UpdatesPage(
         key: const ValueKey(V2Destination.maintain),
         controller: widget.updatesController,
+        isMaintainMode: true,
       ),
       V2Destination.activity => ActivityPage(
         key: const ValueKey(V2Destination.activity),

@@ -340,6 +340,42 @@ void main() {
     expect(candidates[1].urgency, RecommendationUrgency.critical);
   });
 
+  test('UpdatesRecommendationProvider excludes developer toolchains from Maintain counts', () async {
+    final provider = UpdatesRecommendationProvider(
+      _FakeUpdateService(
+        UpdateCheckSnapshot(
+          checkedAt: DateTime.utc(2026, 12, 22),
+          sourceStatuses: const <SourceCheckStatus>[],
+          updates: const <PendingUpdate>[
+            PendingUpdate(
+              id: 'snap:firefox',
+              name: 'Firefox',
+              packageName: 'firefox',
+              source: UpdateSource.snap,
+              currentVersion: '132.0',
+              newVersion: '133.0',
+              sizeBytes: 1000000,
+            ),
+            PendingUpdate(
+              id: 'developer:flutter',
+              name: 'Flutter SDK',
+              packageName: 'flutter',
+              source: UpdateSource.developer,
+              currentVersion: '3.49.0',
+              newVersion: '3.50.3',
+            ),
+          ],
+        ),
+      ),
+    );
+
+    final candidates = await provider.getRecommendations();
+    expect(candidates, hasLength(1));
+    expect(candidates[0].key, 'updates:available');
+    expect(candidates[0].itemCount, 1);
+    expect(candidates[0].action.destination, 'maintain');
+  });
+
   test('ProjectsRecommendationProvider surfaces stale build files and unpushed commits', () async {
     final now = DateTime.utc(2026, 12, 22);
     final provider = ProjectsRecommendationProvider(

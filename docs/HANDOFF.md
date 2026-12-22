@@ -524,3 +524,14 @@ lib/
   - **Verification:** Added `test/core/services/learned_filing_preferences_service_test.dart` and widget tests in `test/features/file_inbox/inbox_swipe_review_page_test.dart` and `test/features/settings/settings_page_test.dart`; verified `flutter analyze` (0 issues), `flutter test -j 2 --no-pub` (all 276 tests passing), and `flutter build linux --debug`.
 - **Phase Status:** Phase D is complete.
 - **Next:** Prompt 17 (system updates).
+
+## V2 Entry 17 — 2026-12-22 (Simplified Maintain Screen for System Updates)
+
+- **Status:** Simplified the V2 **Maintain** screen (`UpdatesPage` with `isMaintainMode: true`, `UpdatesController`, `UpdateSummaryStrip`, `SourceStatusBanner`, `UpdateHistoryDialog`) on branch `feature/v2-system-updates`, wired into `AppShell` (`V2Destination.maintain`) and `UpdatesRecommendationProvider`:
+  - **One Unified List & Update All:** Combines System packages (APT), Snap, and Flatpak into one unified list (excluding developer toolchains and admin cleanup clutter from Maintain), marks security updates clearly (`Security` badge), and provides an **Update all** primary button (`UpdatesController.installAllMaintainUpdates`).
+  - **Native Package Tools & Standard Ubuntu Auth:** Uses native package tools (`apt-get`, `snap`, `flatpak`) via `pkexec` (standard Ubuntu PolicyKit authentication prompt) with no separate update engine and the app never running as root.
+  - **Progress, Readable Errors, Restart Notice & Update History:** Retains live progress (`UpdateInstallProgressCard`), readable error classification (`UpdateErrorClassifier`), restart-needed banner (`RestartNeededBanner`), and persisted `Update history` (`UpdateHistoryDialog`).
+  - **Honest Revert Description:** Never promises automatic rollback; clearly explains in `_HonestRevertNotice` that Snap keeps the previous version (`snap revert <name>`), while System (APT) and Flatpak updates cannot be reverted automatically.
+  - **Attention Feed Integration (`UpdatesRecommendationProvider`, `AppShell._openRecommendation`):** Excludes `UpdateSource.developer` from `UpdatesRecommendationProvider` so Attention Feed counts and sizes match Maintain, and clears any stale `securityOnly` filter when opening non-security update recommendations.
+  - **Verification:** Added widget and unit tests in `test/features/updates/updates_page_test.dart` and `test/features/dashboard/feature_recommendation_providers_test.dart`; verified `flutter analyze` (0 issues), `flutter test -j 2 --no-pub` (all 278 tests passing), and `flutter build linux --debug`.
+- **Next:** Prompt 18 (Project Hibernation).
