@@ -331,11 +331,11 @@ class LocalStorageExplorerService implements StorageExplorerService {
 
   Future<void> _rebuildIndex(String rootPath) async {
     final allRows = <ScanCacheEntry>[];
-    var offset = 0;
+    String? afterPath;
     while (true) {
-      final page = await _scanCacheRepository.getPage(
+      final page = await _scanCacheRepository.getPageAfter(
         limit: _pageSize,
-        offset: offset,
+        afterPath: afterPath,
       );
       if (page.isEmpty) {
         break;
@@ -344,21 +344,23 @@ class LocalStorageExplorerService implements StorageExplorerService {
         final normalized = ProtectedLocationFilter.normalizePath(row.path);
         if (_isWithinOrEqual(normalized, rootPath)) {
           allRows.add(
-            ScanCacheEntry(
-              path: normalized,
-              sizeBytes: row.sizeBytes,
-              modifiedAt: row.modifiedAt,
-              category: row.category,
-              sha256: row.sha256,
-              scannedAt: row.scannedAt,
-            ),
+            normalized == row.path
+                ? row
+                : ScanCacheEntry(
+                    path: normalized,
+                    sizeBytes: row.sizeBytes,
+                    modifiedAt: row.modifiedAt,
+                    category: row.category,
+                    sha256: row.sha256,
+                    scannedAt: row.scannedAt,
+                  ),
           );
         }
       }
       if (page.length < _pageSize) {
         break;
       }
-      offset += _pageSize;
+      afterPath = page.last.path;
     }
 
     _indexedRootPath = rootPath;

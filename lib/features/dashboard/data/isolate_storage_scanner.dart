@@ -136,11 +136,11 @@ class IsolateStorageScanner implements StorageScanner {
     String rootPath,
   ) async {
     final accumulator = StreamingSnapshotAccumulator(rootPath: rootPath);
-    var offset = 0;
+    String? afterPath;
     while (true) {
-      final page = await scanCacheRepository.getPage(
+      final page = await scanCacheRepository.getPageAfter(
         limit: _pageSize,
-        offset: offset,
+        afterPath: afterPath,
       );
       if (page.isEmpty) {
         break;
@@ -151,7 +151,7 @@ class IsolateStorageScanner implements StorageScanner {
       if (page.length < _pageSize) {
         break;
       }
-      offset += page.length;
+      afterPath = page.last.path;
     }
     return accumulator;
   }
@@ -528,11 +528,11 @@ class _IsolateScanSession implements StorageScanSession {
   Future<void> _loadCompactCachePaged(
     Map<String, _CompactFileMeta> target,
   ) async {
-    var offset = 0;
+    String? afterPath;
     while (true) {
-      final page = await scanCacheRepository.getPage(
+      final page = await scanCacheRepository.getPageAfter(
         limit: IsolateStorageScanner._pageSize,
-        offset: offset,
+        afterPath: afterPath,
       );
       if (page.isEmpty) {
         break;
@@ -546,7 +546,7 @@ class _IsolateScanSession implements StorageScanSession {
       if (page.length < IsolateStorageScanner._pageSize) {
         break;
       }
-      offset += page.length;
+      afterPath = page.last.path;
     }
   }
 
@@ -558,11 +558,11 @@ class _IsolateScanSession implements StorageScanSession {
     required ProtectedLocationFilter protectedFilter,
   }) async {
     final accumulator = StreamingSnapshotAccumulator(rootPath: rootPath);
-    var offset = 0;
+    String? afterPath;
     while (true) {
-      final page = await scanCacheRepository.getPage(
+      final page = await scanCacheRepository.getPageAfter(
         limit: IsolateStorageScanner._pageSize,
-        offset: offset,
+        afterPath: afterPath,
       );
       if (page.isEmpty) {
         break;
@@ -573,7 +573,7 @@ class _IsolateScanSession implements StorageScanSession {
       if (page.length < IsolateStorageScanner._pageSize) {
         break;
       }
-      offset += page.length;
+      afterPath = page.last.path;
     }
 
     await settingsService.setString(

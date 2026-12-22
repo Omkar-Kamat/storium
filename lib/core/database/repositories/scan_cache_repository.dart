@@ -30,6 +30,13 @@ abstract interface class ScanCacheRepository {
     required int offset,
   });
 
+  /// Returns a page of cached entries after [afterPath] ordered by path
+  /// ascending using keyset pagination (O(log N) seek).
+  Future<List<ScanCacheEntry>> getPageAfter({
+    required int limit,
+    String? afterPath,
+  });
+
   /// Searches cached entries whose [path] contains [query] (case-insensitive).
   Future<List<ScanCacheEntry>> searchByPath(
     String query, {
@@ -143,6 +150,28 @@ class SqliteScanCacheRepository implements ScanCacheRepository {
       'FROM ${AppDatabaseSchema.scanCacheTable} '
       'ORDER BY size_bytes DESC, path ASC',
     );
+    return rows.map(_mapRow).toList(growable: false);
+  }
+
+  @override
+  Future<List<ScanCacheEntry>> getPageAfter({
+    required int limit,
+    String? afterPath,
+  }) async {
+    final rows = afterPath == null
+        ? _database.raw.select(
+            'SELECT path, size_bytes, modified_at, category, sha256, scanned_at '
+            'FROM ${AppDatabaseSchema.scanCacheTable} '
+            'ORDER BY path ASC LIMIT ?',
+            <Object?>[limit],
+          )
+        : _database.raw.select(
+            'SELECT path, size_bytes, modified_at, category, sha256, scanned_at '
+            'FROM ${AppDatabaseSchema.scanCacheTable} '
+            'WHERE path > ? '
+            'ORDER BY path ASC LIMIT ?',
+            <Object?>[afterPath, limit],
+          );
     return rows.map(_mapRow).toList(growable: false);
   }
 
@@ -265,16 +294,16 @@ class SqliteScanCacheRepository implements ScanCacheRepository {
 
   ScanCacheEntry _mapRow(Row row) {
     return ScanCacheEntry(
-      path: row['path'] as String,
-      sizeBytes: row['size_bytes'] as int,
+      path: row.columnAt(0) as String,
+      sizeBytes: row.columnAt(1) as int,
       modifiedAt: DateTime.fromMillisecondsSinceEpoch(
-        row['modified_at'] as int,
+        row.columnAt(2) as int,
         isUtc: true,
       ),
-      category: row['category'] as String,
-      sha256: row['sha256'] as String?,
+      category: row.columnAt(3) as String,
+      sha256: row.columnAt(4) as String?,
       scannedAt: DateTime.fromMillisecondsSinceEpoch(
-        row['scanned_at'] as int,
+        row.columnAt(5) as int,
         isUtc: true,
       ),
     );
