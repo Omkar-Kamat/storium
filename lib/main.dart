@@ -45,6 +45,7 @@ import 'package:storage_keeper/features/developer/ui/dependency_manager_controll
 import 'package:storage_keeper/features/developer/ui/developer_cache_controller.dart';
 import 'package:storage_keeper/features/developer/ui/developer_controller.dart';
 import 'package:storage_keeper/features/file_inbox/data/local_file_inbox_service.dart';
+import 'package:storage_keeper/features/file_inbox/data/local_inbox_swipe_review_service.dart';
 import 'package:storage_keeper/features/file_inbox/ui/file_inbox_controller.dart';
 import 'package:storage_keeper/features/media_review/data/local_audio_organizer_service.dart';
 import 'package:storage_keeper/features/media_review/data/local_document_organizer_service.dart';
@@ -416,6 +417,14 @@ Future<void> _bootApp() async {
     protectedLocationsRepository: protectedLocationsRepository,
   );
   final fileInboxController = FileInboxController(service: fileInboxService);
+  final inboxSwipeReviewService = LocalInboxSwipeReviewService(
+    fileInboxService: fileInboxService,
+    favouriteFoldersRepository: SqliteFavouriteFoldersRepository(database),
+    inboxItemsRepository: inboxItemsRepository,
+    reviewedMarkersRepository: reviewedMarkersRepository,
+    safeFileMover: fileMover,
+    settingsService: settingsService,
+  );
 
   final featureFlagService = DefaultFeatureFlagService(settingsService);
   final initialV2NavigationEnabled = await featureFlagService.isEnabled(
@@ -461,6 +470,7 @@ Future<void> _bootApp() async {
       storageTimelineController: storageTimelineController,
       recoveryController: recoveryController,
       fileInboxController: fileInboxController,
+      inboxSwipeReviewService: inboxSwipeReviewService,
       dashboardController: dashboardController,
       cleanupController: cleanupController,
       fileFinderController: fileFinderController,

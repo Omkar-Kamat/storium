@@ -15,6 +15,7 @@ import 'package:storage_keeper/features/dashboard/ui/home_controller.dart';
 import 'package:storage_keeper/features/developer/ui/dependency_manager_controller.dart';
 import 'package:storage_keeper/features/developer/ui/developer_cache_controller.dart';
 import 'package:storage_keeper/features/developer/ui/developer_controller.dart';
+import 'package:storage_keeper/features/file_inbox/domain/inbox_swipe_review_service.dart';
 import 'package:storage_keeper/features/file_inbox/ui/file_inbox_controller.dart';
 import 'package:storage_keeper/features/media_review/domain/swipe_review_service.dart';
 import 'package:storage_keeper/features/media_review/ui/audio_organizer_controller.dart';
@@ -50,6 +51,7 @@ class StorageKeeperApp extends StatelessWidget {
     this.storageTimelineController,
     this.recoveryController,
     this.fileInboxController,
+    this.inboxSwipeReviewService,
     this.dashboardController,
     this.cleanupController,
     this.fileFinderController,
@@ -119,6 +121,9 @@ class StorageKeeperApp extends StatelessWidget {
 
   /// Optional controller wired to the V2 File Inbox screen.
   final FileInboxController? fileInboxController;
+
+  /// Optional service enabling Swipe Review 2.0 from the File Inbox.
+  final InboxSwipeReviewService? inboxSwipeReviewService;
 
   /// Optional controller wired to the Dashboard screen.
   final DashboardController? dashboardController;
@@ -201,6 +206,7 @@ class StorageKeeperApp extends StatelessWidget {
         storageTimelineController: storageTimelineController,
         recoveryController: recoveryController,
         fileInboxController: fileInboxController,
+        inboxSwipeReviewService: inboxSwipeReviewService,
         dashboardController: dashboardController,
         cleanupController: cleanupController,
         fileFinderController: fileFinderController,

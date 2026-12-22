@@ -5,9 +5,13 @@ import '../../../core/utils/byte_formatter.dart';
 import '../../../core/widgets/widgets.dart';
 import '../../media_review/ui/swipe_media_player.dart';
 import '../domain/file_inbox_models.dart';
+import '../domain/inbox_swipe_review_models.dart';
+import '../domain/inbox_swipe_review_service.dart';
 import 'file_inbox_controller.dart';
 import 'file_inbox_folders_dialog.dart';
 import 'file_inbox_row.dart';
+import 'inbox_swipe_review_controller.dart';
+import 'inbox_swipe_review_page.dart';
 
 /// Unified V2 File Inbox screen replacing separate media libraries and the
 /// Downloads inbox.
@@ -15,12 +19,16 @@ class FileInboxPage extends StatefulWidget {
   /// Creates a [FileInboxPage].
   const FileInboxPage({
     required this.controller,
+    this.swipeReviewService,
     this.playerFactory = defaultSwipeMediaPlayerFactory,
     super.key,
   });
 
   /// Controller managing File Inbox discovery, filtering, sorting, and actions.
   final FileInboxController controller;
+
+  /// Optional service enabling desktop Swipe Review 2.0 from the File Inbox.
+  final InboxSwipeReviewService? swipeReviewService;
 
   /// Factory creating [SwipeMediaPlayer] instances for inline audio rows.
   final SwipeMediaPlayerFactory playerFactory;
@@ -31,6 +39,7 @@ class FileInboxPage extends StatefulWidget {
 
 class _FileInboxPageState extends State<FileInboxPage> {
   final TextEditingController _searchController = TextEditingController();
+  InboxSwipeSessionState? _savedSession;
 
   @override
   void initState() {
@@ -38,6 +47,52 @@ class _FileInboxPageState extends State<FileInboxPage> {
     if (!widget.controller.isInitialized) {
       widget.controller.initialize();
     }
+    _loadSavedSession();
+  }
+
+  Future<void> _loadSavedSession() async {
+    final svc = widget.swipeReviewService;
+    if (svc == null) {
+      return;
+    }
+    final session = await svc.loadSessionState();
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _savedSession = (session != null && session.hasPendingWork)
+          ? session
+          : null;
+    });
+  }
+
+  Future<void> _openSwipeReview({required bool resume}) async {
+    final svc = widget.swipeReviewService;
+    if (svc == null) {
+      return;
+    }
+    final items = widget.controller.visibleItems.isNotEmpty
+        ? widget.controller.visibleItems
+        : widget.controller.allItems;
+    final reviewController = InboxSwipeReviewController(
+      service: svc,
+      availableItems: items,
+      resumedSession: resume ? _savedSession : null,
+    );
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => InboxSwipeReviewPage(
+          controller: reviewController,
+          playerFactory: widget.playerFactory,
+        ),
+      ),
+    );
+    reviewController.dispose();
+    if (!mounted) {
+      return;
+    }
+    await widget.controller.refresh();
+    await _loadSavedSession();
   }
 
   @override
@@ -174,6 +229,33 @@ class _FileInboxPageState extends State<FileInboxPage> {
           spacing: AppSpacing.sm,
           runSpacing: AppSpacing.xs,
           children: [
+            if (widget.swipeReviewService != null &&
+                (_savedSession != null || ctrl.allItems.isNotEmpty)) ...[
+              if (_savedSession != null)
+                FilledButton.icon(
+                  onPressed: () => _openSwipeReview(resume: true),
+                  icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                  label: Text(
+                    'Resume review (${_savedSession!.currentIndex}/${_savedSession!.queuePaths.length})',
+                  ),
+                ),
+              if (_savedSession == null)
+                FilledButton.icon(
+                  onPressed: ctrl.visibleItems.isEmpty && ctrl.allItems.isEmpty
+                      ? null
+                      : () => _openSwipeReview(resume: false),
+                  icon: const Icon(Icons.swipe_rounded, size: 18),
+                  label: const Text('Swipe review'),
+                )
+              else
+                OutlinedButton.icon(
+                  onPressed: ctrl.visibleItems.isEmpty && ctrl.allItems.isEmpty
+                      ? null
+                      : () => _openSwipeReview(resume: false),
+                  icon: const Icon(Icons.swipe_rounded, size: 18),
+                  label: const Text('Start fresh'),
+                ),
+            ],
             if (ctrl.keptCount > 0)
               OutlinedButton.icon(
                 onPressed: ctrl.isScanning ? null : _handleReviewKeptAgain,

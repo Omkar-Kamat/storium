@@ -26,6 +26,7 @@ import 'package:storage_keeper/features/developer/ui/dependency_manager_controll
 import 'package:storage_keeper/features/developer/ui/developer_cache_controller.dart';
 import 'package:storage_keeper/features/developer/ui/developer_controller.dart';
 import 'package:storage_keeper/features/developer/ui/developer_page.dart';
+import 'package:storage_keeper/features/file_inbox/domain/inbox_swipe_review_service.dart';
 import 'package:storage_keeper/features/file_inbox/ui/file_inbox_controller.dart';
 import 'package:storage_keeper/features/file_inbox/ui/file_inbox_page.dart';
 import 'package:storage_keeper/features/labs/ui/labs_page.dart';
@@ -68,6 +69,7 @@ class AppShell extends StatefulWidget {
     this.storageTimelineController,
     this.recoveryController,
     this.fileInboxController,
+    this.inboxSwipeReviewService,
     this.dashboardController,
     this.cleanupController,
     this.fileFinderController,
@@ -140,6 +142,9 @@ class AppShell extends StatefulWidget {
 
   /// Optional controller shared with [FileInboxPage] in V2 Organise.
   final FileInboxController? fileInboxController;
+
+  /// Optional service enabling Swipe Review 2.0 from [FileInboxPage].
+  final InboxSwipeReviewService? inboxSwipeReviewService;
 
   /// Optional controller shared with [DashboardPage].
   final DashboardController? dashboardController;
@@ -514,6 +519,7 @@ class _AppShellState extends State<AppShell> {
             ? FileInboxPage(
                 key: const ValueKey(V2Destination.organise),
                 controller: widget.fileInboxController!,
+                swipeReviewService: widget.inboxSwipeReviewService,
               )
             : MediaReviewPage(
                 key: const ValueKey(V2Destination.organise),
