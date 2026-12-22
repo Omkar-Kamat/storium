@@ -78,8 +78,8 @@ class ProjectsRecommendationProvider implements RecommendationProvider {
           action: const RecommendationAction(
             id: 'open_project_caches',
             label: 'Review',
-            destination: 'labs',
-            parameters: <String, String>{'tab': 'developer_cache'},
+            destination: 'storage',
+            parameters: <String, String>{'mode': 'hibernation'},
           ),
         ),
       );

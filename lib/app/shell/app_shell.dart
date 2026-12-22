@@ -226,6 +226,7 @@ class _AppShellState extends State<AppShell> {
   late bool _isV2StorageEnabled;
   late bool _isV2FileInboxEnabled;
   late bool _isV2RecoveryEnabled;
+  bool _isV2HibernationEnabled = false;
   late bool _isLabsEnabled;
   MediaReviewSection? _pendingMediaSection;
   StorageViewMode? _pendingStorageViewMode;
@@ -243,6 +244,7 @@ class _AppShellState extends State<AppShell> {
     _isV2RecoveryEnabled = widget.initialV2RecoveryEnabled;
     _isLabsEnabled = widget.initialLabsEnabled;
     unawaited(widget.trayService?.initialize(onAction: _handleTrayAction));
+    unawaited(widget.developerController?.initialize());
     unawaited(_loadShellPreferences());
   }
 
@@ -255,6 +257,7 @@ class _AppShellState extends State<AppShell> {
     var nextV2Storage = _isV2StorageEnabled;
     var nextV2FileInbox = _isV2FileInboxEnabled;
     var nextV2Recovery = _isV2RecoveryEnabled;
+    var nextV2Hibernation = _isV2HibernationEnabled;
     var nextLabs = _isLabsEnabled;
     if (flagService != null) {
       nextV2Nav = await flagService.isEnabled(V2FeatureFlag.newNavigation);
@@ -262,6 +265,7 @@ class _AppShellState extends State<AppShell> {
       nextV2Storage = await flagService.isEnabled(V2FeatureFlag.newStorage);
       nextV2FileInbox = await flagService.isEnabled(V2FeatureFlag.fileInbox);
       nextV2Recovery = await flagService.isEnabled(V2FeatureFlag.recovery);
+      nextV2Hibernation = await flagService.isEnabled(V2FeatureFlag.hibernation);
       nextLabs = await flagService.isEnabled(V2FeatureFlag.labs);
     }
 
@@ -288,6 +292,7 @@ class _AppShellState extends State<AppShell> {
       _isV2StorageEnabled = nextV2Storage;
       _isV2FileInboxEnabled = nextV2FileInbox;
       _isV2RecoveryEnabled = nextV2Recovery;
+      _isV2HibernationEnabled = nextV2Hibernation;
       _isLabsEnabled = nextLabs;
       if (restoredDestination != null && !_hasUserNavigated) {
         _selectedV2Destination = restoredDestination;
@@ -305,6 +310,8 @@ class _AppShellState extends State<AppShell> {
     final nextV2Storage = await flagService.isEnabled(V2FeatureFlag.newStorage);
     final nextV2FileInbox = await flagService.isEnabled(V2FeatureFlag.fileInbox);
     final nextV2Recovery = await flagService.isEnabled(V2FeatureFlag.recovery);
+    final nextV2Hibernation =
+        await flagService.isEnabled(V2FeatureFlag.hibernation);
     final nextLabs = await flagService.isEnabled(V2FeatureFlag.labs);
     if (!mounted) {
       return;
@@ -315,6 +322,7 @@ class _AppShellState extends State<AppShell> {
       _isV2StorageEnabled = nextV2Storage;
       _isV2FileInboxEnabled = nextV2FileInbox;
       _isV2RecoveryEnabled = nextV2Recovery;
+      _isV2HibernationEnabled = nextV2Hibernation;
       _isLabsEnabled = nextLabs;
     });
   }
@@ -431,7 +439,13 @@ class _AppShellState extends State<AppShell> {
         final tab = action.parameters['tab'];
         final mode = action.parameters['mode'];
         if (_isV2StorageEnabled && widget.smartCleanupController != null) {
-          if (mode == 'smart_cleanup' ||
+          if (mode == 'hibernation' &&
+              widget.developerController != null &&
+              widget.developerCacheController != null &&
+              (_isV2HibernationEnabled ||
+                  widget.developerController!.scanFolders.isNotEmpty)) {
+            _pendingStorageViewMode = StorageViewMode.hibernation;
+          } else if (mode == 'smart_cleanup' ||
               tab == 'duplicates' ||
               tab == 'cleanup') {
             _pendingStorageViewMode = StorageViewMode.smartCleanup;
@@ -500,6 +514,13 @@ class _AppShellState extends State<AppShell> {
                 recoveryController: _isV2RecoveryEnabled
                     ? widget.recoveryController
                     : null,
+                developerController: widget.developerController,
+                hibernationController: widget.developerCacheController,
+                showHibernation: _isV2HibernationEnabled ||
+                    (widget.developerController?.scanFolders.isNotEmpty ??
+                        false),
+                onManageDevFolders: () =>
+                    _selectV2Destination(V2Destination.settings),
                 initialViewMode:
                     _pendingStorageViewMode ?? StorageViewMode.explorer,
                 onRefreshStorage: widget.dashboardController == null
@@ -546,6 +567,7 @@ class _AppShellState extends State<AppShell> {
       V2Destination.settings => SettingsPage(
         key: const ValueKey(V2Destination.settings),
         controller: widget.settingsController,
+        developerController: widget.developerController,
         onOpenLabs: () => _selectV2Destination(V2Destination.labs),
       ),
       V2Destination.labs => LabsPage(

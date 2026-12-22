@@ -21,6 +21,10 @@ class DeveloperCacheController extends ChangeNotifier {
 
   List<ProjectArtifact> _projectArtifacts = const <ProjectArtifact>[];
   List<GlobalCacheItem> _globalCaches = const <GlobalCacheItem>[];
+  List<HibernationProjectSummary> _projectSummaries =
+      const <HibernationProjectSummary>[];
+  List<HibernatedProjectRecord> _hibernatedRecords =
+      const <HibernatedProjectRecord>[];
   DockerSummary _dockerSummary = const DockerSummary.notInspected();
   bool _includeDocker = false;
 
@@ -33,12 +37,50 @@ class DeveloperCacheController extends ChangeNotifier {
   bool _isScanning = false;
   bool _isInspectingDocker = false;
   bool _isCleaning = false;
+  bool _isRestoring = false;
+  String? _restoringCommandKey;
+  RestorationRunResult? _lastRestorationResult;
   String? _errorMessage;
   DeveloperCleanResult? _lastCleanResult;
   bool _initialized = false;
 
   /// Discovered per-project regenerable artifacts.
   List<ProjectArtifact> get projectArtifacts => _projectArtifacts;
+
+  /// Project-level hibernation summaries (type, size, activity, recoverable).
+  List<HibernationProjectSummary> get projectSummaries => _projectSummaries;
+
+  /// Persisted records of recently hibernated projects and restore commands.
+  List<HibernatedProjectRecord> get hibernatedRecords => _hibernatedRecords;
+
+  /// Whether a supported restoration command is currently running.
+  bool get isRestoring => _isRestoring;
+
+  /// Key (`<repoPath>::<commandId>`) of the currently running restore command.
+  String? get restoringCommandKey => _restoringCommandKey;
+
+  /// Result of the most recent restoration command execution.
+  RestorationRunResult? get lastRestorationResult => _lastRestorationResult;
+
+  /// Total disk size across all summarized projects.
+  int get totalProjectSizeBytes =>
+      _projectSummaries.fold<int>(0, (sum, p) => sum + p.totalSizeBytes);
+
+  /// Projects inactive for [staleDaysThreshold] days with recoverable items.
+  List<HibernationProjectSummary> get inactiveProjects {
+    final now = _clock();
+    return _projectSummaries
+        .where(
+          (p) =>
+              p.recoverableBytes > 0 &&
+              p.isInactive(days: _staleDaysThreshold, now: now),
+        )
+        .toList(growable: false);
+  }
+
+  /// Total recoverable bytes across [inactiveProjects].
+  int get inactiveRecoverableBytes =>
+      inactiveProjects.fold<int>(0, (sum, p) => sum + p.recoverableBytes);
 
   /// Discovered local global package manager / toolchain / SDK caches.
   List<GlobalCacheItem> get globalCaches => _globalCaches;
@@ -136,9 +178,12 @@ class DeveloperCacheController extends ChangeNotifier {
       final results = await Future.wait<Object>(<Future<Object>>[
         _service.scanProjectArtifacts(repos),
         _service.scanGlobalCaches(),
+        _service.loadHibernatedProjects(),
       ]);
       _projectArtifacts = results[0] as List<ProjectArtifact>;
       _globalCaches = results[1] as List<GlobalCacheItem>;
+      _hibernatedRecords = results[2] as List<HibernatedProjectRecord>;
+      _rebuildSummaries(repos);
       _selectedProjectIds.removeWhere(
         (id) => !_projectArtifacts.any((a) => a.id == id),
       );
@@ -382,6 +427,127 @@ class DeveloperCacheController extends ChangeNotifier {
   /// Dismisses the result banner.
   void clearLastResult() {
     _lastCleanResult = null;
+    notifyListeners();
+  }
+
+  /// Dismisses the last restoration command output banner.
+  void clearRestorationResult() {
+    _lastRestorationResult = null;
+    notifyListeners();
+  }
+
+  /// Rebuilds [projectSummaries] from [repos], current artifacts, and records.
+  void _rebuildSummaries(List<GitRepoInfo> repos) {
+    _projectSummaries = _service.buildProjectSummaries(
+      repos: repos,
+      artifacts: _projectArtifacts,
+      hibernatedRecords: _hibernatedRecords,
+    );
+  }
+
+  /// Hibernates a single [project] by moving only verified regenerable folders
+  /// to Safe Trash (Recovery). Blocks projects with uncommitted changes unless
+  /// [confirmedUncommitted] is `true`.
+  Future<DeveloperCleanResult> hibernateProject(
+    HibernationProjectSummary project,
+    List<GitRepoInfo> repos, {
+    bool confirmedUncommitted = false,
+  }) {
+    return _runHibernation(
+      <HibernationProjectSummary>[project],
+      repos,
+      confirmedUncommitted: confirmedUncommitted,
+    );
+  }
+
+  /// Hibernates all projects inactive for [staleDaysThreshold] days.
+  ///
+  /// Projects with uncommitted changes are blocked unless
+  /// [confirmedUncommitted] is `true`.
+  Future<DeveloperCleanResult> hibernateInactiveProjects(
+    List<GitRepoInfo> repos, {
+    bool confirmedUncommitted = false,
+  }) {
+    final targets = inactiveProjects
+        .where((p) => !p.hasUncommittedChanges || confirmedUncommitted)
+        .toList(growable: false);
+    return _runHibernation(
+      targets,
+      repos,
+      confirmedUncommitted: confirmedUncommitted,
+    );
+  }
+
+  Future<DeveloperCleanResult> _runHibernation(
+    List<HibernationProjectSummary> projects,
+    List<GitRepoInfo> repos, {
+    required bool confirmedUncommitted,
+  }) async {
+    _isCleaning = true;
+    _errorMessage = null;
+    notifyListeners();
+    try {
+      final result = await _service.hibernateProjects(
+        projects,
+        confirmedUncommitted: confirmedUncommitted,
+      );
+      final removedPaths =
+          result.trashedEntries.map((e) => e.originalPath).toSet();
+      _projectArtifacts = _projectArtifacts
+          .where((a) => !removedPaths.contains(a.path))
+          .toList(growable: false);
+      _selectedProjectIds.removeWhere(
+        (id) => !_projectArtifacts.any((a) => a.id == id),
+      );
+      _hibernatedRecords = await _service.loadHibernatedProjects();
+      if (_hibernatedRecords.isEmpty && result.hibernatedProjects.isNotEmpty) {
+        _hibernatedRecords = result.hibernatedProjects;
+      }
+      _rebuildSummaries(repos);
+      _lastCleanResult = result;
+      return result;
+    } catch (error) {
+      _errorMessage = 'Hibernation failed: $error';
+      rethrow;
+    } finally {
+      _isCleaning = false;
+      notifyListeners();
+    }
+  }
+
+  /// Executes a supported [command] inside [projectPath] after user approval.
+  Future<RestorationRunResult> runRestorationCommand(
+    String projectPath,
+    RestorationCommand command,
+  ) async {
+    _isRestoring = true;
+    _restoringCommandKey = '$projectPath::${command.id}';
+    _errorMessage = null;
+    notifyListeners();
+    try {
+      final result = await _service.runRestorationCommand(
+        projectPath,
+        command,
+      );
+      _lastRestorationResult = result;
+      return result;
+    } finally {
+      _isRestoring = false;
+      _restoringCommandKey = null;
+      notifyListeners();
+    }
+  }
+
+  /// Dismisses a persisted hibernated project record for [repoPath].
+  Future<void> dismissHibernatedRecord(
+    String repoPath,
+    List<GitRepoInfo> repos,
+  ) async {
+    await _service.dismissHibernatedProject(repoPath);
+    _hibernatedRecords = _hibernatedRecords
+        .where((r) => r.repoPath != repoPath)
+        .toList(growable: false);
+    _rebuildSummaries(repos);
     notifyListeners();
   }
 }

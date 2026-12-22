@@ -61,4 +61,39 @@ abstract interface class DeveloperCacheService {
 
   /// Undoes the most recent Safe Trash action.
   Future<TrashUndoResult> undoLastTrash();
+
+  /// Groups discovered [repos] and [artifacts] into project-level hibernation
+  /// summaries with type, size, last activity, recoverable bytes, Git warnings,
+  /// and restoration commands.
+  List<HibernationProjectSummary> buildProjectSummaries({
+    required List<GitRepoInfo> repos,
+    required List<ProjectArtifact> artifacts,
+    List<HibernatedProjectRecord> hibernatedRecords =
+        const <HibernatedProjectRecord>[],
+  });
+
+  /// Hibernates [projects] by moving only verified regenerable items to Safe
+  /// Trash (Recovery), preserving source code, Git history, configuration,
+  /// manifests, lock files, and user-created files.
+  ///
+  /// Blocks any project with uncommitted changes unless
+  /// [confirmedUncommitted] is `true`.
+  Future<DeveloperCleanResult> hibernateProjects(
+    List<HibernationProjectSummary> projects, {
+    bool confirmedUncommitted = false,
+  });
+
+  /// Loads previously recorded hibernated projects and their restoration
+  /// commands.
+  Future<List<HibernatedProjectRecord>> loadHibernatedProjects();
+
+  /// Dismisses a persisted hibernated project record for [repoPath].
+  Future<void> dismissHibernatedProject(String repoPath);
+
+  /// Executes a supported [command] inside [projectPath] with explicit user
+  /// approval.
+  Future<RestorationRunResult> runRestorationCommand(
+    String projectPath,
+    RestorationCommand command,
+  );
 }

@@ -199,6 +199,7 @@ Future<void> _bootApp() async {
   final developerCacheService = LocalDeveloperCacheService(
     safeTrashService: safeTrashService,
     actionLogRepository: actionLogRepository,
+    settingsService: settingsService,
   );
   final dependencyManagerService = LocalDependencyManagerService(
     actionLogRepository: actionLogRepository,

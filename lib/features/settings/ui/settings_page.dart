@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:storage_keeper/core/services/notification_service.dart';
 import 'package:storage_keeper/core/theme/app_spacing.dart';
 import 'package:storage_keeper/core/widgets/widgets.dart';
+import 'package:storage_keeper/features/developer/ui/developer_controller.dart';
 
 import 'learned_preferences_card.dart';
 import 'settings_controller.dart';
@@ -12,12 +13,16 @@ class SettingsPage extends StatefulWidget {
   /// Creates the [SettingsPage].
   const SettingsPage({
     this.controller,
+    this.developerController,
     this.onOpenLabs,
     super.key,
   });
 
   /// Optional controller backing the Settings screen.
   final SettingsController? controller;
+
+  /// Optional controller for choosing development folders (enables Project Hibernation).
+  final DeveloperController? developerController;
 
   /// Optional callback to open the hidden Labs area.
   final VoidCallback? onOpenLabs;
@@ -33,6 +38,7 @@ class _SettingsPageState extends State<SettingsPage> {
   void initState() {
     super.initState();
     widget.controller?.initialize();
+    widget.developerController?.initialize();
   }
 
   @override
@@ -221,6 +227,12 @@ class _SettingsPageState extends State<SettingsPage> {
                 const SizedBox(height: AppSpacing.lg),
                 LearnedPreferencesCard(controller: controller),
               ],
+              if (widget.developerController != null) ...[
+                const SizedBox(height: AppSpacing.lg),
+                _DevelopmentFoldersCard(
+                  controller: widget.developerController!,
+                ),
+              ],
               if (widget.onOpenLabs != null) ...[
                 const SizedBox(height: AppSpacing.lg),
                 _buildLabsCard(widget.onOpenLabs!),
@@ -245,6 +257,105 @@ class _SettingsPageState extends State<SettingsPage> {
       child: const Text(
         'Experimental and legacy tools live in Labs while V2 screens roll out.',
       ),
+    );
+  }
+}
+
+class _DevelopmentFoldersCard extends StatelessWidget {
+  const _DevelopmentFoldersCard({required this.controller});
+
+  final DeveloperController controller;
+
+  Future<void> _showAddPathDialog(BuildContext context) async {
+    final pathController = TextEditingController();
+    final submitted = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Add development folder'),
+        content: TextField(
+          controller: pathController,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: 'Folder path',
+            hintText: '/home/user/StorageKeeperSandbox/Developer',
+          ),
+          onSubmitted: (value) => Navigator.of(dialogContext).pop(value),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () =>
+                Navigator.of(dialogContext).pop(pathController.text),
+            child: const Text('Add'),
+          ),
+        ],
+      ),
+    );
+    pathController.dispose();
+    if (submitted != null && submitted.trim().isNotEmpty) {
+      await controller.addFolderPath(submitted);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: controller,
+      builder: (context, _) {
+        final folders = controller.scanFolders;
+        return AppCard(
+          title: 'Development Folders & Project Hibernation',
+          subtitle:
+              'Choose development folders to enable the optional Project '
+              'Hibernation module in Storage.',
+          trailing: Wrap(
+            spacing: AppSpacing.sm,
+            children: [
+              OutlinedButton.icon(
+                onPressed: controller.isScanning
+                    ? null
+                    : () => _showAddPathDialog(context),
+                icon: const Icon(Icons.edit_outlined, size: 16),
+                label: const Text('Add path'),
+              ),
+              FilledButton.tonalIcon(
+                onPressed: controller.isScanning
+                    ? null
+                    : controller.addFolderFromPicker,
+                icon: const Icon(Icons.create_new_folder_outlined, size: 16),
+                label: const Text('Choose folder'),
+              ),
+            ],
+          ),
+          child: folders.isEmpty
+              ? const Text(
+                  'No development folders selected. Project Hibernation stays '
+                  'hidden until you choose at least one folder.',
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (final folder in folders)
+                      ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(Icons.folder_outlined, size: 18),
+                        title: Text(folder),
+                        trailing: IconButton(
+                          tooltip: 'Remove folder',
+                          onPressed: controller.isScanning
+                              ? null
+                              : () => controller.removeFolder(folder),
+                          icon: const Icon(Icons.close, size: 18),
+                        ),
+                      ),
+                  ],
+                ),
+        );
+      },
     );
   }
 }

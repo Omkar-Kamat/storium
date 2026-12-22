@@ -180,10 +180,81 @@ class _FakeCacheService implements DeveloperCacheService {
   @override
   Future<TrashUndoResult> undoLastTrash() async =>
       const TrashUndoResult.nothingToUndo();
+
+  @override
+  List<HibernationProjectSummary> buildProjectSummaries({
+    required List<GitRepoInfo> repos,
+    required List<ProjectArtifact> artifacts,
+    List<HibernatedProjectRecord> hibernatedRecords =
+        const <HibernatedProjectRecord>[],
+  }) {
+    return repos
+        .map(
+          (repo) => HibernationProjectSummary(
+            repo: repo,
+            artifacts: artifacts.where((a) => a.repoPath == repo.path).toList(),
+            lastActivity: repo.lastCommitDate,
+            totalSizeBytes: repo.sizeBytes,
+            recoverableBytes: artifacts
+                .where((a) => a.repoPath == repo.path)
+                .fold<int>(0, (sum, a) => sum + a.sizeBytes),
+            hasUncommittedChanges: repo.hasUncommittedChanges,
+            gitStatusWarnings: repo.uncommittedCount > 0
+                ? <String>['${repo.uncommittedCount} uncommitted changes']
+                : const <String>[],
+            restorationCommands: const <RestorationCommand>[
+              RestorationCommand(
+                id: 'flutter_build_debug',
+                displayCommand: 'flutter build linux --debug',
+                description: 'Rebuilds Flutter Linux debug output.',
+                executable: 'flutter',
+                args: <String>['build', 'linux', '--debug'],
+              ),
+            ],
+          ),
+        )
+        .toList();
+  }
+
+  @override
+  Future<DeveloperCleanResult> hibernateProjects(
+    List<HibernationProjectSummary> projects, {
+    bool confirmedUncommitted = false,
+  }) async {
+    return const DeveloperCleanResult(
+      cleanedCount: 1,
+      freedBytes: 2000000,
+      trashedEntries: [],
+      failures: [],
+      retentionDaysUsed: 7,
+    );
+  }
+
+  @override
+  Future<List<HibernatedProjectRecord>> loadHibernatedProjects() async =>
+      const <HibernatedProjectRecord>[];
+
+  @override
+  Future<void> dismissHibernatedProject(String repoPath) async {}
+
+  @override
+  Future<RestorationRunResult> runRestorationCommand(
+    String projectPath,
+    RestorationCommand command,
+  ) async {
+    return RestorationRunResult(
+      projectPath: projectPath,
+      command: command,
+      exitCode: 0,
+      stdout: 'Done',
+      stderr: '',
+    );
+  }
 }
 
 void main() {
-  testWidgets('Cache & Build Cleaner tab shows artifacts, rebuild commands, dry run, and Docker preview',
+  testWidgets(
+      'Project Hibernation tab shows project summaries, global caches, and Docker preview',
       (tester) async {
     tester.view.physicalSize = const Size(1280, 900);
     tester.view.devicePixelRatio = 1.0;
@@ -207,20 +278,14 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Cache & Build Cleaner'));
+    await tester.tap(find.text('Project Hibernation'));
     await tester.pumpAndSettle();
 
-    expect(find.textContaining('stale-app / build'), findsOneWidget);
-    expect(find.textContaining('flutter build linux --debug'), findsOneWidget);
+    expect(find.text('stale-app'), findsOneWidget);
+    expect(find.text('Flutter / Dart'), findsOneWidget);
+    expect(find.textContaining('Recoverable:'), findsOneWidget);
+    expect(find.textContaining('hibernation is not a backup'), findsOneWidget);
     expect(find.textContaining('npm cache'), findsOneWidget);
-
-    // Dry Run dialog
-    await tester.tap(find.text('Dry Run'));
-    await tester.pumpAndSettle();
-    expect(find.textContaining('Dry Run: Projects untouched in 90 days'),
-        findsOneWidget);
-    await tester.tap(find.text('Close'));
-    await tester.pumpAndSettle();
 
     // Enable Docker inspection
     await tester.scrollUntilVisible(find.byType(Switch), 300);

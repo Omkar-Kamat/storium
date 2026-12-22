@@ -11,6 +11,9 @@ import '../../../core/widgets/app_toast.dart';
 import '../../../core/widgets/empty_state.dart';
 import '../../../core/widgets/stat_row.dart';
 import '../../dashboard/domain/storage_category.dart';
+import '../../developer/ui/developer_cache_controller.dart';
+import '../../developer/ui/developer_controller.dart';
+import '../../developer/ui/project_hibernation_view.dart';
 import '../domain/storage_explorer_models.dart';
 import 'explorer_preview_panel.dart';
 import 'recovery_controller.dart';
@@ -35,6 +38,9 @@ enum StorageViewMode {
 
   /// V2 Recovery center (active items, batch restore, history, permanent clear).
   recovery,
+
+  /// Optional Project Hibernation module (shown when dev folders are chosen).
+  hibernation,
 }
 
 /// Unified V2 Storage Explorer: drive category overview, folder/file drill-down,
@@ -47,6 +53,10 @@ class StorageExplorerPage extends StatefulWidget {
     this.smartCleanupController,
     this.timelineController,
     this.recoveryController,
+    this.developerController,
+    this.hibernationController,
+    this.showHibernation = false,
+    this.onManageDevFolders,
     this.initialViewMode = StorageViewMode.explorer,
     this.onRefreshStorage,
     this.onOpenCleanupTools,
@@ -64,6 +74,18 @@ class StorageExplorerPage extends StatefulWidget {
 
   /// Optional controller for the V2 Recovery center.
   final RecoveryController? recoveryController;
+
+  /// Optional developer controller providing chosen development folders & repos.
+  final DeveloperController? developerController;
+
+  /// Optional controller for Project Hibernation.
+  final DeveloperCacheController? hibernationController;
+
+  /// Whether to surface the optional Project Hibernation module.
+  final bool showHibernation;
+
+  /// Optional callback to open development folder settings.
+  final VoidCallback? onManageDevFolders;
 
   /// Initial view mode when opening the Storage destination.
   final StorageViewMode initialViewMode;
@@ -87,6 +109,26 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
   Timer? _searchDebounce;
   late StorageViewMode _viewMode;
 
+  bool get _hasHibernationModule =>
+      widget.hibernationController != null &&
+      widget.developerController != null &&
+      (widget.showHibernation ||
+          widget.developerController!.scanFolders.isNotEmpty);
+
+  Future<void> _loadHibernationData({bool forceRescan = false}) async {
+    final dev = widget.developerController;
+    final hib = widget.hibernationController;
+    if (dev == null || hib == null) {
+      return;
+    }
+    await dev.initialize();
+    await hib.initialize();
+    if (forceRescan || (dev.allRepositories.isEmpty && dev.scanFolders.isNotEmpty)) {
+      await dev.scan();
+    }
+    await hib.scanAll(dev.allRepositories);
+  }
+
   @override
   void initState() {
     super.initState();
@@ -101,6 +143,9 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
     } else if (_viewMode == StorageViewMode.smartCleanup &&
         widget.smartCleanupController != null) {
       unawaited(widget.smartCleanupController!.load());
+    } else if (_viewMode == StorageViewMode.hibernation &&
+        _hasHibernationModule) {
+      unawaited(_loadHibernationData());
     }
   }
 
@@ -115,6 +160,9 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
     }
     if (requested == StorageViewMode.recovery &&
         widget.recoveryController == null) {
+      return StorageViewMode.explorer;
+    }
+    if (requested == StorageViewMode.hibernation && !_hasHibernationModule) {
       return StorageViewMode.explorer;
     }
     return requested;
@@ -157,6 +205,10 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
       await widget.recoveryController!.load();
       return;
     }
+    if (_viewMode == StorageViewMode.hibernation && _hasHibernationModule) {
+      await _loadHibernationData(forceRescan: true);
+      return;
+    }
     if (widget.onRefreshStorage != null) {
       await widget.onRefreshStorage!();
     }
@@ -184,6 +236,8 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
     } else if (mode == StorageViewMode.recovery &&
         widget.recoveryController != null) {
       unawaited(widget.recoveryController!.load());
+    } else if (mode == StorageViewMode.hibernation && _hasHibernationModule) {
+      unawaited(_loadHibernationData());
     }
   }
 
@@ -397,6 +451,23 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
                           controller: widget.recoveryController!,
                         ),
                       )
+                    else if (_viewMode == StorageViewMode.hibernation &&
+                        _hasHibernationModule)
+                      Expanded(
+                        child: ListenableBuilder(
+                          listenable: widget.developerController!,
+                          builder: (context, _) => SingleChildScrollView(
+                            child: ProjectHibernationView(
+                              controller: widget.hibernationController!,
+                              repositories:
+                                  widget.developerController!.allRepositories,
+                              onRescan: () =>
+                                  _loadHibernationData(forceRescan: true),
+                              onManageFolders: widget.onManageDevFolders,
+                            ),
+                          ),
+                        ),
+                      )
                     else ...[
                       if (snapshot != null) ...[
                         _buildSummaryStrip(snapshot),
@@ -494,7 +565,8 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
         ),
         if (widget.smartCleanupController != null ||
             widget.timelineController != null ||
-            widget.recoveryController != null) ...[
+            widget.recoveryController != null ||
+            _hasHibernationModule) ...[
           SegmentedButton<StorageViewMode>(
             segments: <ButtonSegment<StorageViewMode>>[
               const ButtonSegment<StorageViewMode>(
@@ -519,6 +591,12 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
                   value: StorageViewMode.recovery,
                   icon: Icon(Icons.restore_from_trash_outlined, size: 16),
                   label: Text('Recovery'),
+                ),
+              if (_hasHibernationModule)
+                const ButtonSegment<StorageViewMode>(
+                  value: StorageViewMode.hibernation,
+                  icon: Icon(Icons.bedtime_outlined, size: 16),
+                  label: Text('Hibernation'),
                 ),
             ],
             selected: <StorageViewMode>{_viewMode},
