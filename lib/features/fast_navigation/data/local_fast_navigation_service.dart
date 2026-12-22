@@ -1,4 +1,5 @@
 import 'package:storage_keeper/core/database/models/scan_cache_entry.dart';
+import 'package:storage_keeper/core/database/repositories/favourite_folders_repository.dart';
 import 'package:storage_keeper/core/database/repositories/scan_cache_repository.dart';
 import 'package:storage_keeper/core/utils/byte_formatter.dart';
 import 'package:storage_keeper/features/dashboard/domain/attention_feed_engine.dart';
@@ -7,11 +8,13 @@ import 'package:storage_keeper/features/fast_navigation/domain/fast_navigation_m
 import 'package:storage_keeper/features/fast_navigation/domain/fast_navigation_service.dart';
 
 /// Local-only [FastNavigationService] indexing actions, screens, settings,
-/// recommendations, and cached files/folders without any network calls.
+/// recommendations, favourite folders, and cached files/folders without any
+/// network calls.
 class LocalFastNavigationService implements FastNavigationService {
   /// Creates a [LocalFastNavigationService].
   LocalFastNavigationService({
     this.scanCacheRepository,
+    this.favouriteFoldersRepository,
     this.attentionFeedEngine,
     this.recommendationsLoader,
     this.maxFileResults = 12,
@@ -20,6 +23,9 @@ class LocalFastNavigationService implements FastNavigationService {
 
   /// Local SQLite scan cache used for fast file and folder search.
   final ScanCacheRepository? scanCacheRepository;
+
+  /// Optional repository of user favourite folders with numbered shortcuts.
+  final FavouriteFoldersRepository? favouriteFoldersRepository;
 
   /// Optional Attention Feed engine used when [recommendationsLoader] is omitted.
   final AttentionFeedEngine? attentionFeedEngine;
@@ -51,9 +57,11 @@ class LocalFastNavigationService implements FastNavigationService {
       includeHibernation: includeHibernation,
     );
     final settings = _buildSettings(includeLabs: includeLabs);
+    final favourites = await _loadFavourites();
     final recommendations = await _loadRecommendations();
 
     final allItems = <FastNavigationItem>[
+      ...favourites,
       ...actions,
       ...screens,
       ...settings,
@@ -319,6 +327,21 @@ class LocalFastNavigationService implements FastNavigationService {
         keywords: <String>['preferences', 'options', 'config'],
         screenTarget: FastNavigationScreenTarget.settings,
       ),
+      const FastNavigationItem(
+        id: 'screen:places',
+        title: 'Places (Favourites & Protected)',
+        subtitle: 'Manage favourite filing folders and protected locations',
+        category: FastNavigationCategory.screen,
+        icon: FastNavigationIcon.favourite,
+        keywords: <String>[
+          'places',
+          'favourites',
+          'favorites',
+          'protected',
+          'never touch',
+        ],
+        screenTarget: FastNavigationScreenTarget.places,
+      ),
       if (includeLabs)
         const FastNavigationItem(
           id: 'screen:labs',
@@ -381,6 +404,21 @@ class LocalFastNavigationService implements FastNavigationService {
         settingsSection: SettingsSection.learnedPreferences,
       ),
       const FastNavigationItem(
+        id: 'setting:places',
+        title: 'Places (Favourites & Protected Locations)',
+        subtitle: 'Settings · Manage filing target favourites and protected folders',
+        category: FastNavigationCategory.setting,
+        icon: FastNavigationIcon.favourite,
+        keywords: <String>[
+          'places',
+          'favourites',
+          'favorites',
+          'protected',
+          'never touch',
+        ],
+        settingsSection: SettingsSection.places,
+      ),
+      const FastNavigationItem(
         id: 'setting:development_folders',
         title: 'Development Folders',
         subtitle: 'Settings · Choose project folders for Project Hibernation',
@@ -400,6 +438,44 @@ class LocalFastNavigationService implements FastNavigationService {
           settingsSection: SettingsSection.labs,
         ),
     ];
+  }
+
+  Future<List<FastNavigationItem>> _loadFavourites() async {
+    final repo = favouriteFoldersRepository;
+    if (repo == null) {
+      return const <FastNavigationItem>[];
+    }
+    try {
+      final entries = await repo.getAll();
+      final items = <FastNavigationItem>[];
+      for (var i = 0; i < entries.length; i++) {
+        final entry = entries[i];
+        final shortcutNumber = i < 9 ? i + 1 : null;
+        items.add(
+          FastNavigationItem(
+            id: 'fav:${entry.path}',
+            title: entry.label,
+            subtitle: entry.path,
+            category: FastNavigationCategory.favourite,
+            icon: FastNavigationIcon.favourite,
+            shortcutNumber: shortcutNumber,
+            shortcutHint: shortcutNumber != null ? 'Alt+$shortcutNumber' : null,
+            keywords: <String>[
+              'favourite',
+              'favorite',
+              'place',
+              'target',
+              entry.label,
+              entry.path,
+            ],
+            path: entry.path,
+          ),
+        );
+      }
+      return items;
+    } catch (_) {
+      return const <FastNavigationItem>[];
+    }
   }
 
   Future<List<FastNavigationItem>> _loadRecommendations() async {
@@ -535,6 +611,7 @@ class LocalFastNavigationService implements FastNavigationService {
     // Slight priority boost for actions, screens, settings, recommendations.
     score += switch (item.category) {
       FastNavigationCategory.action => 12,
+      FastNavigationCategory.favourite => 11,
       FastNavigationCategory.screen => 10,
       FastNavigationCategory.setting => 8,
       FastNavigationCategory.recommendation => 6,

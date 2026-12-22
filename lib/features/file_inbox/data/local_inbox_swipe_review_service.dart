@@ -6,9 +6,11 @@ import '../../../core/database/models/favourite_folder_entry.dart';
 import '../../../core/database/models/inbox_item_entry.dart';
 import '../../../core/database/repositories/favourite_folders_repository.dart';
 import '../../../core/database/repositories/inbox_items_repository.dart';
+import '../../../core/database/repositories/protected_locations_repository.dart';
 import '../../../core/database/repositories/reviewed_markers_repository.dart';
 import '../../../core/services/learned_filing_preferences_models.dart';
 import '../../../core/services/learned_filing_preferences_service.dart';
+import '../../../core/services/protected_location_checker.dart';
 import '../../../core/services/safe_file_mover.dart';
 import '../../../core/services/settings_service.dart';
 import '../domain/file_inbox_models.dart';
@@ -28,6 +30,7 @@ class LocalInboxSwipeReviewService implements InboxSwipeReviewService {
     required this.reviewedMarkersRepository,
     required this.safeFileMover,
     required this.settingsService,
+    this.protectedLocationsRepository,
     this.learnedFilingPreferencesService,
     DateTime Function()? clock,
   }) : _clock = clock ?? DateTime.now;
@@ -80,6 +83,9 @@ class LocalInboxSwipeReviewService implements InboxSwipeReviewService {
 
   /// Settings service for persisting resumable session state.
   final SettingsService settingsService;
+
+  /// Optional repository of user-protected locations.
+  final ProtectedLocationsRepository? protectedLocationsRepository;
 
   /// Optional learned filing preferences service for recording habits & suggestions.
   final LearnedFilingPreferencesService? learnedFilingPreferencesService;
@@ -175,8 +181,20 @@ class LocalInboxSwipeReviewService implements InboxSwipeReviewService {
   }) async {
     final moved = <InboxFiledRecord>[];
     final failures = <String>[];
+    final checker = await ProtectedLocationChecker.load(
+      protectedLocationsRepository,
+      settingsService: settingsService,
+    );
 
     for (final item in items) {
+      final protectedMatch = checker.check(
+        item.path,
+        operation: ProtectedOperation.filing,
+      );
+      if (protectedMatch != null) {
+        failures.add('${item.name}: ${protectedMatch.reason}');
+        continue;
+      }
       try {
         final moveRecord = await safeFileMover.moveFile(
           sourcePath: item.path,

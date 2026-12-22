@@ -3,6 +3,8 @@ import 'dart:io';
 import 'dart:isolate';
 
 import '../../../core/database/models/trash_index_entry.dart';
+import '../../../core/database/repositories/protected_locations_repository.dart';
+import '../../../core/services/protected_location_checker.dart';
 import '../../../core/services/safe_trash_service.dart';
 import '../../../core/services/settings_service.dart';
 import '../../dashboard/domain/file_categorizer.dart';
@@ -18,6 +20,7 @@ class LocalFileFinderService implements FileFinderService {
   LocalFileFinderService({
     required this.safeTrashService,
     this.settingsService,
+    this.protectedLocationsRepository,
   });
 
   /// Safe Trash service used to move and restore files recoverably.
@@ -25,6 +28,9 @@ class LocalFileFinderService implements FileFinderService {
 
   /// Optional settings service used to read the configured scan root path.
   final SettingsService? settingsService;
+
+  /// Optional repository of user-protected locations.
+  final ProtectedLocationsRepository? protectedLocationsRepository;
 
   static const int _maxImagePreviewBytes = 5 * 1024 * 1024;
   static const int _maxTextPreviewBytes = 8 * 1024;
@@ -94,12 +100,18 @@ class LocalFileFinderService implements FileFinderService {
   Future<FileFinderScanResult> scanFiles({String? rootPath}) async {
     final resolvedRoot = await _resolveRootPath(rootPath);
     final holdingPath = await safeTrashService.holdingDirectoryPath;
+    final checker = await ProtectedLocationChecker.load(
+      protectedLocationsRepository,
+      settingsService: settingsService,
+    );
+    final userProtectedPaths = checker.userProtectedPaths;
     final now = DateTime.now().toUtc();
 
     return Isolate.run(
       () => _scanDirectoryInIsolate(
         rootPath: resolvedRoot,
         holdingPath: holdingPath,
+        userProtectedPaths: userProtectedPaths,
         nowUtc: now,
       ),
     );
@@ -198,8 +210,24 @@ class LocalFileFinderService implements FileFinderService {
     final movedEntries = <TrashIndexEntry>[];
     final failures = <CleanupFailure>[];
     var recoveredBytes = 0;
+    final checker = await ProtectedLocationChecker.load(
+      protectedLocationsRepository,
+      settingsService: settingsService,
+    );
 
     for (final item in items) {
+      final protectedMatch = checker.check(
+        item.path,
+      );
+      if (protectedMatch != null) {
+        failures.add(
+          CleanupFailure(
+            path: item.path,
+            reason: protectedMatch.reason,
+          ),
+        );
+        continue;
+      }
       try {
         final entry = await safeTrashService.moveToHolding(item.path);
         movedEntries.add(entry);
@@ -263,8 +291,10 @@ class LocalFileFinderService implements FileFinderService {
   static FileFinderScanResult _scanDirectoryInIsolate({
     required String rootPath,
     required String holdingPath,
+    required List<String> userProtectedPaths,
     required DateTime nowUtc,
   }) {
+    final checker = ProtectedLocationChecker(userProtectedPaths);
     final rootDir = Directory(rootPath);
     if (!rootDir.existsSync()) {
       return FileFinderScanResult(
@@ -283,7 +313,11 @@ class LocalFileFinderService implements FileFinderService {
     while (stack.isNotEmpty) {
       final currentDir = stack.removeLast();
       final currentPath = _normalizePath(currentDir.path);
-      if (_shouldSkipDirectory(currentPath, normalizedHolding)) {
+      if (_shouldSkipDirectory(currentPath, normalizedHolding) ||
+          checker.isProtected(
+            currentPath,
+            operation: ProtectedOperation.scan,
+          )) {
         continue;
       }
 
@@ -321,6 +355,9 @@ class LocalFileFinderService implements FileFinderService {
         }
 
         final path = file.path;
+        if (checker.isProtected(path)) {
+          continue;
+        }
         final name = _basename(path);
         final folder = file.parent.path;
         final extension = _extractExtension(name);

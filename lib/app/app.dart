@@ -26,6 +26,7 @@ import 'package:storage_keeper/features/media_review/ui/downloads_inbox_controll
 import 'package:storage_keeper/features/media_review/ui/folder_targets_controller.dart';
 import 'package:storage_keeper/features/media_review/ui/media_library_controller.dart';
 import 'package:storage_keeper/features/media_review/ui/smart_sessions_controller.dart';
+import 'package:storage_keeper/features/places/ui/places_controller.dart';
 import 'package:storage_keeper/features/settings/ui/settings_controller.dart';
 import 'package:storage_keeper/features/storage/ui/recovery_controller.dart';
 import 'package:storage_keeper/features/storage/ui/smart_cleanup_controller.dart';
@@ -73,6 +74,7 @@ class StorageKeeperApp extends StatelessWidget {
     this.developerCacheController,
     this.dependencyManagerController,
     this.settingsController,
+    this.placesController,
     this.trayService,
     this.fastNavigationService,
     super.key,
@@ -186,6 +188,9 @@ class StorageKeeperApp extends StatelessWidget {
   /// Optional controller wired to the Settings screen.
   final SettingsController? settingsController;
 
+  /// Optional controller wired to the Places screen.
+  final PlacesController? placesController;
+
   /// Optional desktop system tray & window bridge.
   final SystemTrayService? trayService;
 
@@ -236,6 +241,7 @@ class StorageKeeperApp extends StatelessWidget {
         developerCacheController: developerCacheController,
         dependencyManagerController: dependencyManagerController,
         settingsController: settingsController,
+        placesController: placesController,
         trayService: trayService,
         fastNavigationService: fastNavigationService,
       ),

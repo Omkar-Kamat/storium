@@ -3,6 +3,8 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:storage_keeper/core/database/models/trash_index_entry.dart';
+import 'package:storage_keeper/core/database/repositories/protected_locations_repository.dart';
+import 'package:storage_keeper/core/services/protected_location_checker.dart';
 import 'package:storage_keeper/core/services/safe_trash_service.dart';
 import 'package:storage_keeper/core/services/settings_service.dart';
 
@@ -17,6 +19,7 @@ class LocalDuplicateService implements DuplicateService {
   LocalDuplicateService({
     required this.safeTrashService,
     this.settingsService,
+    this.protectedLocationsRepository,
   });
 
   /// Safe Trash service used for recoverable duplicate removal and undo.
@@ -24,6 +27,9 @@ class LocalDuplicateService implements DuplicateService {
 
   /// Optional settings service used to resolve the configured scan root.
   final SettingsService? settingsService;
+
+  /// Optional repository of user-protected locations.
+  final ProtectedLocationsRepository? protectedLocationsRepository;
 
   static const Set<String> _imageExtensions = <String>{
     '.png',
@@ -43,8 +49,17 @@ class LocalDuplicateService implements DuplicateService {
     int similarityPercent = 92,
   }) async {
     final resolvedRoot = await _resolveRootPath(rootPath);
+    final checker = await ProtectedLocationChecker.load(
+      protectedLocationsRepository,
+      settingsService: settingsService,
+    );
+    final userProtectedPaths = checker.userProtectedPaths;
     return Isolate.run(
-      () => _runScanInIsolate(resolvedRoot, similarityPercent),
+      () => _runScanInIsolate(
+        resolvedRoot,
+        similarityPercent,
+        userProtectedPaths,
+      ),
     );
   }
 
@@ -95,8 +110,21 @@ class LocalDuplicateService implements DuplicateService {
     final movedEntries = <TrashIndexEntry>[];
     final failures = <CleanupFailure>[];
     var recoveredBytes = 0;
+    final checker = await ProtectedLocationChecker.load(
+      protectedLocationsRepository,
+      settingsService: settingsService,
+    );
 
     for (final path in paths) {
+      final protectedMatch = checker.check(
+        path,
+      );
+      if (protectedMatch != null) {
+        failures.add(
+          CleanupFailure(path: path, reason: protectedMatch.reason),
+        );
+        continue;
+      }
       try {
         final entry = await safeTrashService.moveToHolding(path);
         movedEntries.add(entry);
@@ -155,8 +183,10 @@ class LocalDuplicateService implements DuplicateService {
   static Future<DuplicateScanResult> _runScanInIsolate(
     String rootPath,
     int similarityPercent,
+    List<String> userProtectedPaths,
   ) async {
     final stopwatch = Stopwatch()..start();
+    final checker = ProtectedLocationChecker(userProtectedPaths);
     final rootDir = Directory(rootPath);
     if (!await rootDir.exists()) {
       stopwatch.stop();
@@ -180,7 +210,10 @@ class LocalDuplicateService implements DuplicateService {
 
     while (dirQueue.isNotEmpty) {
       final currentDir = dirQueue.removeLast();
-      if (_shouldSkipPath(currentDir.path)) {
+      if (_shouldSkipPath(currentDir.path) ||
+          checker.isProtected(
+            currentDir.path,
+          )) {
         continue;
       }
       List<FileSystemEntity> entities;
@@ -190,7 +223,10 @@ class LocalDuplicateService implements DuplicateService {
         continue;
       }
       for (final entity in entities) {
-        if (_shouldSkipPath(entity.path)) {
+        if (_shouldSkipPath(entity.path) ||
+            checker.isProtected(
+              entity.path,
+            )) {
           continue;
         }
         if (entity is Directory) {

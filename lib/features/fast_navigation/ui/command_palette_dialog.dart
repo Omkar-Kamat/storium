@@ -152,6 +152,32 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
     Navigator.of(context).pop(item);
   }
 
+  void _activateFavouriteShortcut(int number) {
+    if (_didActivate) {
+      return;
+    }
+    for (final item in _items) {
+      if (item.category == FastNavigationCategory.favourite &&
+          item.shortcutNumber == number) {
+        _didActivate = true;
+        Navigator.of(context).pop(item);
+        return;
+      }
+    }
+  }
+
+  static const List<LogicalKeyboardKey> _digitKeys = <LogicalKeyboardKey>[
+    LogicalKeyboardKey.digit1,
+    LogicalKeyboardKey.digit2,
+    LogicalKeyboardKey.digit3,
+    LogicalKeyboardKey.digit4,
+    LogicalKeyboardKey.digit5,
+    LogicalKeyboardKey.digit6,
+    LogicalKeyboardKey.digit7,
+    LogicalKeyboardKey.digit8,
+    LogicalKeyboardKey.digit9,
+  ];
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -183,6 +209,12 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
                 _activateSelected,
             const SingleActivator(LogicalKeyboardKey.escape): () =>
                 Navigator.of(context).pop(),
+            for (var i = 0; i < _digitKeys.length; i++) ...<ShortcutActivator, VoidCallback>{
+              SingleActivator(_digitKeys[i], alt: true): () =>
+                  _activateFavouriteShortcut(i + 1),
+              SingleActivator(_digitKeys[i], control: true): () =>
+                  _activateFavouriteShortcut(i + 1),
+            },
           },
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -433,6 +465,25 @@ class _CommandPaletteRow extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: AppSpacing.sm),
+              if (item.shortcutNumber != null) ...[
+                Container(
+                  width: 24,
+                  height: 24,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: colorScheme.primaryContainer,
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    '${item.shortcutNumber}',
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: colorScheme.onPrimaryContainer,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: AppSpacing.xs),
+              ],
               Container(
                 padding: const EdgeInsets.symmetric(
                   horizontal: AppSpacing.sm,
@@ -473,6 +524,7 @@ class _CommandPaletteRow extends StatelessWidget {
       FastNavigationIcon.timeline => Icons.timeline_outlined,
       FastNavigationIcon.autoCare => Icons.auto_awesome_outlined,
       FastNavigationIcon.labs => Icons.science_outlined,
+      FastNavigationIcon.favourite => Icons.star_outline_rounded,
     };
   }
 }

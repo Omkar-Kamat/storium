@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:storage_keeper/app/shell/app_shell.dart';
 import 'package:storage_keeper/app/shell/v2_destination.dart';
+import 'package:storage_keeper/core/database/database.dart';
 import 'package:storage_keeper/features/fast_navigation/data/local_fast_navigation_service.dart';
 import 'package:storage_keeper/features/fast_navigation/domain/fast_navigation_models.dart';
 import 'package:storage_keeper/features/fast_navigation/ui/command_palette_dialog.dart';
@@ -189,6 +190,71 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Settings'), findsWidgets);
+    });
+
+    testWidgets('shows favourite folders with numbered shortcuts and activates via Alt+1', (
+      tester,
+    ) async {
+      final db = AppDatabase.openInMemory();
+      addTearDown(db.close);
+      final favRepo = SqliteFavouriteFoldersRepository(db);
+      await favRepo.upsert(
+        FavouriteFolderEntry(
+          path: '/home/tester/Invoices',
+          label: 'Invoices',
+          createdAt: DateTime.utc(2026, 12, 22),
+        ),
+      );
+      await favRepo.upsert(
+        FavouriteFolderEntry(
+          path: '/home/tester/Photos',
+          label: 'Photos',
+          sortOrder: 1,
+          createdAt: DateTime.utc(2026, 12, 22),
+        ),
+      );
+
+      FastNavigationItem? selected;
+      final service = LocalFastNavigationService(
+        favouriteFoldersRepository: favRepo,
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => ElevatedButton(
+                onPressed: () async {
+                  selected = await showCommandPaletteDialog(
+                    context: context,
+                    service: service,
+                    isV2Navigation: true,
+                    includeLabs: false,
+                    includeHibernation: false,
+                  );
+                },
+                child: const Text('Open'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Invoices'), findsOneWidget);
+      expect(find.text('1'), findsOneWidget);
+      expect(find.text('Alt+1'), findsOneWidget);
+      expect(find.text('2'), findsOneWidget);
+
+      // Press Alt+1 to jump straight to Invoices.
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.digit1);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+      await tester.pumpAndSettle();
+
+      expect(selected?.id, 'fav:/home/tester/Invoices');
     });
   });
 }

@@ -63,6 +63,8 @@ import 'package:storage_keeper/features/media_review/ui/downloads_inbox_controll
 import 'package:storage_keeper/features/media_review/ui/folder_targets_controller.dart';
 import 'package:storage_keeper/features/media_review/ui/media_library_controller.dart';
 import 'package:storage_keeper/features/media_review/ui/smart_sessions_controller.dart';
+import 'package:storage_keeper/features/places/data/local_places_service.dart';
+import 'package:storage_keeper/features/places/ui/places_controller.dart';
 import 'package:storage_keeper/features/settings/ui/settings_controller.dart';
 import 'package:storage_keeper/features/storage/data/local_smart_cleanup_service.dart';
 import 'package:storage_keeper/features/storage/data/local_storage_explorer_service.dart';
@@ -179,6 +181,8 @@ Future<void> _bootApp() async {
 
   final cleanupService = LocalCleanupService(
     safeTrashService: safeTrashService,
+    protectedLocationsRepository: protectedLocationsRepository,
+    settingsService: settingsService,
   );
   final cleanupController = CleanupController(cleanupService: cleanupService);
 
@@ -231,6 +235,7 @@ Future<void> _bootApp() async {
   final fileFinderService = LocalFileFinderService(
     safeTrashService: safeTrashService,
     settingsService: settingsService,
+    protectedLocationsRepository: protectedLocationsRepository,
   );
   final fileFinderController = FileFinderController(
     service: fileFinderService,
@@ -239,6 +244,7 @@ Future<void> _bootApp() async {
   final duplicateService = LocalDuplicateService(
     safeTrashService: safeTrashService,
     settingsService: settingsService,
+    protectedLocationsRepository: protectedLocationsRepository,
   );
   final duplicateController = DuplicateController(
     service: duplicateService,
@@ -260,6 +266,7 @@ Future<void> _bootApp() async {
     settingsService: settingsService,
     actionLogRepository: actionLogRepository,
     mediaIndexRepository: mediaIndexRepository,
+    protectedLocationsRepository: protectedLocationsRepository,
     mediaIndexService: mediaIndexService,
   );
   final folderTargetsController = FolderTargetsController(
@@ -277,6 +284,8 @@ Future<void> _bootApp() async {
     rulesRepository: rulesRepository,
     actionLogRepository: actionLogRepository,
     safeTrashService: safeTrashService,
+    protectedLocationsRepository: protectedLocationsRepository,
+    settingsService: settingsService,
     fileMover: fileMover,
   );
   final automationController = AutomationController(
@@ -445,13 +454,20 @@ Future<void> _bootApp() async {
         syncSystemdAutoCareUnit(enabled: enabled),
   );
   final autoCareController = AutoCareController(service: autoCareService);
+  final favouriteFoldersRepository = SqliteFavouriteFoldersRepository(database);
+  final placesService = LocalPlacesService(
+    favouriteFoldersRepository: favouriteFoldersRepository,
+    protectedLocationsRepository: protectedLocationsRepository,
+  );
+  final placesController = PlacesController(placesService);
   final inboxSwipeReviewService = LocalInboxSwipeReviewService(
     fileInboxService: fileInboxService,
-    favouriteFoldersRepository: SqliteFavouriteFoldersRepository(database),
+    favouriteFoldersRepository: favouriteFoldersRepository,
     inboxItemsRepository: inboxItemsRepository,
     reviewedMarkersRepository: reviewedMarkersRepository,
     safeFileMover: fileMover,
     settingsService: settingsService,
+    protectedLocationsRepository: protectedLocationsRepository,
     learnedFilingPreferencesService: learnedFilingPreferencesService,
   );
 
@@ -484,6 +500,7 @@ Future<void> _bootApp() async {
 
   final fastNavigationService = LocalFastNavigationService(
     scanCacheRepository: scanCacheRepository,
+    favouriteFoldersRepository: favouriteFoldersRepository,
     attentionFeedEngine: attentionFeedEngine,
     recommendationsLoader: () async => homeController.feedItems.isNotEmpty
         ? homeController.feedItems
@@ -527,6 +544,7 @@ Future<void> _bootApp() async {
       developerCacheController: developerCacheController,
       dependencyManagerController: dependencyManagerController,
       settingsController: settingsController,
+      placesController: placesController,
       trayService: trayService,
       fastNavigationService: fastNavigationService,
     ),

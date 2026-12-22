@@ -18,6 +18,7 @@ class SettingsPage extends StatefulWidget {
     this.controller,
     this.autoCareController,
     this.developerController,
+    this.onOpenPlaces,
     this.onOpenLabs,
     this.initialSection,
     super.key,
@@ -31,6 +32,9 @@ class SettingsPage extends StatefulWidget {
 
   /// Optional controller for choosing development folders (enables Project Hibernation).
   final DeveloperController? developerController;
+
+  /// Optional callback to open the Places screen (favourites & protected locations).
+  final VoidCallback? onOpenPlaces;
 
   /// Optional callback to open the hidden Labs area.
   final VoidCallback? onOpenLabs;
@@ -298,6 +302,13 @@ class _SettingsPageState extends State<SettingsPage> {
                   child: LearnedPreferencesCard(controller: controller),
                 ),
               ],
+              if (widget.onOpenPlaces != null) ...[
+                const SizedBox(height: AppSpacing.lg),
+                KeyedSubtree(
+                  key: _sectionKeys[SettingsSection.places],
+                  child: _buildPlacesCard(widget.onOpenPlaces!),
+                ),
+              ],
               if (widget.developerController != null) ...[
                 const SizedBox(height: AppSpacing.lg),
                 KeyedSubtree(
@@ -318,6 +329,22 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
         );
       },
+    );
+  }
+
+  Widget _buildPlacesCard(VoidCallback onOpenPlaces) {
+    return AppCard(
+      title: 'Places',
+      subtitle:
+          'Manage favourite filing folders (1–9 shortcuts) and protected locations that every feature respects.',
+      trailing: FilledButton.tonalIcon(
+        onPressed: onOpenPlaces,
+        icon: const Icon(Icons.place_outlined, size: 18),
+        label: const Text('Manage places'),
+      ),
+      child: const Text(
+        'Favourites appear as filing targets and in the Ctrl+K palette. Protected locations and sensible defaults (system folders, hidden configuration, source code) are never cleaned or moved automatically.',
+      ),
     );
   }
 

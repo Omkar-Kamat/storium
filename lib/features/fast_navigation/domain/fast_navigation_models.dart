@@ -14,6 +14,9 @@ enum FastNavigationCategory {
   /// Active recommendation from the local Attention Feed.
   recommendation(label: 'Recommendations'),
 
+  /// User's favourite folders with numbered shortcuts.
+  favourite(label: 'Favourites'),
+
   /// Local folder discovered in scanned storage.
   folder(label: 'Folders'),
 
@@ -82,6 +85,9 @@ enum FastNavigationScreenTarget {
   /// Settings screen.
   settings,
 
+  /// Places screen (favourite folders and protected locations).
+  places,
+
   /// Auto Care (V1 Automation / V2 Settings Auto Care).
   autoCare,
 
@@ -105,6 +111,9 @@ enum SettingsSection {
 
   /// Learned Filing Preferences card.
   learnedPreferences,
+
+  /// Places card (Favourite folders and Protected locations).
+  places,
 
   /// Development Folders card (enables Project Hibernation).
   developmentFolders,
@@ -159,6 +168,9 @@ enum FastNavigationIcon {
 
   /// Labs / science.
   labs,
+
+  /// Favourite folder star.
+  favourite,
 }
 
 /// Single searchable entry in the command palette and universal search.
@@ -172,6 +184,7 @@ class FastNavigationItem {
     required this.icon,
     this.keywords = const <String>[],
     this.shortcutHint,
+    this.shortcutNumber,
     this.actionKind,
     this.screenTarget,
     this.settingsSection,
@@ -201,6 +214,9 @@ class FastNavigationItem {
 
   /// Optional keyboard shortcut hint shown on the trailing edge.
   final String? shortcutHint;
+
+  /// Optional 1–9 shortcut number for favourite folders.
+  final int? shortcutNumber;
 
   /// Action to execute when [category] is [FastNavigationCategory.action].
   final FastNavigationActionKind? actionKind;

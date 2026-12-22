@@ -45,6 +45,8 @@ import 'package:storage_keeper/features/media_review/ui/folder_targets_controlle
 import 'package:storage_keeper/features/media_review/ui/media_library_controller.dart';
 import 'package:storage_keeper/features/media_review/ui/media_review_page.dart';
 import 'package:storage_keeper/features/media_review/ui/smart_sessions_controller.dart';
+import 'package:storage_keeper/features/places/ui/places_controller.dart';
+import 'package:storage_keeper/features/places/ui/places_page.dart';
 import 'package:storage_keeper/features/settings/ui/settings_controller.dart';
 import 'package:storage_keeper/features/settings/ui/settings_page.dart';
 import 'package:storage_keeper/features/storage/domain/smart_cleanup_models.dart';
@@ -96,6 +98,7 @@ class AppShell extends StatefulWidget {
     this.developerCacheController,
     this.dependencyManagerController,
     this.settingsController,
+    this.placesController,
     this.trayService,
     this.fastNavigationService,
     super.key,
@@ -211,6 +214,9 @@ class AppShell extends StatefulWidget {
 
   /// Optional controller managing application preferences in [SettingsPage].
   final SettingsController? settingsController;
+
+  /// Optional controller managing Favourite Folders and Protected Locations.
+  final PlacesController? placesController;
 
   /// Optional desktop system tray & window bridge.
   final SystemTrayService? trayService;
@@ -447,6 +453,7 @@ class _AppShellState extends State<AppShell> {
         key: const ValueKey(AppDestination.settings),
         controller: widget.settingsController,
         autoCareController: widget.autoCareController,
+        onOpenPlaces: widget.placesController == null ? null : _openPlacesScreen,
         initialSection: _pendingSettingsSection,
       ),
     };
@@ -588,6 +595,7 @@ class _AppShellState extends State<AppShell> {
         controller: widget.settingsController,
         autoCareController: widget.autoCareController,
         developerController: widget.developerController,
+        onOpenPlaces: widget.placesController == null ? null : _openPlacesScreen,
         onOpenLabs: () => _selectV2Destination(V2Destination.labs),
         initialSection: _pendingSettingsSection,
       ),
@@ -682,6 +690,7 @@ class _AppShellState extends State<AppShell> {
         if (item.recommendationAction != null) {
           _openRecommendation(item.recommendationAction!);
         }
+      case FastNavigationCategory.favourite:
       case FastNavigationCategory.folder:
         if (item.path != null &&
             _isV2Navigation &&
@@ -837,6 +846,8 @@ class _AppShellState extends State<AppShell> {
         case FastNavigationScreenTarget.settings:
           _pendingSettingsSection = null;
           _selectDestination(AppDestination.settings);
+        case FastNavigationScreenTarget.places:
+          _openPlacesScreen();
         case FastNavigationScreenTarget.autoCare:
           _selectDestination(AppDestination.automation);
         case FastNavigationScreenTarget.labs:
@@ -872,6 +883,8 @@ class _AppShellState extends State<AppShell> {
       case FastNavigationScreenTarget.settings:
         _pendingSettingsSection = null;
         _selectV2Destination(V2Destination.settings);
+      case FastNavigationScreenTarget.places:
+        _openPlacesScreen();
       case FastNavigationScreenTarget.autoCare:
         _pendingSettingsSection = SettingsSection.autoCare;
         _selectV2Destination(V2Destination.settings);
@@ -938,6 +951,26 @@ class _AppShellState extends State<AppShell> {
           ),
         ),
       ),
+      ),
+    );
+  }
+
+  void _openPlacesScreen() {
+    final controller = widget.placesController;
+    if (controller == null || !mounted) {
+      _pendingSettingsSection = SettingsSection.places;
+      if (_isV2Navigation) {
+        _selectV2Destination(V2Destination.settings);
+      } else {
+        _selectDestination(AppDestination.settings);
+      }
+      return;
+    }
+    unawaited(
+      Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => PlacesPage(controller: controller),
+        ),
       ),
     );
   }

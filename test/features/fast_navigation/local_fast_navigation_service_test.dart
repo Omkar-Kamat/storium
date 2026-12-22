@@ -161,5 +161,41 @@ void main() {
       expect(visible.items.length, 1);
       expect(visible.items.first.screenTarget, FastNavigationScreenTarget.labs);
     });
+
+    test('includes favourite folders with numbered shortcuts 1-9', () async {
+      final favRepo = SqliteFavouriteFoldersRepository(database);
+      await favRepo.upsert(
+        FavouriteFolderEntry(
+          path: '/home/tester/Invoices',
+          label: 'Invoices',
+          createdAt: DateTime.utc(2026, 12, 22),
+        ),
+      );
+      await favRepo.upsert(
+        FavouriteFolderEntry(
+          path: '/home/tester/Photos',
+          label: 'Photos',
+          sortOrder: 1,
+          createdAt: DateTime.utc(2026, 12, 22),
+        ),
+      );
+
+      final service = LocalFastNavigationService(
+        scanCacheRepository: scanCacheRepository,
+        favouriteFoldersRepository: favRepo,
+      );
+
+      final results = await service.search(
+        '',
+        categoryFilter: FastNavigationCategory.favourite,
+      );
+      expect(results.items, hasLength(2));
+      expect(results.items[0].title, 'Invoices');
+      expect(results.items[0].shortcutNumber, 1);
+      expect(results.items[0].shortcutHint, 'Alt+1');
+      expect(results.items[1].title, 'Photos');
+      expect(results.items[1].shortcutNumber, 2);
+      expect(results.items[1].shortcutHint, 'Alt+2');
+    });
   });
 }
