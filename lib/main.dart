@@ -59,6 +59,8 @@ import 'package:storage_keeper/features/media_review/ui/folder_targets_controlle
 import 'package:storage_keeper/features/media_review/ui/media_library_controller.dart';
 import 'package:storage_keeper/features/media_review/ui/smart_sessions_controller.dart';
 import 'package:storage_keeper/features/settings/ui/settings_controller.dart';
+import 'package:storage_keeper/features/storage/data/local_storage_explorer_service.dart';
+import 'package:storage_keeper/features/storage/ui/storage_explorer_controller.dart';
 import 'package:storage_keeper/features/updates/data/local_update_service.dart';
 import 'package:storage_keeper/features/updates/ui/updates_controller.dart';
 
@@ -360,12 +362,25 @@ Future<void> _bootApp() async {
     autoCareSettingsRepository: autoCareSettingsRepository,
   );
 
+  final storageExplorerService = LocalStorageExplorerService(
+    scanCacheRepository: scanCacheRepository,
+    protectedLocationsRepository: protectedLocationsRepository,
+    safeTrashService: safeTrashService,
+    settingsService: settingsService,
+  );
+  final storageExplorerController = StorageExplorerController(
+    service: storageExplorerService,
+  );
+
   final featureFlagService = DefaultFeatureFlagService(settingsService);
   final initialV2NavigationEnabled = await featureFlagService.isEnabled(
     V2FeatureFlag.newNavigation,
   );
   final initialV2HomeEnabled = await featureFlagService.isEnabled(
     V2FeatureFlag.newHome,
+  );
+  final initialV2StorageEnabled = await featureFlagService.isEnabled(
+    V2FeatureFlag.newStorage,
   );
   final initialLabsEnabled = await featureFlagService.isEnabled(
     V2FeatureFlag.labs,
@@ -384,9 +399,11 @@ Future<void> _bootApp() async {
       settingsService: settingsService,
       initialV2NavigationEnabled: initialV2NavigationEnabled,
       initialV2HomeEnabled: initialV2HomeEnabled,
+      initialV2StorageEnabled: initialV2StorageEnabled,
       initialLabsEnabled: initialLabsEnabled,
       initialV2Destination: initialV2Destination,
       homeController: homeController,
+      storageExplorerController: storageExplorerController,
       dashboardController: dashboardController,
       cleanupController: cleanupController,
       fileFinderController: fileFinderController,

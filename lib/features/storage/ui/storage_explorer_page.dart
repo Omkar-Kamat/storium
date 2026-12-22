@@ -1,0 +1,793 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../../core/theme/app_spacing.dart';
+import '../../../core/utils/byte_formatter.dart';
+import '../../../core/widgets/app_confirm_dialog.dart';
+import '../../../core/widgets/app_context_menu.dart';
+import '../../../core/widgets/app_toast.dart';
+import '../../../core/widgets/empty_state.dart';
+import '../../../core/widgets/stat_row.dart';
+import '../../dashboard/domain/storage_category.dart';
+import '../domain/storage_explorer_models.dart';
+import 'explorer_preview_panel.dart';
+import 'storage_category_overview_bar.dart';
+import 'storage_explorer_controller.dart';
+
+/// Unified V2 Storage Explorer: drive category overview, folder/file drill-down,
+/// search, sorting, inline preview, Space Quick Look, and right-click actions.
+class StorageExplorerPage extends StatefulWidget {
+  /// Creates a [StorageExplorerPage].
+  const StorageExplorerPage({
+    required this.controller,
+    this.onRefreshStorage,
+    this.onOpenCleanupTools,
+    super.key,
+  });
+
+  /// Controller managing explorer state and safe actions.
+  final StorageExplorerController controller;
+
+  /// Optional callback to trigger a background storage rescan.
+  final Future<void> Function()? onRefreshStorage;
+
+  /// Optional callback to open legacy cleanup/duplicate tools when needed.
+  final VoidCallback? onOpenCleanupTools;
+
+  @override
+  State<StorageExplorerPage> createState() => _StorageExplorerPageState();
+}
+
+class _StorageExplorerPageState extends State<StorageExplorerPage> {
+  final TextEditingController _searchController = TextEditingController();
+  final FocusNode _listFocusNode = FocusNode(debugLabel: 'storage_explorer_list');
+  final FocusNode _searchFocusNode = FocusNode(
+    debugLabel: 'storage_explorer_search',
+  );
+  Timer? _searchDebounce;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(widget.controller.load());
+  }
+
+  @override
+  void dispose() {
+    _searchDebounce?.cancel();
+    _searchController.dispose();
+    _listFocusNode.dispose();
+    _searchFocusNode.dispose();
+    super.dispose();
+  }
+
+  void _onSearchChanged(String value) {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(const Duration(milliseconds: 120), () {
+      if (mounted) {
+        unawaited(widget.controller.setSearchQuery(value));
+      }
+    });
+  }
+
+  Future<void> _handleRefresh() async {
+    if (widget.onRefreshStorage != null) {
+      await widget.onRefreshStorage!();
+    }
+    await widget.controller.load(forceReloadIndex: true);
+  }
+
+  Future<void> _confirmMoveToRecovery(ExplorerEntry entry) async {
+    if (entry.isProtected) {
+      showAppToast(
+        context: context,
+        message: 'Protected locations cannot be moved to Recovery.',
+        icon: Icons.shield_outlined,
+      );
+      return;
+    }
+
+    final noun = entry.isFolder
+        ? 'folder "${entry.name}" (${entry.fileCount} files, ${ByteFormatter.format(entry.sizeBytes)})'
+        : '"${entry.name}" (${ByteFormatter.format(entry.sizeBytes)})';
+    final confirmed = await showAppConfirmDialog(
+      context: context,
+      title: 'Move to Recovery?',
+      message: 'Move $noun to Recovery?',
+      detailNote:
+          'Moved to Recovery (still on disk). You can restore it anytime from Recovery or Undo.',
+      confirmLabel: 'Move to Recovery',
+      isDestructive: true,
+    );
+    if (!confirmed || !mounted) {
+      return;
+    }
+
+    final trashed = await widget.controller.moveToRecovery(entry);
+    if (!mounted) {
+      return;
+    }
+    if (trashed == null) {
+      showAppToast(
+        context: context,
+        message:
+            widget.controller.errorMessage ?? 'Could not move item to Recovery.',
+        icon: Icons.error_outline,
+      );
+      return;
+    }
+
+    showAppToast(
+      context: context,
+      message: 'Moved "${entry.name}" to Recovery (still on disk)',
+      icon: Icons.delete_outline,
+      onUndo: () {
+        unawaited(widget.controller.undoMoveToRecovery(trashed));
+      },
+    );
+  }
+
+  Future<void> _handleProtectToggle(ExplorerEntry entry) async {
+    if (entry.isSystemProtected) {
+      return;
+    }
+    if (entry.isProtected) {
+      await widget.controller.removeFromProtectedLocations(entry);
+      if (mounted) {
+        showAppToast(
+          context: context,
+          message: 'Removed "${entry.name}" from protected locations',
+          icon: Icons.shield_outlined,
+        );
+      }
+    } else {
+      await widget.controller.addToProtectedLocations(entry);
+      if (mounted) {
+        showAppToast(
+          context: context,
+          message: 'Added "${entry.name}" to protected locations',
+          icon: Icons.shield,
+        );
+      }
+    }
+  }
+
+  Future<void> _handleShowInFolder(ExplorerEntry entry) async {
+    final opened = await widget.controller.showInFolder(entry);
+    if (!mounted) {
+      return;
+    }
+    if (!opened) {
+      showAppToast(
+        context: context,
+        message: 'Could not open folder for "${entry.name}".',
+        icon: Icons.folder_off_outlined,
+      );
+    }
+  }
+
+  List<AppContextMenuItem> _buildContextMenuItems(ExplorerEntry entry) {
+    return <AppContextMenuItem>[
+      if (entry.isFolder)
+        AppContextMenuItem(
+          label: 'Open folder',
+          icon: Icons.folder_open,
+          onSelected: () => unawaited(widget.controller.openEntry(entry)),
+        )
+      else
+        AppContextMenuItem(
+          label: 'Quick Look',
+          icon: Icons.visibility_outlined,
+          shortcutHint: 'Space',
+          onSelected: () => unawaited(widget.controller.openQuickLook(entry)),
+        ),
+      AppContextMenuItem(
+        label: 'Show in folder',
+        icon: Icons.launch_outlined,
+        onSelected: () => unawaited(_handleShowInFolder(entry)),
+      ),
+      AppContextMenuItem(
+        label: entry.isSystemProtected
+            ? 'System protected'
+            : entry.isProtected
+                ? 'Remove from protected locations'
+                : 'Add to protected locations',
+        icon: entry.isProtected ? Icons.shield : Icons.shield_outlined,
+        enabled: !entry.isSystemProtected,
+        onSelected: () => unawaited(_handleProtectToggle(entry)),
+      ),
+      AppContextMenuItem(
+        label: 'Move to Recovery',
+        icon: Icons.delete_outline,
+        isDestructive: true,
+        enabled: !entry.isProtected,
+        onSelected: () => unawaited(_confirmMoveToRecovery(entry)),
+      ),
+    ];
+  }
+
+  KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) {
+      return KeyEventResult.ignored;
+    }
+    if (_searchFocusNode.hasFocus) {
+      return KeyEventResult.ignored;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.space) {
+      if (widget.controller.selectedEntry != null &&
+          !widget.controller.selectedEntry!.isFolder) {
+        unawaited(widget.controller.toggleQuickLook());
+        return KeyEventResult.handled;
+      }
+    } else if (event.logicalKey == LogicalKeyboardKey.escape &&
+        widget.controller.isQuickLookOpen) {
+      widget.controller.closeQuickLook();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: widget.controller,
+      builder: (context, _) {
+        final controller = widget.controller;
+        final snapshot = controller.snapshot;
+        final selectedEntry = controller.selectedEntry;
+
+        return Focus(
+          focusNode: _listFocusNode,
+          onKeyEvent: _handleKeyEvent,
+          child: Stack(
+            children: [
+              Padding(
+                padding: const EdgeInsets.all(AppSpacing.lg),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _buildHeader(context, controller),
+                    const SizedBox(height: AppSpacing.md),
+                    if (snapshot != null) ...[
+                      _buildSummaryStrip(snapshot),
+                      const SizedBox(height: AppSpacing.md),
+                      StorageCategoryOverviewBar(
+                        categories: snapshot.categories,
+                        totalBytes: snapshot.totalScannedBytes,
+                        selectedCategory: controller.selectedCategory,
+                        onCategorySelected: (cat) =>
+                            unawaited(controller.toggleCategory(cat)),
+                      ),
+                      const SizedBox(height: AppSpacing.md),
+                      _buildNavigationAndFilterBar(
+                        context,
+                        controller,
+                        snapshot,
+                      ),
+                      const SizedBox(height: AppSpacing.sm),
+                    ],
+                    if (controller.errorMessage != null) ...[
+                      _ErrorBanner(message: controller.errorMessage!),
+                      const SizedBox(height: AppSpacing.sm),
+                    ],
+                    Expanded(
+                      child: _buildBody(context, controller, snapshot),
+                    ),
+                  ],
+                ),
+              ),
+              if (controller.isQuickLookOpen &&
+                  selectedEntry != null &&
+                  !selectedEntry.isFolder)
+                Positioned.fill(
+                  child: GestureDetector(
+                    onTap: controller.closeQuickLook,
+                    child: ColoredBox(
+                      color: Colors.black54,
+                      child: Center(
+                        child: GestureDetector(
+                          onTap: () {},
+                          child: QuickLookDialog(
+                            entry: selectedEntry,
+                            previewData: controller.previewData,
+                            isLoading: controller.isLoadingPreview,
+                            onShowInFolder: () =>
+                                unawaited(_handleShowInFolder(selectedEntry)),
+                            onProtect: selectedEntry.isSystemProtected
+                                ? null
+                                : () => unawaited(
+                                      _handleProtectToggle(selectedEntry),
+                                    ),
+                            onMoveToRecovery: selectedEntry.isProtected
+                                ? null
+                                : () => unawaited(
+                                      _confirmMoveToRecovery(selectedEntry),
+                                    ),
+                            onClose: controller.closeQuickLook,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildHeader(
+    BuildContext context,
+    StorageExplorerController controller,
+  ) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
+    return Row(
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Storage', style: theme.textTheme.headlineMedium),
+              const SizedBox(height: 2),
+              Text(
+                'Explore your drive by category, folder, and file. Press Space to Quick Look.',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (widget.onOpenCleanupTools != null) ...[
+          OutlinedButton.icon(
+            onPressed: widget.onOpenCleanupTools,
+            icon: const Icon(Icons.cleaning_services_outlined, size: 16),
+            label: const Text('Cleanup tools'),
+          ),
+          const SizedBox(width: AppSpacing.sm),
+        ],
+        OutlinedButton.icon(
+          onPressed: controller.isLoading ? null : _handleRefresh,
+          icon: const Icon(Icons.refresh, size: 16),
+          label: const Text('Refresh'),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSummaryStrip(ExplorerViewSnapshot snapshot) {
+    final volume = snapshot.volumeStats;
+    final availableLabel = volume.totalBytes > 0
+        ? ByteFormatter.format(volume.freeBytes)
+        : '—';
+    final usedLabel = volume.totalBytes > 0
+        ? '${ByteFormatter.format(volume.usedBytes)} of ${ByteFormatter.format(volume.totalBytes)}'
+        : '—';
+
+    return StatRow(
+      items: [
+        StatRowItem(
+          label: 'Available storage',
+          value: availableLabel,
+          icon: Icons.sd_storage_outlined,
+        ),
+        StatRowItem(
+          label: 'Used on drive',
+          value: usedLabel,
+          icon: Icons.pie_chart_outline,
+        ),
+        StatRowItem(
+          label: 'In this view',
+          value: ByteFormatter.format(snapshot.totalScannedBytes),
+          subtitle: '${snapshot.totalFileCount} files',
+          icon: Icons.folder_outlined,
+        ),
+      ],
+    );
+  }
+
+  Widget _buildNavigationAndFilterBar(
+    BuildContext context,
+    StorageExplorerController controller,
+    ExplorerViewSnapshot snapshot,
+  ) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            IconButton(
+              onPressed: controller.canNavigateUp
+                  ? () => unawaited(controller.navigateUp())
+                  : null,
+              tooltip: 'Up one folder',
+              icon: const Icon(Icons.arrow_upward, size: 18),
+            ),
+            const SizedBox(width: AppSpacing.xs),
+            Expanded(
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    for (var i = 0; i < snapshot.breadcrumbs.length; i++) ...[
+                      if (i > 0)
+                        Icon(
+                          Icons.chevron_right,
+                          size: 16,
+                          color: colorScheme.onSurfaceVariant,
+                        ),
+                      TextButton(
+                        onPressed: i == snapshot.breadcrumbs.length - 1
+                            ? null
+                            : () => unawaited(
+                                  controller.navigateTo(
+                                    snapshot.breadcrumbs[i].path,
+                                  ),
+                                ),
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: AppSpacing.sm,
+                            vertical: AppSpacing.xs,
+                          ),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        child: Text(
+                          snapshot.breadcrumbs[i].label,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            fontWeight: i == snapshot.breadcrumbs.length - 1
+                                ? FontWeight.w600
+                                : FontWeight.w400,
+                            color: i == snapshot.breadcrumbs.length - 1
+                                ? colorScheme.onSurface
+                                : colorScheme.primary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        Row(
+          children: [
+            Expanded(
+              child: SizedBox(
+                height: 38,
+                child: TextField(
+                  controller: _searchController,
+                  focusNode: _searchFocusNode,
+                  onChanged: _onSearchChanged,
+                  decoration: InputDecoration(
+                    hintText: 'Search files and folders...',
+                    prefixIcon: const Icon(Icons.search, size: 18),
+                    suffixIcon: _searchController.text.isEmpty
+                        ? null
+                        : IconButton(
+                            tooltip: 'Clear search',
+                            icon: const Icon(Icons.close, size: 16),
+                            onPressed: () {
+                              _searchController.clear();
+                              unawaited(controller.setSearchQuery(''));
+                            },
+                          ),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.sm,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: AppSpacing.sm),
+            DropdownButton<ExplorerSortField>(
+              value: controller.sortField,
+              onChanged: (field) {
+                if (field != null) {
+                  unawaited(controller.setSort(field));
+                }
+              },
+              items: [
+                for (final field in ExplorerSortField.values)
+                  DropdownMenuItem<ExplorerSortField>(
+                    value: field,
+                    child: Text('Sort: ${field.label}'),
+                  ),
+              ],
+            ),
+            const SizedBox(width: AppSpacing.xs),
+            IconButton(
+              onPressed: () => unawaited(
+                controller.setSort(
+                  controller.sortField,
+                  direction:
+                      controller.sortDirection ==
+                              ExplorerSortDirection.descending
+                          ? ExplorerSortDirection.ascending
+                          : ExplorerSortDirection.descending,
+                ),
+              ),
+              tooltip:
+                  controller.sortDirection == ExplorerSortDirection.descending
+                      ? 'Descending'
+                      : 'Ascending',
+              icon: Icon(
+                controller.sortDirection == ExplorerSortDirection.descending
+                    ? Icons.arrow_downward
+                    : Icons.arrow_upward,
+                size: 18,
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildBody(
+    BuildContext context,
+    StorageExplorerController controller,
+    ExplorerViewSnapshot? snapshot,
+  ) {
+    if (controller.isLoading && snapshot == null) {
+      return const Center(child: CircularProgressIndicator());
+    }
+
+    if (snapshot == null || snapshot.entries.isEmpty) {
+      final hasFilters = controller.selectedCategory != null ||
+          controller.searchQuery.trim().isNotEmpty;
+      return EmptyState(
+        icon: Icons.folder_open_outlined,
+        title: hasFilters
+            ? 'No matching files or folders'
+            : 'No scanned files in this folder',
+        description: hasFilters
+            ? 'Try clearing your search or category filter.'
+            : 'Run a storage scan to explore folders and files here.',
+        actionLabel: hasFilters ? 'Clear filters' : 'Refresh scan',
+        onAction: hasFilters
+            ? () {
+                _searchController.clear();
+                unawaited(controller.setSearchQuery(''));
+                unawaited(controller.toggleCategory(null));
+              }
+            : () => unawaited(_handleRefresh()),
+      );
+    }
+
+    final textScale = MediaQuery.textScalerOf(context).scale(1.0);
+    final rowExtent = (56.0 * textScale).clamp(56.0, 96.0);
+    final selected = controller.selectedEntry;
+    final showSidePreview =
+        selected != null &&
+        !selected.isFolder &&
+        MediaQuery.sizeOf(context).width >= 860;
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(
+          flex: 3,
+          child: Card(
+            margin: EdgeInsets.zero,
+            clipBehavior: Clip.antiAlias,
+            child: ListView.builder(
+              itemCount: snapshot.entries.length,
+              itemExtent: rowExtent,
+              itemBuilder: (context, index) {
+                final entry = snapshot.entries[index];
+                final isSelected = selected?.path == entry.path;
+                return _ExplorerRow(
+                  entry: entry,
+                  isSelected: isSelected,
+                  onTap: () {
+                    _listFocusNode.requestFocus();
+                    if (entry.isFolder) {
+                      unawaited(controller.openEntry(entry));
+                    } else {
+                      unawaited(controller.selectEntry(entry));
+                    }
+                  },
+                  contextMenuItems: _buildContextMenuItems(entry),
+                );
+              },
+            ),
+          ),
+        ),
+        if (showSidePreview) ...[
+          const SizedBox(width: AppSpacing.md),
+          SizedBox(
+            width: 300,
+            child: ExplorerPreviewPanel(
+              entry: selected,
+              previewData: controller.previewData,
+              isLoading: controller.isLoadingPreview,
+              onQuickLook: () => unawaited(controller.openQuickLook(selected)),
+              onShowInFolder: () => unawaited(_handleShowInFolder(selected)),
+              onProtect: selected.isSystemProtected
+                  ? null
+                  : () => unawaited(_handleProtectToggle(selected)),
+              onMoveToRecovery: selected.isProtected
+                  ? null
+                  : () => unawaited(_confirmMoveToRecovery(selected)),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _ExplorerRow extends StatelessWidget {
+  const _ExplorerRow({
+    required this.entry,
+    required this.isSelected,
+    required this.onTap,
+    required this.contextMenuItems,
+  });
+
+  final ExplorerEntry entry;
+  final bool isSelected;
+  final VoidCallback onTap;
+  final List<AppContextMenuItem> contextMenuItems;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+    final categoryColor = StorageCategoryOverviewBar.colorForCategory(
+      entry.category,
+      isDark,
+    );
+
+    return AppContextMenuRegion(
+      itemsBuilder: () => contextMenuItems,
+      child: Material(
+        color: isSelected
+            ? colorScheme.primaryContainer.withValues(alpha: 0.45)
+            : Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
+          child: Container(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.md,
+              vertical: AppSpacing.xs,
+            ),
+            decoration: BoxDecoration(
+              border: Border(
+                bottom: BorderSide(
+                  color: colorScheme.outlineVariant.withValues(alpha: 0.5),
+                ),
+              ),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  entry.isFolder
+                      ? Icons.folder
+                      : _iconForCategory(entry.category),
+                  size: 20,
+                  color: entry.isFolder ? colorScheme.primary : categoryColor,
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              entry.name,
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                fontWeight: entry.isFolder
+                                    ? FontWeight.w600
+                                    : FontWeight.w500,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          if (entry.isProtected) ...[
+                            const SizedBox(width: AppSpacing.xs),
+                            Icon(
+                              Icons.shield_outlined,
+                              size: 14,
+                              color: colorScheme.primary,
+                            ),
+                          ],
+                        ],
+                      ),
+                      Text(
+                        entry.isFolder
+                            ? '${entry.fileCount} files · ${entry.category.label}'
+                            : '${entry.category.label} · ${_formatAge(entry.modifiedAt)}',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: colorScheme.onSurfaceVariant,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                Text(
+                  ByteFormatter.format(entry.sizeBytes),
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                if (entry.isFolder) ...[
+                  const SizedBox(width: AppSpacing.xs),
+                  Icon(
+                    Icons.chevron_right,
+                    size: 18,
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  IconData _iconForCategory(StorageCategory category) {
+    return switch (category) {
+      StorageCategory.images => Icons.image_outlined,
+      StorageCategory.videos => Icons.videocam_outlined,
+      StorageCategory.audio => Icons.audiotrack_outlined,
+      StorageCategory.documents => Icons.description_outlined,
+      StorageCategory.archives => Icons.archive_outlined,
+      StorageCategory.appsAndCaches => Icons.apps_outlined,
+      StorageCategory.other => Icons.insert_drive_file_outlined,
+    };
+  }
+
+  String _formatAge(DateTime dateTime) {
+    final local = dateTime.toLocal();
+    final y = local.year.toString().padLeft(4, '0');
+    final m = local.month.toString().padLeft(2, '0');
+    final d = local.day.toString().padLeft(2, '0');
+    return '$y-$m-$d';
+  }
+}
+
+class _ErrorBanner extends StatelessWidget {
+  const _ErrorBanner({required this.message});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(AppSpacing.sm),
+      decoration: BoxDecoration(
+        color: colorScheme.errorContainer,
+        borderRadius: BorderRadius.circular(AppSpacing.controlRadius),
+      ),
+      child: Text(
+        message,
+        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+          color: colorScheme.onErrorContainer,
+        ),
+      ),
+    );
+  }
+}

@@ -37,6 +37,8 @@ import 'package:storage_keeper/features/media_review/ui/media_review_page.dart';
 import 'package:storage_keeper/features/media_review/ui/smart_sessions_controller.dart';
 import 'package:storage_keeper/features/settings/ui/settings_controller.dart';
 import 'package:storage_keeper/features/settings/ui/settings_page.dart';
+import 'package:storage_keeper/features/storage/ui/storage_explorer_controller.dart';
+import 'package:storage_keeper/features/storage/ui/storage_explorer_page.dart';
 import 'package:storage_keeper/features/updates/ui/updates_controller.dart';
 import 'package:storage_keeper/features/updates/ui/updates_page.dart';
 
@@ -48,10 +50,12 @@ class AppShell extends StatefulWidget {
     this.initialV2Destination,
     this.initialV2NavigationEnabled = false,
     this.initialV2HomeEnabled = false,
+    this.initialV2StorageEnabled = false,
     this.initialLabsEnabled = false,
     this.featureFlagService,
     this.settingsService,
     this.homeController,
+    this.storageExplorerController,
     this.dashboardController,
     this.cleanupController,
     this.fileFinderController,
@@ -89,6 +93,9 @@ class AppShell extends StatefulWidget {
   /// Initial state for [V2FeatureFlag.newHome] before async load finishes.
   final bool initialV2HomeEnabled;
 
+  /// Initial state for [V2FeatureFlag.newStorage] before async load finishes.
+  final bool initialV2StorageEnabled;
+
   /// Initial state for [V2FeatureFlag.labs] before async load finishes.
   final bool initialLabsEnabled;
 
@@ -100,6 +107,9 @@ class AppShell extends StatefulWidget {
 
   /// Optional controller shared with [HomePage].
   final HomeController? homeController;
+
+  /// Optional controller shared with [StorageExplorerPage].
+  final StorageExplorerController? storageExplorerController;
 
   /// Optional controller shared with [DashboardPage].
   final DashboardController? dashboardController;
@@ -178,6 +188,7 @@ class _AppShellState extends State<AppShell> {
   late V2Destination _selectedV2Destination;
   late bool _isV2Navigation;
   late bool _isV2HomeEnabled;
+  late bool _isV2StorageEnabled;
   late bool _isLabsEnabled;
   MediaReviewSection? _pendingMediaSection;
   bool _hasUserNavigated = false;
@@ -189,6 +200,7 @@ class _AppShellState extends State<AppShell> {
     _selectedV2Destination = widget.initialV2Destination ?? V2Destination.home;
     _isV2Navigation = widget.initialV2NavigationEnabled;
     _isV2HomeEnabled = widget.initialV2HomeEnabled;
+    _isV2StorageEnabled = widget.initialV2StorageEnabled;
     _isLabsEnabled = widget.initialLabsEnabled;
     unawaited(widget.trayService?.initialize(onAction: _handleTrayAction));
     unawaited(_loadShellPreferences());
@@ -200,10 +212,12 @@ class _AppShellState extends State<AppShell> {
 
     var nextV2Nav = _isV2Navigation;
     var nextV2Home = _isV2HomeEnabled;
+    var nextV2Storage = _isV2StorageEnabled;
     var nextLabs = _isLabsEnabled;
     if (flagService != null) {
       nextV2Nav = await flagService.isEnabled(V2FeatureFlag.newNavigation);
       nextV2Home = await flagService.isEnabled(V2FeatureFlag.newHome);
+      nextV2Storage = await flagService.isEnabled(V2FeatureFlag.newStorage);
       nextLabs = await flagService.isEnabled(V2FeatureFlag.labs);
     }
 
@@ -227,6 +241,7 @@ class _AppShellState extends State<AppShell> {
     setState(() {
       _isV2Navigation = nextV2Nav;
       _isV2HomeEnabled = nextV2Home;
+      _isV2StorageEnabled = nextV2Storage;
       _isLabsEnabled = nextLabs;
       if (restoredDestination != null && !_hasUserNavigated) {
         _selectedV2Destination = restoredDestination;
@@ -241,6 +256,7 @@ class _AppShellState extends State<AppShell> {
     }
     final nextV2Nav = await flagService.isEnabled(V2FeatureFlag.newNavigation);
     final nextV2Home = await flagService.isEnabled(V2FeatureFlag.newHome);
+    final nextV2Storage = await flagService.isEnabled(V2FeatureFlag.newStorage);
     final nextLabs = await flagService.isEnabled(V2FeatureFlag.labs);
     if (!mounted) {
       return;
@@ -248,6 +264,7 @@ class _AppShellState extends State<AppShell> {
     setState(() {
       _isV2Navigation = nextV2Nav;
       _isV2HomeEnabled = nextV2Home;
+      _isV2StorageEnabled = nextV2Storage;
       _isLabsEnabled = nextLabs;
     });
   }
@@ -401,12 +418,23 @@ class _AppShellState extends State<AppShell> {
               onUpdateNow: () => _selectV2Destination(V2Destination.maintain),
               onSortMedia: () => _selectV2Destination(V2Destination.organise),
             ),
-      V2Destination.storage => CleanupPage(
-        key: const ValueKey(V2Destination.storage),
-        controller: widget.cleanupController,
-        fileFinderController: widget.fileFinderController,
-        duplicateController: widget.duplicateController,
-      ),
+      V2Destination.storage =>
+        (_isV2StorageEnabled && widget.storageExplorerController != null)
+            ? StorageExplorerPage(
+                key: const ValueKey(V2Destination.storage),
+                controller: widget.storageExplorerController!,
+                onRefreshStorage: widget.dashboardController == null
+                    ? null
+                    : () => widget.dashboardController!.startScan(
+                          forceFullRescan: true,
+                        ),
+              )
+            : CleanupPage(
+                key: const ValueKey(V2Destination.storage),
+                controller: widget.cleanupController,
+                fileFinderController: widget.fileFinderController,
+                duplicateController: widget.duplicateController,
+              ),
       V2Destination.organise => MediaReviewPage(
         key: const ValueKey(V2Destination.organise),
         controller: widget.mediaLibraryController,
