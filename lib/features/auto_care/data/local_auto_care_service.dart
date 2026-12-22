@@ -7,6 +7,7 @@ import '../../../core/database/repositories/action_log_repository.dart';
 import '../../../core/database/repositories/auto_care_settings_repository.dart';
 import '../../../core/database/repositories/protected_locations_repository.dart';
 import '../../../core/services/notification_service.dart';
+import '../../../core/services/protected_location_checker.dart';
 import '../../../core/services/safe_trash_service.dart';
 import '../../../core/services/settings_service.dart';
 import '../../../core/utils/byte_formatter.dart';
@@ -434,6 +435,7 @@ class LocalAutoCareService implements AutoCareService {
     final scan = await cleanupService!.scanCategories();
     final filter = await ProtectedLocationFilter.load(
       protectedLocationsRepository,
+      settingsService: settingsService,
     );
     final excludedRaw = await _readNeverTouchFolders();
     final excludedFilter = ProtectedLocationFilter(<String>[
@@ -482,7 +484,10 @@ class LocalAutoCareService implements AutoCareService {
     String rawPath,
     ProtectedLocationFilter protectedFilter,
   ) {
-    if (protectedFilter.isProtected(rawPath)) {
+    if (protectedFilter.isProtected(
+      rawPath,
+      operation: ProtectedOperation.automation,
+    )) {
       return true;
     }
     final lower = rawPath.replaceAll('\\', '/').toLowerCase();

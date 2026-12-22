@@ -3,6 +3,7 @@ import 'dart:isolate';
 
 import '../../../core/database/repositories/protected_locations_repository.dart';
 import '../../../core/database/repositories/scan_cache_repository.dart';
+import '../../../core/services/protected_location_checker.dart';
 import '../../../core/services/safe_trash_models.dart';
 import '../../../core/services/safe_trash_service.dart';
 import '../../../core/services/settings_service.dart';
@@ -250,8 +251,17 @@ class LocalSmartCleanupService implements SmartCleanupService {
     final failedPaths = <String>[];
     var movedBytes = 0;
 
+    final checker = await ProtectedLocationChecker.load(
+      protectedLocationsRepository,
+      settingsService: settingsService,
+    );
+
     for (final item in items) {
       if (!item.isSelectable) {
+        continue;
+      }
+      if (checker.isProtected(item.path)) {
+        failedPaths.add(item.path);
         continue;
       }
       try {

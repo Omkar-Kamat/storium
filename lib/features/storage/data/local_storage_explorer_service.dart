@@ -6,6 +6,7 @@ import '../../../core/database/models/scan_cache_entry.dart';
 import '../../../core/database/models/trash_index_entry.dart';
 import '../../../core/database/repositories/protected_locations_repository.dart';
 import '../../../core/database/repositories/scan_cache_repository.dart';
+import '../../../core/services/protected_location_checker.dart';
 import '../../../core/services/safe_trash_models.dart';
 import '../../../core/services/safe_trash_service.dart';
 import '../../../core/services/settings_service.dart';
@@ -74,7 +75,8 @@ class LocalStorageExplorerService implements StorageExplorerService {
 
   String? _indexedRootPath;
   _ExplorerIndex? _cachedIndex;
-  Set<String> _userProtectedPaths = <String>{};
+  ProtectedLocationChecker _protectedChecker =
+      ProtectedLocationChecker(const <String>[]);
 
   @override
   Future<String> resolveRootPath() async {
@@ -371,35 +373,26 @@ class LocalStorageExplorerService implements StorageExplorerService {
   }
 
   Future<void> _refreshProtectedSet() async {
-    final stored = await _protectedLocationsRepository.getAll();
-    _userProtectedPaths = stored
-        .map((e) => ProtectedLocationFilter.normalizePath(e.path))
-        .toSet();
+    _protectedChecker = await ProtectedLocationChecker.load(
+      _protectedLocationsRepository,
+      settingsService: _settingsService,
+    );
   }
 
   bool _isProtectedPath(String path) {
-    final normalized = ProtectedLocationFilter.normalizePath(path);
-    for (final sys in ProtectedLocationFilter.defaultSystemPaths) {
-      if (normalized == sys || normalized.startsWith('$sys/')) {
-        return true;
-      }
-    }
-    for (final user in _userProtectedPaths) {
-      if (normalized == user || normalized.startsWith('$user/')) {
-        return true;
-      }
-    }
-    return false;
+    return _protectedChecker.isProtected(
+      path,
+      operation: ProtectedOperation.filing,
+    );
   }
 
   bool _isSystemProtectedPath(String path) {
-    final normalized = ProtectedLocationFilter.normalizePath(path);
-    for (final sys in ProtectedLocationFilter.defaultSystemPaths) {
-      if (normalized == sys || normalized.startsWith('$sys/')) {
-        return true;
-      }
-    }
-    return false;
+    final match = _protectedChecker.check(
+      path,
+      operation: ProtectedOperation.filing,
+    );
+    return match != null &&
+        match.category != ProtectedLocationCategory.userProtected;
   }
 
   List<ExplorerEntry> _buildDirectoryEntries({

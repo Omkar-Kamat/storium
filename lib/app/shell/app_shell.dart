@@ -309,6 +309,9 @@ class _AppShellState extends State<AppShell> {
     setState(() {
       _selectedV2Destination = destination;
     });
+    if (destination == V2Destination.home) {
+      unawaited(widget.homeController?.refreshInBackground());
+    }
   }
 
   void _openRecommendation(RecommendationAction action) {

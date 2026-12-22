@@ -257,15 +257,22 @@ class SafeFileMover {
         );
       }
       await File(stagingPath).rename(destinationPath);
-      await File(sourcePath).delete();
+      try {
+        await File(sourcePath).delete();
+      } on FileSystemException catch (error) {
+        await _deleteIfExists(destinationPath);
+        throw _classifyFsError(
+          error,
+          'Could not remove source after copy; rolled back destination',
+        );
+      }
+    } on SafeMoveException {
+      rethrow;
     } on FileSystemException catch (error) {
       await _deleteIfExists(stagingPath);
       throw _classifyFsError(error, 'Cross-drive move failed');
     } catch (error) {
       await _deleteIfExists(stagingPath);
-      if (error is SafeMoveException) {
-        rethrow;
-      }
       throw SafeMoveException('Cross-drive move failed: $error');
     }
   }
@@ -340,7 +347,8 @@ class SafeFileMover {
 
   static Future<int?> _defaultFreeSpaceChecker(String directoryPath) async {
     try {
-      final result = await Process.run('df', <String>['-B1', '-P', directoryPath]);
+      final result =
+          await Process.run('df', <String>['-B1', '-P', '--', directoryPath]);
       if (result.exitCode != 0) {
         return null;
       }

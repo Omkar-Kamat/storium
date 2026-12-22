@@ -631,3 +631,20 @@ lib/
     - Results on 100,000 files: full scan `2,981 ms -> 2,630 ms` (-11.8%), startup cache load `327 ms -> 247 ms` (-24.5%), explorer root index `409 ms -> 328 ms` (-19.8%), peak RSS `232.3 MiB`.
   - **Verification:** Extended [`test/accessibility_test.dart`](../test/accessibility_test.dart); verified `flutter analyze --no-pub` (0 issues) and `flutter test -j 2 --no-pub` (all 297 tests passing).
 - **Next:** Prompt 27 (safety and failure audit).
+
+## V2 Entry 27 — 2026-12-22 (Pre-Release Safety & Failure Audit)
+
+- **Status:** Completed pre-release Safety Auditor & Tester audit (no new features added) and documented all traced paths, fixes, and open risks in [`docs/SAFETY_AUDIT_V2.md`](SAFETY_AUDIT_V2.md):
+  - **Serious Findings Fixed:**
+    - Added `ProtectedLocationChecker` re-validation in `LocalSmartCleanupService.moveToRecovery` (`ProtectedOperation.cleanup`) and `LocalFileInboxService.moveToRecovery` (`ProtectedOperation.filing`).
+    - Upgraded `LocalStorageExplorerService._isProtectedPath` / `_isSystemProtectedPath` to use `ProtectedLocationChecker.load(..., settingsService: _settingsService)` so `hiddenConfig` (`~/.ssh`, `~/.gnupg`, `~/.config`, `.env`), `.git`, and `never_touch_folders` are always protected.
+    - Updated `LocalAutoCareService._cleanVerifiedTempFiles` to pass `settingsService: settingsService` to `ProtectedLocationFilter.load` and `ProtectedOperation.automation` to `isProtected`.
+    - Added `destinationPath` rollback in `SafeFileMover._executeMove` if `File(sourcePath).delete()` fails after a cross-device rename.
+    - Added `--` end-of-options delimiters before path arguments in `df` (`SafeFileMover`, `LinuxDiskSpaceProvider`, `LinuxExternalDriveService`) and `xdg-open` (`LocalFileInboxService`).
+    - Triggered `HomeController.refreshInBackground()` when navigating back to `V2Destination.home` in `AppShell._selectV2Destination` so Recovery space accounting stays current after clearing Recovery.
+  - **Open Risks:**
+    - `SafeTrashService.getActuallyRecoveredBytes` sums over the most recent 5,000 `applied` `action_log` rows; long-lived installs with >5,000 actions could age out older `purge` totals.
+    - `LocalSafeTrashFileSystem.copyDirectory` skips symlinks during cross-device directory moves before deleting the source directory.
+    - Legacy Labs-only `AutomationTaskKind.purgeExpiredTrash` (`V2FeatureFlag.labs = false` by default) calls `purgeExpired` without an interactive dialog if explicitly enabled in Labs.
+  - **Verification:** Added [`test/safety_audit_v2_test.dart`](../test/safety_audit_v2_test.dart) covering protection guards, real V1 SQLite DB upgrade + Recovery space accounting, interrupted batch rollback, full disk (`ENOSPC`), removed external drives, and unusual file names; verified `flutter analyze --no-pub` (0 issues) and `flutter test -j 2 --no-pub` (all 305 tests passing).
+- **Next:** Prompt 28 (packaging and release).

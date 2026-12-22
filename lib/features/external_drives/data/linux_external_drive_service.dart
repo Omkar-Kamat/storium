@@ -537,7 +537,7 @@ class LinuxExternalDriveService implements ExternalDriveService {
     String mountPath,
   ) async {
     try {
-      final result = await Process.run('df', <String>['-B1', mountPath]);
+      final result = await Process.run('df', <String>['-B1', '--', mountPath]);
       if (result.exitCode != 0) {
         return null;
       }

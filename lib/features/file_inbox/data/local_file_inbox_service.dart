@@ -8,6 +8,7 @@ import '../../../core/database/models/reviewed_marker_entry.dart';
 import '../../../core/database/repositories/inbox_items_repository.dart';
 import '../../../core/database/repositories/protected_locations_repository.dart';
 import '../../../core/database/repositories/reviewed_markers_repository.dart';
+import '../../../core/services/protected_location_checker.dart';
 import '../../../core/services/safe_trash_service.dart';
 import '../../../core/services/settings_service.dart';
 import '../../dashboard/data/protected_location_filter.dart';
@@ -284,6 +285,11 @@ class LocalFileInboxService implements FileInboxService {
 
   @override
   Future<FileInboxUndoToken> moveToRecovery(FileInboxItem item) async {
+    final checker = await ProtectedLocationChecker.load(
+      _protectedLocationsRepository,
+      settingsService: _settingsService,
+    );
+    checker.ensureAllowed(item.path, operation: ProtectedOperation.filing);
     final trashEntry = await _safeTrashService.moveToHolding(item.path);
     await _inboxItemsRepository.deleteByPath(item.path);
     await _reviewedMarkersRepository.remove(item.path);
@@ -391,7 +397,7 @@ class LocalFileInboxService implements FileInboxService {
   @override
   Future<void> openInFolder(String filePath) async {
     final parent = File(filePath).parent.path;
-    await Process.start('xdg-open', <String>[parent]);
+    await Process.start('xdg-open', <String>['--', parent]);
   }
 
   @override
