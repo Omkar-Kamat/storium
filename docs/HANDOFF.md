@@ -359,3 +359,21 @@ lib/
   - **Plain-Language Glossary (`docs/GLOSSARY.md`):** Added plain wording rules and V1-to-V2 terminology mappings (e.g., *Similar photos* instead of *perceptual hash match*, *Clean unused build files* instead of *purge obsolete artifacts*, *Recovery* vs *Freed on disk*).
   - **Verification:** `flutter analyze` (0 issues) and `flutter test -j 2` (181 tests passing).
 - **Next:** Prompt 3 (database migration).
+
+## V2 Entry 3 — 2026-12-22 (V2 Database Migration & Recovery)
+
+- **Status:** Extended the local SQLite database to schema version `3` (`AppDatabaseSchema`, `AppDatabase`, `DatabaseBackupManager`, `DatabaseMigrationException`) on branch `feature/v2-database-migration`, preserving all V1 (`v1` and `v2`) records without data loss:
+  - **Versioned Migrations & Pre-Migration Backup:** `AppDatabase.openAtPath` checkpoints WAL and creates a versioned pre-migration backup (`<dbPath>.v<fromVersion>.<timestamp>.bak`) before running transactional `v0 -> v1 -> v2 -> v3` migrations.
+  - **Migration Error Screen & Restore (`DatabaseMigrationErrorApp`, `DatabaseMigrationErrorScreen`):** Wired into `lib/main.dart` so any startup migration failure presents a plain-language recovery screen with one-click **Restore Backup**, **Try Again**, and expandable technical details.
+  - **New V2 Schema Tables (v3) & Repositories (`lib/core/database/models/`, `lib/core/database/repositories/`):**
+    - `recommendations`: `id`, `type`, `title`, `description`, `target_path`, `size_bytes`, `priority`, `status`, `snoozed_until`, `created_at`, `updated_at` (`SqliteRecommendationsRepository`)
+    - `ignored_items`: `id`, `path`, `item_type`, `reason`, `ignored_at` (`SqliteIgnoredItemsRepository`)
+    - `scan_snapshots`: `id`, `folder_path`, `snapshot_date`, `total_bytes`, `file_count`, `category_breakdown_json`, `created_at` (`SqliteScanSnapshotsRepository`, lightweight daily folder totals only)
+    - `inbox_items`: `id`, `path` (unique), `source`, `name`, `media_type`, `size_bytes`, `modified_at`, `detected_at`, `review_status`, `reviewed_at`, `review_action`, `suggested_destination` (`SqliteInboxItemsRepository`)
+    - `reviewed_markers`: `path` (PK), `marker_type`, `decision`, `reviewed_at` (`SqliteReviewedMarkersRepository`)
+    - `filing_preferences`: `id`, `pattern`, `pattern_type`, `destination_path`, `usage_count`, `last_used_at`, `created_at` (`SqliteFilingPreferencesRepository`)
+    - `protected_locations`: `path` (PK), `label`, `reason`, `is_system_default`, `created_at` (`SqliteProtectedLocationsRepository`)
+    - `favourite_folders`: `path` (PK), `label`, `sort_order`, `date_subfolder_mode`, `created_at` (`SqliteFavouriteFoldersRepository`)
+    - `auto_care_settings`: `key` (PK), `is_enabled`, `schedule`, `config_json`, `last_run_at`, `updated_at` (`SqliteAutoCareSettingsRepository`)
+  - **Tests & Verification:** Added `test/core/database/v2_migration_test.dart` (verifying `v1 -> v3` and `v2 -> v3` sample database migrations with zero record loss, pre-migration backup creation, rollback & restore on simulated failure, and CRUD for all 9 V2 repositories) and `test/app/database_migration_error_screen_test.dart`. Verified `flutter analyze` (0 issues) and `flutter test -j 2` (192 tests passing).
+- **Next:** Prompt 4 (navigation).

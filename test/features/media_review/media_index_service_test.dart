@@ -21,8 +21,8 @@ void main() {
 
     tearDown(() => db.close());
 
-    test('creates media_index table at schema version 2', () {
-      expect(db.schemaVersion, 2);
+    test('creates media_index table at schema version 2 or later', () {
+      expect(db.schemaVersion, greaterThanOrEqualTo(2));
       final rows = db.raw.select(
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'media_index'",
       );

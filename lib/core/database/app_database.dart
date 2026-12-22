@@ -1,25 +1,54 @@
+import 'dart:io';
+
 import 'package:sqlite3/sqlite3.dart';
 
 import 'app_data_path_resolver.dart';
 import 'app_database_schema.dart';
+import 'database_backup_manager.dart';
+import 'database_migration_exception.dart';
+
+/// Optional hook invoked during schema migration before committing, used in tests.
+typedef MigrationHook =
+    void Function(Database db, int fromVersion, int toVersion);
 
 /// Manages the local SQLite database connection and schema initialization.
 class AppDatabase {
   AppDatabase._(this._database);
 
   /// Opens the persistent database in the user's standard app data directory.
-  factory AppDatabase.open({AppDataPathResolver? pathResolver}) {
+  factory AppDatabase.open({
+    AppDataPathResolver? pathResolver,
+    DatabaseBackupManager backupManager = const DatabaseBackupManager(),
+    MigrationHook? onBeforeFinalizeMigration,
+  }) {
     final resolver = pathResolver ?? const AppDataPathResolver();
     final dbPath = resolver.resolveDatabasePath();
-    return AppDatabase.openAtPath(dbPath);
+    return AppDatabase.openAtPath(
+      dbPath,
+      backupManager: backupManager,
+      onBeforeFinalizeMigration: onBeforeFinalizeMigration,
+    );
   }
 
   /// Opens a persistent SQLite database at [path] and initializes the schema.
-  factory AppDatabase.openAtPath(String path) {
+  ///
+  /// When upgrading an existing database from an older schema version, creates
+  /// a pre-migration backup via [backupManager] before applying versioned
+  /// migrations inside a transaction.
+  factory AppDatabase.openAtPath(
+    String path, {
+    DatabaseBackupManager backupManager = const DatabaseBackupManager(),
+    MigrationHook? onBeforeFinalizeMigration,
+  }) {
     final db = sqlite3.open(path);
     try {
       db.execute('PRAGMA journal_mode = WAL');
-      _configureAndMigrate(db);
+      _configureAndMigrate(
+        db,
+        dbPath: path,
+        backupManager: backupManager,
+        onBeforeFinalizeMigration: onBeforeFinalizeMigration,
+      );
       return AppDatabase._(db);
     } catch (_) {
       db.close();
@@ -28,10 +57,15 @@ class AppDatabase {
   }
 
   /// Opens an isolated in-memory SQLite database for unit testing.
-  factory AppDatabase.openInMemory() {
+  factory AppDatabase.openInMemory({
+    MigrationHook? onBeforeFinalizeMigration,
+  }) {
     final db = sqlite3.openInMemory();
     try {
-      _configureAndMigrate(db);
+      _configureAndMigrate(
+        db,
+        onBeforeFinalizeMigration: onBeforeFinalizeMigration,
+      );
       return AppDatabase._(db);
     } catch (_) {
       db.close();
@@ -44,29 +78,80 @@ class AppDatabase {
   /// Underlying SQLite database handle for repository implementations.
   Database get raw => _database;
 
-  static void _configureAndMigrate(Database db) {
+  static void _configureAndMigrate(
+    Database db, {
+    String? dbPath,
+    DatabaseBackupManager backupManager = const DatabaseBackupManager(),
+    MigrationHook? onBeforeFinalizeMigration,
+  }) {
     db.execute('PRAGMA foreign_keys = ON');
     final versionRows = db.select('PRAGMA user_version');
     final currentVersion = versionRows.first.values.first! as int;
 
-    if (currentVersion < AppDatabaseSchema.currentVersion) {
-      db.execute('BEGIN TRANSACTION');
+    if (currentVersion >= AppDatabaseSchema.currentVersion) {
+      return;
+    }
+
+    String? backupPath;
+    if (dbPath != null && currentVersion > 0 && File(dbPath).existsSync()) {
+      db.execute('PRAGMA wal_checkpoint(TRUNCATE)');
+      backupPath = backupManager.createPreMigrationBackup(
+        dbPath,
+        fromVersion: currentVersion,
+      );
+    }
+
+    db.execute('BEGIN TRANSACTION');
+    try {
+      _applyVersionedMigrations(
+        db,
+        fromVersion: currentVersion,
+        toVersion: AppDatabaseSchema.currentVersion,
+      );
+      onBeforeFinalizeMigration?.call(
+        db,
+        currentVersion,
+        AppDatabaseSchema.currentVersion,
+      );
+      db.execute('PRAGMA user_version = ${AppDatabaseSchema.currentVersion}');
+      db.execute('COMMIT');
+    } catch (error) {
       try {
-        if (currentVersion == 0) {
-          for (final statement in AppDatabaseSchema.createV1Statements) {
-            db.execute(statement);
-          }
-        }
-        if (currentVersion < 2) {
-          for (final statement in AppDatabaseSchema.createV2Statements) {
-            db.execute(statement);
-          }
-        }
-        db.execute('PRAGMA user_version = ${AppDatabaseSchema.currentVersion}');
-        db.execute('COMMIT');
-      } catch (_) {
         db.execute('ROLLBACK');
-        rethrow;
+      } catch (_) {
+        // Ignore rollback failure if SQLite already rolled back the transaction.
+      }
+      throw DatabaseMigrationException(
+        message:
+            'Failed to upgrade the local database from version '
+            '$currentVersion to ${AppDatabaseSchema.currentVersion}.',
+        fromVersion: currentVersion,
+        toVersion: AppDatabaseSchema.currentVersion,
+        databasePath: dbPath,
+        backupPath: backupPath,
+        cause: error,
+      );
+    }
+  }
+
+  static void _applyVersionedMigrations(
+    Database db, {
+    required int fromVersion,
+    required int toVersion,
+  }) {
+    if (fromVersion < 1 && toVersion >= 1) {
+      for (final statement in AppDatabaseSchema.createV1Statements) {
+        db.execute(statement);
+      }
+    }
+    if (fromVersion < 2 && toVersion >= 2) {
+      for (final statement in AppDatabaseSchema.createV2Statements) {
+        db.execute(statement);
+      }
+    }
+    if (fromVersion < 3 && toVersion >= 3) {
+      for (final statement in AppDatabaseSchema.createV3Statements) {
+        db.execute(statement);
       }
     }
   }

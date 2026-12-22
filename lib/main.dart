@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:storage_keeper/app/app.dart';
+import 'package:storage_keeper/app/database_migration_error_screen.dart';
 import 'package:storage_keeper/app/shell/method_channel_system_tray_service.dart';
 import 'package:storage_keeper/core/database/database.dart';
 import 'package:storage_keeper/core/services/notification_service.dart';
@@ -60,7 +61,69 @@ Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   MediaKit.ensureInitialized();
 
-  final database = AppDatabase.open();
+  await _bootApp();
+}
+
+Future<void> _bootApp() async {
+  const pathResolver = AppDataPathResolver();
+  const backupManager = DatabaseBackupManager();
+
+  late final AppDatabase database;
+  try {
+    database = AppDatabase.open(
+      pathResolver: pathResolver,
+    );
+  } on DatabaseMigrationException catch (error) {
+    final dbPath = error.databasePath ?? pathResolver.resolveDatabasePath();
+    final backupPath =
+        error.backupPath ?? backupManager.findLatestBackup(dbPath);
+    final backupLabel = backupPath?.split(Platform.pathSeparator).last;
+
+    runApp(
+      DatabaseMigrationErrorApp(
+        errorMessage: error.message,
+        technicalDetails: error.toString(),
+        backupLabel: backupLabel,
+        onRestoreBackup: backupPath == null
+            ? null
+            : () async {
+                backupManager.restoreFromBackup(
+                  dbPath: dbPath,
+                  backupPath: backupPath,
+                );
+                return true;
+              },
+        onRetry: () => unawaited(_bootApp()),
+      ),
+    );
+    return;
+  } catch (error) {
+    final dbPath = pathResolver.resolveDatabasePath(
+      ensureDirectoryExists: false,
+    );
+    final backupPath = backupManager.findLatestBackup(dbPath);
+    final backupLabel = backupPath?.split(Platform.pathSeparator).last;
+
+    runApp(
+      DatabaseMigrationErrorApp(
+        errorMessage:
+            'Storium could not open its local database at startup.',
+        technicalDetails: error.toString(),
+        backupLabel: backupLabel,
+        onRestoreBackup: backupPath == null
+            ? null
+            : () async {
+                backupManager.restoreFromBackup(
+                  dbPath: dbPath,
+                  backupPath: backupPath,
+                );
+                return true;
+              },
+        onRetry: () => unawaited(_bootApp()),
+      ),
+    );
+    return;
+  }
   final scanCacheRepository = SqliteScanCacheRepository(database);
   final mediaIndexRepository = SqliteMediaIndexRepository(database);
   final settingsRepository = SqliteSettingsRepository(database);
