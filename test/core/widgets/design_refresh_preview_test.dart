@@ -9,8 +9,44 @@ import 'package:storage_keeper/core/theme/app_spacing.dart';
 import 'package:storage_keeper/core/theme/app_theme.dart';
 import 'package:storage_keeper/core/widgets/widgets.dart';
 
+String _resolveMaterialFontsDir() {
+  final flutterRoot = Platform.environment['FLUTTER_ROOT'];
+  if (flutterRoot != null && flutterRoot.isNotEmpty) {
+    final candidate =
+        Directory('$flutterRoot/bin/cache/artifacts/material_fonts');
+    if (candidate.existsSync()) {
+      return candidate.path;
+    }
+  }
+
+  var dir = File(Platform.resolvedExecutable).parent;
+  for (var i = 0; i < 8; i++) {
+    for (final relative in const [
+      'bin/cache/artifacts/material_fonts',
+      'cache/artifacts/material_fonts',
+      'artifacts/material_fonts',
+      'material_fonts',
+    ]) {
+      final candidate = Directory('${dir.path}/$relative');
+      if (candidate.existsSync()) {
+        return candidate.path;
+      }
+    }
+    final parent = dir.parent;
+    if (parent.path == dir.path) {
+      break;
+    }
+    dir = parent;
+  }
+
+  throw StateError(
+    'Unable to locate Flutter material_fonts directory from FLUTTER_ROOT or '
+    '${Platform.resolvedExecutable}.',
+  );
+}
+
 Future<void> _loadPreviewFonts() async {
-  const fontDir = '/home/rythm/flutter/bin/cache/artifacts/material_fonts';
+  final fontDir = _resolveMaterialFontsDir();
   final roboto = FontLoader('Roboto');
   final regularFile = File('$fontDir/Roboto-Regular.ttf');
   if (regularFile.existsSync()) {

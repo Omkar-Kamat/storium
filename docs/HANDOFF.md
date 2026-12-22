@@ -674,3 +674,12 @@ lib/
   - **2.1.0 — Snap Store & Automatic Updates:** Publish the Snap package to the Snap Store (`stable` channel) and add Snap confinement portal testing on clean Ubuntu 24.04/26.04 VMs.
   - **2.1.1 — Recovery & Storage Polish:** Remove the 5,000-row cap on `getActuallyRecoveredBytes` via a dedicated SQLite `SUM` query, add per-folder Storage Timeline drill-down, and support incremental background media thumbnailing.
   - **2.1.2 — Wayland & Labs Graduations:** Native XDG Desktop Portal file-picker refinements on Wayland and evaluate graduating high-demand Labs tools (e.g., selective Dependency Security Advisories) using the [`docs/LABS.md`](LABS.md) promotion checklist.
+
+## V2 Entry 29 — 2026-12-22 (CI Golden Test Font Resolution Fix)
+
+- **Status:** Fixed `test/core/widgets/design_refresh_preview_test.dart` failing in GitHub Actions (`Run flutter test -j 2`) due to a hardcoded local path (`/home/rythm/flutter/bin/cache/artifacts/material_fonts`) in `_loadPreviewFonts()`.
+- **Changes:** Added `_resolveMaterialFontsDir()` in `test/core/widgets/design_refresh_preview_test.dart` to resolve `material_fonts` dynamically from `FLUTTER_ROOT` or by walking up from `Platform.resolvedExecutable`, throwing a clear `StateError` if unavailable.
+- **Verification:**
+  - `flutter analyze --no-pub`: 0 issues.
+  - `flutter test -j 2 --no-pub`: all 305 tests passing.
+- **Next:** Push `main` (and re-tag/re-trigger the `v2.0.0` release workflow if publishing from the updated commit).
