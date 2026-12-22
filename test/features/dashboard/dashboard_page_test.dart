@@ -26,7 +26,16 @@ class _FakeStorageScanner implements StorageScanner {
   Future<StorageScanSnapshot?> loadCachedSnapshot() async => cachedSnapshot;
 
   @override
-  StorageScanSession startScan({String? rootPath}) {
+  Future<bool> hasInterruptedScan({String? rootPath}) async => false;
+
+  @override
+  Future<void> clearInterruptedScan() async {}
+
+  @override
+  StorageScanSession startScan({
+    String? rootPath,
+    bool forceFullRescan = false,
+  }) {
     cancelled = false;
     activeCompleter = Completer<StorageScanSnapshot>();
     activeProgressController = StreamController<ScanProgress>.broadcast();
@@ -56,6 +65,15 @@ class _FakeScanSession implements StorageScanSession {
 
   @override
   Future<StorageScanSnapshot> get result => _scanner.activeCompleter!.future;
+
+  @override
+  bool get isPaused => false;
+
+  @override
+  Future<void> pause() async {}
+
+  @override
+  Future<void> resume() async {}
 
   @override
   Future<void> cancel() async {

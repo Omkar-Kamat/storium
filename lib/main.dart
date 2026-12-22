@@ -153,9 +153,14 @@ Future<void> _bootApp() async {
     settingsService: settingsService,
   );
 
+  final scanSnapshotsRepository = SqliteScanSnapshotsRepository(database);
+  final protectedLocationsRepository =
+      SqliteProtectedLocationsRepository(database);
   final storageScanner = IsolateStorageScanner(
     scanCacheRepository: scanCacheRepository,
     settingsService: settingsService,
+    scanSnapshotsRepository: scanSnapshotsRepository,
+    protectedLocationsRepository: protectedLocationsRepository,
   );
 
   final cleanupService = LocalCleanupService(

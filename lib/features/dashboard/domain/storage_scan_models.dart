@@ -82,6 +82,8 @@ class ScanProgress {
     required this.currentPath,
     this.isComplete = false,
     this.isCancelled = false,
+    this.isPaused = false,
+    this.isIncremental = false,
   });
 
   /// Number of files visited so far.
@@ -98,6 +100,12 @@ class ScanProgress {
 
   /// Whether the scan stopped because cancellation was requested.
   final bool isCancelled;
+
+  /// Whether the scan is currently paused.
+  final bool isPaused;
+
+  /// Whether this scan is running incrementally using cached metadata/watches.
+  final bool isIncremental;
 }
 
 /// Complete snapshot of storage usage for the Dashboard screen.
@@ -112,6 +120,8 @@ class StorageScanSnapshot {
     required this.scannedAt,
     required this.isFromCache,
     required this.rootPath,
+    this.isIncremental = false,
+    this.changedFilesCount = 0,
   });
 
   /// Disk capacity and free/used space on the scanned volume.
@@ -137,6 +147,12 @@ class StorageScanSnapshot {
 
   /// Root directory that was scanned.
   final String rootPath;
+
+  /// Whether this snapshot was produced by an incremental scan.
+  final bool isIncremental;
+
+  /// Number of new, modified, or removed files processed during this scan.
+  final int changedFilesCount;
 }
 
 /// Thrown when a background storage scan is cancelled before completion.

@@ -35,7 +35,16 @@ class _FakeStorageScanner implements StorageScanner {
   Future<StorageScanSnapshot?> loadCachedSnapshot() async => cachedSnapshot;
 
   @override
-  StorageScanSession startScan({String? rootPath}) {
+  Future<bool> hasInterruptedScan({String? rootPath}) async => false;
+
+  @override
+  Future<void> clearInterruptedScan() async {}
+
+  @override
+  StorageScanSession startScan({
+    String? rootPath,
+    bool forceFullRescan = false,
+  }) {
     throw UnimplementedError();
   }
 }

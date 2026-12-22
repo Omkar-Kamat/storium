@@ -429,3 +429,13 @@ lib/
   - **Verification:** Added `test/features/dashboard/home_controller_test.dart` and `test/features/dashboard/home_page_test.dart`; verified `flutter analyze` (0 issues), `flutter test -j 2` (all 227 tests passing), and `flutter build linux --debug`.
 - **Phase Status:** Phase B is complete.
 - **Next:** Prompt 8 (incremental scanning).
+
+## V2 Entry 8 — 2026-12-22 (Incremental Scanner, Folder Watching & Snapshots)
+
+- **Status:** Upgraded the background storage scanner (`IsolateStorageScanner`, `LocalFolderWatcher`, `ProtectedLocationFilter`, `ScanCheckpoint`, `StreamingSnapshotAccumulator`, `DashboardController`) on branch `feature/v2-incremental-scanner`, wired to `SqliteScanSnapshotsRepository` and `SqliteProtectedLocationsRepository` in `lib/main.dart`:
+  - **Incremental Scanning & Folder Watching:** Scans only changed/new/deleted files using cached file modification timestamps + sizes and `LocalFolderWatcher` (`inotify` per-directory watch tracking dirty directories with automatic overflow fallback to an mtime walk), plus a `forceFullRescan` option on `StorageScanner.startScan`.
+  - **Pause, Resume, Cancel & Mid-Scan Survival:** Added `pause()`, `resume()`, `isPaused`, and `cancel()` on `StorageScanSession` and `DashboardController`, and persisted streaming `ScanCheckpoint` state (`dashboard_scan_checkpoint`) + SQLite batches so interrupted scans resume from where they left off after app restart.
+  - **Lightweight Daily Snapshots:** `StreamingSnapshotAccumulator` computes category and top-level folder totals in O(categories + top-level folders) memory and persists lightweight daily rows to `scan_snapshots` (`ScanSnapshotsRepository`) without ever storing file copies.
+  - **Low Memory & Protected Locations:** Streams worker results in 1,000-record batches, aggregates/loads `scan_cache` in 5,000-row pages (`SqliteScanCacheRepository.getPage`, `deleteByPaths`, `deleteByPrefix`), and skips default Linux system paths (`/proc`, `/sys`, `/dev`, `/run`, `/snap`, `/boot`, `/lost+found`) plus user-configured `ProtectedLocationsRepository` entries.
+  - **100,000-File Sandbox & Suite Verification:** Tested against `~/StorageKeeperSandbox` at 100,000 files (`full=2063ms`, `watchZero=307ms`, `mtimeInc=1404ms` with 10 changed files, `maxRssFull=179.0MB`, `maxRssInc=208.3MB`, `10` lightweight snapshot rows saved; sandbox reset cleanly afterwards). Verified `flutter analyze` (0 issues) and `flutter test -j 2` (all 232 tests passing).
+- **Next:** Prompt 9 (Storage Explorer).

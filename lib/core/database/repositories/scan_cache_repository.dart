@@ -24,8 +24,23 @@ abstract interface class ScanCacheRepository {
   /// Returns all cached entries ordered by size descending, then path ascending.
   Future<List<ScanCacheEntry>> getAll();
 
+  /// Returns a page of cached entries ordered by path ascending.
+  Future<List<ScanCacheEntry>> getPage({
+    required int limit,
+    required int offset,
+  });
+
+  /// Returns the total number of cached file entries.
+  Future<int> countAll();
+
   /// Removes the cached entry for [path].
   Future<void> deleteByPath(String path);
+
+  /// Removes all cached entries whose paths are in [paths].
+  Future<void> deleteByPaths(List<String> paths);
+
+  /// Removes all cached entries under [pathPrefix].
+  Future<void> deleteByPrefix(String pathPrefix);
 
   /// Clears all entries from the scan cache.
   Future<void> clearAll();
@@ -126,12 +141,77 @@ class SqliteScanCacheRepository implements ScanCacheRepository {
   }
 
   @override
+  Future<List<ScanCacheEntry>> getPage({
+    required int limit,
+    required int offset,
+  }) async {
+    final rows = _database.raw.select(
+      'SELECT path, size_bytes, modified_at, category, sha256, scanned_at '
+      'FROM ${AppDatabaseSchema.scanCacheTable} '
+      'ORDER BY path ASC LIMIT ? OFFSET ?',
+      <Object?>[limit, offset],
+    );
+    return rows.map(_mapRow).toList(growable: false);
+  }
+
+  @override
+  Future<int> countAll() async {
+    final rows = _database.raw.select(
+      'SELECT COUNT(*) AS cnt FROM ${AppDatabaseSchema.scanCacheTable}',
+    );
+    return rows.first['cnt'] as int;
+  }
+
+  @override
   Future<void> deleteByPath(String path) async {
     final statement = _database.raw.prepare(
       'DELETE FROM ${AppDatabaseSchema.scanCacheTable} WHERE path = ?',
     );
     try {
       statement.execute(<Object?>[path]);
+    } finally {
+      statement.close();
+    }
+  }
+
+  @override
+  Future<void> deleteByPaths(List<String> paths) async {
+    if (paths.isEmpty) {
+      return;
+    }
+    final db = _database.raw;
+    final statement = db.prepare(
+      'DELETE FROM ${AppDatabaseSchema.scanCacheTable} WHERE path = ?',
+    );
+    db.execute('BEGIN TRANSACTION');
+    try {
+      for (final path in paths) {
+        statement.execute(<Object?>[path]);
+      }
+      db.execute('COMMIT');
+    } catch (_) {
+      db.execute('ROLLBACK');
+      rethrow;
+    } finally {
+      statement.close();
+    }
+  }
+
+  @override
+  Future<void> deleteByPrefix(String pathPrefix) async {
+    final normalized = pathPrefix.endsWith('/')
+        ? pathPrefix.substring(0, pathPrefix.length - 1)
+        : pathPrefix;
+    final escaped = normalized
+        .replaceAll('\\', '\\\\')
+        .replaceAll('%', '\\%')
+        .replaceAll('_', '\\_');
+    final statement = _database.raw.prepare(
+      'DELETE FROM ${AppDatabaseSchema.scanCacheTable} '
+      "WHERE path = ? OR path LIKE ? ESCAPE '\\'",
+    );
+    try {
+      statement.execute(<Object?>[normalized, '$escaped/%']);
     } finally {
       statement.close();
     }

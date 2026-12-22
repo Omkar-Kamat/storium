@@ -45,6 +45,7 @@ class DashboardController extends ChangeNotifier {
   ScanProgress? _progress;
   String? _errorMessage;
   bool _isScanning = false;
+  bool _isPaused = false;
   bool _isCancelling = false;
   bool _initialized = false;
   bool _disposed = false;
@@ -66,6 +67,9 @@ class DashboardController extends ChangeNotifier {
 
   /// Whether a background scan is currently running.
   bool get isScanning => _isScanning;
+
+  /// Whether the active background scan is paused.
+  bool get isPaused => _isPaused;
 
   /// Whether cancellation has been requested for the active scan.
   bool get isCancelling => _isCancelling;
@@ -148,18 +152,25 @@ class DashboardController extends ChangeNotifier {
   }
 
   /// Starts a background storage scan if one is not already running.
-  Future<void> startScan({String? rootPath}) async {
+  Future<void> startScan({
+    String? rootPath,
+    bool forceFullRescan = false,
+  }) async {
     if (_disposed || scanner == null || _isScanning) {
       return;
     }
 
     _isScanning = true;
+    _isPaused = false;
     _isCancelling = false;
     _progress = null;
     _errorMessage = null;
     notifyListeners();
 
-    final session = scanner!.startScan(rootPath: rootPath);
+    final session = scanner!.startScan(
+      rootPath: rootPath,
+      forceFullRescan: forceFullRescan,
+    );
     _activeSession = session;
 
     await _progressSubscription?.cancel();
@@ -168,6 +179,7 @@ class DashboardController extends ChangeNotifier {
         return;
       }
       _progress = update;
+      _isPaused = update.isPaused;
       notifyListeners();
     });
 
@@ -198,12 +210,35 @@ class DashboardController extends ChangeNotifier {
       _activeSession = null;
       if (!_disposed) {
         _isScanning = false;
+        _isPaused = false;
         _isCancelling = false;
         _progress = null;
         notifyListeners();
       }
       unawaited(subscription?.cancel());
     }
+  }
+
+  /// Pauses the currently running background scan.
+  Future<void> pauseScan() async {
+    final session = _activeSession;
+    if (session == null || _isPaused || _isCancelling || _disposed) {
+      return;
+    }
+    _isPaused = true;
+    notifyListeners();
+    await session.pause();
+  }
+
+  /// Resumes a paused background scan.
+  Future<void> resumeScan() async {
+    final session = _activeSession;
+    if (session == null || !_isPaused || _isCancelling || _disposed) {
+      return;
+    }
+    _isPaused = false;
+    notifyListeners();
+    await session.resume();
   }
 
   /// Requests cancellation of the currently running background scan.
