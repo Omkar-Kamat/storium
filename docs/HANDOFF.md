@@ -349,3 +349,13 @@ lib/
   - Highlighted V1 data-loss risks and all places assuming `SafeTrashService.moveToHolding` frees disk space (`recoveredBytes`, `spaceSavedBytes`, `freedBytes`, `bytesReclaimed`, `spaceRecoveredBytes`, and missing Recovery manual purge UI).
   - Proposed an 8-step V2 execution order with rough effort estimates.
 - **Next:** Prompt 2 (V2 branch, rules and feature flags).
+
+## V2 Entry 2 — 2026-12-22 (V2 Preparation, Feature Flags & Glossary)
+
+- **Status:** Prepared the repository for the Version 2 upgrade on `release/2.0`:
+  - **Git Tag & Long-Lived Branch:** Tagged `develop` (`be91320`) as `v1.0-final` and created long-lived branch `release/2.0` from `main` (`31928e1`, which carries `v1.0.0` and `docs/V2_AUDIT.md`). All V2 feature branches start from `release/2.0`.
+  - **Feature-Flag Service (`lib/core/services/feature_flag_service.dart`):** Added `FeatureFlagService` / `DefaultFeatureFlagService` and `V2FeatureFlag` (`newHome`, `newStorage`, `fileInbox`, `recovery`, `autoCare`, `hibernation`, `labs`) backed by `SettingsService` (all defaulting to `false` so V1 and V2 screens can coexist during migration), with unit tests in `test/core/services/feature_flag_service_test.dart`.
+  - **V2 Principles (`GEMINI.md` & `.agents/rules/project-rules.md`):** Added the V2 product & design principles (fewer screens, recommendations over tools, plain language, local only, safe by default, nothing deleted without approval) and documented `release/2.0` as the base branch for V2 feature branches.
+  - **Plain-Language Glossary (`docs/GLOSSARY.md`):** Added plain wording rules and V1-to-V2 terminology mappings (e.g., *Similar photos* instead of *perceptual hash match*, *Clean unused build files* instead of *purge obsolete artifacts*, *Recovery* vs *Freed on disk*).
+  - **Verification:** `flutter analyze` (0 issues) and `flutter test -j 2` (181 tests passing).
+- **Next:** Prompt 3 (database migration).
