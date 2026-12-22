@@ -21,7 +21,7 @@ void main() {
     });
 
     test('all V2 flags default to false when unset', () async {
-      expect(V2FeatureFlag.values, hasLength(7));
+      expect(V2FeatureFlag.values, hasLength(8));
       final all = await flagService.getAll();
       expect(all.keys, containsAll(V2FeatureFlag.values));
       for (final flag in V2FeatureFlag.values) {

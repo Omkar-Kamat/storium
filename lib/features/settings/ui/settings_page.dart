@@ -11,11 +11,15 @@ class SettingsPage extends StatefulWidget {
   /// Creates the [SettingsPage].
   const SettingsPage({
     this.controller,
+    this.onOpenLabs,
     super.key,
   });
 
   /// Optional controller backing the Settings screen.
   final SettingsController? controller;
+
+  /// Optional callback to open the hidden Labs area.
+  final VoidCallback? onOpenLabs;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -57,6 +61,10 @@ class _SettingsPageState extends State<SettingsPage> {
                 description: 'Connect a SettingsController to manage preferences.',
               ),
             ),
+            if (widget.onOpenLabs != null) ...[
+              const SizedBox(height: AppSpacing.lg),
+              _buildLabsCard(widget.onOpenLabs!),
+            ],
           ],
         ),
       );
@@ -208,10 +216,30 @@ class _SettingsPageState extends State<SettingsPage> {
                   ],
                 ),
               ),
+              if (widget.onOpenLabs != null) ...[
+                const SizedBox(height: AppSpacing.lg),
+                _buildLabsCard(widget.onOpenLabs!),
+              ],
             ],
           ),
         );
       },
+    );
+  }
+
+  Widget _buildLabsCard(VoidCallback onOpenLabs) {
+    return AppCard(
+      title: 'Labs & Experimental Tools',
+      subtitle:
+          'Access developer tools, legacy automation, and V2 feature flags.',
+      trailing: OutlinedButton.icon(
+        onPressed: onOpenLabs,
+        icon: const Icon(Icons.science_outlined, size: 18),
+        label: const Text('Open Labs'),
+      ),
+      child: const Text(
+        'Experimental and legacy tools live in Labs while V2 screens roll out.',
+      ),
     );
   }
 }

@@ -5,8 +5,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:storage_keeper/app/app.dart';
 import 'package:storage_keeper/app/database_migration_error_screen.dart';
+import 'package:storage_keeper/app/shell/app_shell.dart';
 import 'package:storage_keeper/app/shell/method_channel_system_tray_service.dart';
+import 'package:storage_keeper/app/shell/v2_destination.dart';
 import 'package:storage_keeper/core/database/database.dart';
+import 'package:storage_keeper/core/services/feature_flag_service.dart';
 import 'package:storage_keeper/core/services/notification_service.dart';
 import 'package:storage_keeper/core/services/safe_file_mover.dart';
 import 'package:storage_keeper/core/services/safe_trash_service.dart';
@@ -319,8 +322,28 @@ Future<void> _bootApp() async {
     ),
   );
 
+  final featureFlagService = DefaultFeatureFlagService(settingsService);
+  final initialV2NavigationEnabled = await featureFlagService.isEnabled(
+    V2FeatureFlag.newNavigation,
+  );
+  final initialLabsEnabled = await featureFlagService.isEnabled(
+    V2FeatureFlag.labs,
+  );
+  final savedV2DestinationName = await settingsService.getString(
+    AppShell.lastVisitedV2DestinationKey,
+  );
+  var initialV2Destination = V2Destination.fromName(savedV2DestinationName);
+  if (initialV2Destination == V2Destination.labs && !initialLabsEnabled) {
+    initialV2Destination = V2Destination.home;
+  }
+
   runApp(
     StorageKeeperApp(
+      featureFlagService: featureFlagService,
+      settingsService: settingsService,
+      initialV2NavigationEnabled: initialV2NavigationEnabled,
+      initialLabsEnabled: initialLabsEnabled,
+      initialV2Destination: initialV2Destination,
       dashboardController: dashboardController,
       cleanupController: cleanupController,
       fileFinderController: fileFinderController,

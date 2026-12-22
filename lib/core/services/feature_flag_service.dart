@@ -5,6 +5,9 @@ import 'settings_service.dart';
 /// Each flag defaults to `false` so existing V1 screens remain active until
 /// the corresponding V2 experience is ready and enabled in settings.
 enum V2FeatureFlag {
+  /// New V2 navigation shell (Home, Storage, Organise, Maintain + Activity, Settings).
+  newNavigation('v2_flag_new_navigation'),
+
   /// New unified V2 Home screen.
   newHome('v2_flag_new_home'),
 

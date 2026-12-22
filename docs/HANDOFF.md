@@ -377,3 +377,24 @@ lib/
     - `auto_care_settings`: `key` (PK), `is_enabled`, `schedule`, `config_json`, `last_run_at`, `updated_at` (`SqliteAutoCareSettingsRepository`)
   - **Tests & Verification:** Added `test/core/database/v2_migration_test.dart` (verifying `v1 -> v3` and `v2 -> v3` sample database migrations with zero record loss, pre-migration backup creation, rollback & restore on simulated failure, and CRUD for all 9 V2 repositories) and `test/app/database_migration_error_screen_test.dart`. Verified `flutter analyze` (0 issues) and `flutter test -j 2` (192 tests passing).
 - **Next:** Prompt 4 (navigation).
+
+## V2 Entry 4 — 2026-12-22 (V2 Navigation Shell)
+
+- **Status:** Replaced the V1 navigation with the V2 navigation structure behind `V2FeatureFlag.newNavigation` (`v2_flag_new_navigation`, defaulting to `false` so V1 remains intact) on branch `feature/v2-navigation`:
+  - **V2 Sidebar & Destinations (`V2Destination`, `V2Sidebar`, `AppShell`):** Primary destinations (`Home`, `Storage`, `Organise`, `Maintain`) in the main list and footer destinations (`Activity`, `Settings`) pinned at the bottom, plus a hidden `Labs` area (`LabsPage`) reachable from `Settings` (`Open Labs`), `Alt+Shift+L`, or pinned to the footer when `V2FeatureFlag.labs` is enabled.
+  - **Keyboard Shortcuts & Last Visited Destination:** Added `Alt+1..6` (plus `Alt+7` when `Labs` is pinned and `Alt+Shift+L` anytime) with `Focus(autofocus: true)` in `AppShell`, and persisted/restored the last visited V2 destination via `SettingsService` (`v2_last_destination`), falling back to `Home` if `Labs` is hidden.
+  - **Old Screen to New Destination Mapping:**
+
+| Old V1 Screen | V2 Destination / Area | Temporary Target / Notes |
+| --- | --- | --- |
+| `Dashboard` (`DashboardPage`) | **Home** (Primary) | Points to `DashboardPage` |
+| `Cleanup` (`CleanupPage`) | **Storage** (Primary) | Points to `CleanupPage` |
+| `Media Review` (`MediaReviewPage`) | **Organise** (Primary) | Points to `MediaReviewPage` |
+| `Updates` (`UpdatesPage`) | **Maintain** (Primary) | Points to `UpdatesPage` |
+| `Activity` (`ActivityPage`) | **Activity** (Footer) | Points to `ActivityPage` |
+| `Settings` (`SettingsPage`) | **Settings** (Footer) | Points to `SettingsPage` (with `Open Labs` entry) |
+| `Automation` (`AutomationPage`) | **Labs** (Hidden) | Hosted inside `LabsPage` (`Automation` tab) during transition |
+| `Developer` (`DeveloperPage`) | **Labs** (Hidden) | Hosted inside `LabsPage` (`Developer` tab) during transition |
+
+  - **Verification:** `flutter analyze` (0 issues), `flutter test -j 2` (all 199 tests passing, including `test/app/shell/v2_navigation_test.dart`), and `flutter build linux --debug` verified.
+- **Next:** Prompt 5 (design refresh).

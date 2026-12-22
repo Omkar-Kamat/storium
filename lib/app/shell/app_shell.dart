@@ -4,6 +4,9 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:storage_keeper/app/shell/app_destination.dart';
 import 'package:storage_keeper/app/shell/app_sidebar.dart';
+import 'package:storage_keeper/app/shell/v2_destination.dart';
+import 'package:storage_keeper/core/services/feature_flag_service.dart';
+import 'package:storage_keeper/core/services/settings_service.dart';
 import 'package:storage_keeper/core/services/system_tray_service.dart';
 import 'package:storage_keeper/features/activity/ui/activity_controller.dart';
 import 'package:storage_keeper/features/activity/ui/activity_page.dart';
@@ -19,6 +22,7 @@ import 'package:storage_keeper/features/developer/ui/dependency_manager_controll
 import 'package:storage_keeper/features/developer/ui/developer_cache_controller.dart';
 import 'package:storage_keeper/features/developer/ui/developer_controller.dart';
 import 'package:storage_keeper/features/developer/ui/developer_page.dart';
+import 'package:storage_keeper/features/labs/ui/labs_page.dart';
 import 'package:storage_keeper/features/media_review/domain/swipe_review_service.dart';
 import 'package:storage_keeper/features/media_review/ui/audio_organizer_controller.dart';
 import 'package:storage_keeper/features/media_review/ui/documents_organizer_controller.dart';
@@ -37,6 +41,11 @@ class AppShell extends StatefulWidget {
   /// Creates the [AppShell].
   const AppShell({
     this.initialDestination = AppDestination.dashboard,
+    this.initialV2Destination,
+    this.initialV2NavigationEnabled = false,
+    this.initialLabsEnabled = false,
+    this.featureFlagService,
+    this.settingsService,
     this.dashboardController,
     this.cleanupController,
     this.fileFinderController,
@@ -59,8 +68,26 @@ class AppShell extends StatefulWidget {
     super.key,
   });
 
-  /// Initial destination displayed when the shell mounts.
+  /// Settings key used to remember the last visited V2 destination.
+  static const String lastVisitedV2DestinationKey = 'v2_last_destination';
+
+  /// Initial V1 destination displayed when the shell mounts.
   final AppDestination initialDestination;
+
+  /// Optional initial V2 destination displayed when V2 navigation is active.
+  final V2Destination? initialV2Destination;
+
+  /// Initial state for [V2FeatureFlag.newNavigation] before async load finishes.
+  final bool initialV2NavigationEnabled;
+
+  /// Initial state for [V2FeatureFlag.labs] before async load finishes.
+  final bool initialLabsEnabled;
+
+  /// Optional feature-flag service controlling V2 navigation rollout.
+  final FeatureFlagService? featureFlagService;
+
+  /// Optional settings service used to persist the last visited destination.
+  final SettingsService? settingsService;
 
   /// Optional controller shared with [DashboardPage].
   final DashboardController? dashboardController;
@@ -124,13 +151,85 @@ class AppShell extends StatefulWidget {
 }
 
 class _AppShellState extends State<AppShell> {
+  static const List<LogicalKeyboardKey> _numberKeys = <LogicalKeyboardKey>[
+    LogicalKeyboardKey.digit1,
+    LogicalKeyboardKey.digit2,
+    LogicalKeyboardKey.digit3,
+    LogicalKeyboardKey.digit4,
+    LogicalKeyboardKey.digit5,
+    LogicalKeyboardKey.digit6,
+    LogicalKeyboardKey.digit7,
+    LogicalKeyboardKey.digit8,
+  ];
+
   late AppDestination _selectedDestination;
+  late V2Destination _selectedV2Destination;
+  late bool _isV2Navigation;
+  late bool _isLabsEnabled;
+  bool _hasUserNavigated = false;
 
   @override
   void initState() {
     super.initState();
     _selectedDestination = widget.initialDestination;
+    _selectedV2Destination = widget.initialV2Destination ?? V2Destination.home;
+    _isV2Navigation = widget.initialV2NavigationEnabled;
+    _isLabsEnabled = widget.initialLabsEnabled;
     unawaited(widget.trayService?.initialize(onAction: _handleTrayAction));
+    unawaited(_loadShellPreferences());
+  }
+
+  Future<void> _loadShellPreferences() async {
+    final flagService = widget.featureFlagService;
+    final settingsService = widget.settingsService;
+
+    var nextV2Nav = _isV2Navigation;
+    var nextLabs = _isLabsEnabled;
+    if (flagService != null) {
+      nextV2Nav = await flagService.isEnabled(V2FeatureFlag.newNavigation);
+      nextLabs = await flagService.isEnabled(V2FeatureFlag.labs);
+    }
+
+    V2Destination? restoredDestination;
+    if (settingsService != null &&
+        widget.initialV2Destination == null &&
+        !_hasUserNavigated) {
+      final savedName = await settingsService.getString(
+        AppShell.lastVisitedV2DestinationKey,
+      );
+      restoredDestination = V2Destination.fromName(savedName);
+      if (restoredDestination == V2Destination.labs && !nextLabs) {
+        restoredDestination = V2Destination.home;
+      }
+    }
+
+    if (!mounted) {
+      return;
+    }
+
+    setState(() {
+      _isV2Navigation = nextV2Nav;
+      _isLabsEnabled = nextLabs;
+      if (restoredDestination != null && !_hasUserNavigated) {
+        _selectedV2Destination = restoredDestination;
+      }
+    });
+  }
+
+  Future<void> _refreshFeatureFlags() async {
+    final flagService = widget.featureFlagService;
+    if (flagService == null) {
+      return;
+    }
+    final nextV2Nav = await flagService.isEnabled(V2FeatureFlag.newNavigation);
+    final nextLabs = await flagService.isEnabled(V2FeatureFlag.labs);
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _isV2Navigation = nextV2Nav;
+      _isLabsEnabled = nextLabs;
+    });
   }
 
   void _handleTrayAction(TrayAction action) {
@@ -141,12 +240,24 @@ class _AppShellState extends State<AppShell> {
       case TrayAction.open:
         unawaited(widget.trayService?.showWindow());
       case TrayAction.quickClean:
-        _selectDestination(AppDestination.cleanup);
+        if (_isV2Navigation) {
+          _selectV2Destination(V2Destination.storage);
+        } else {
+          _selectDestination(AppDestination.cleanup);
+        }
       case TrayAction.checkUpdates:
-        _selectDestination(AppDestination.updates);
+        if (_isV2Navigation) {
+          _selectV2Destination(V2Destination.maintain);
+        } else {
+          _selectDestination(AppDestination.updates);
+        }
         unawaited(widget.updatesController?.checkNow());
       case TrayAction.swipeReview:
-        _selectDestination(AppDestination.mediaReview);
+        if (_isV2Navigation) {
+          _selectV2Destination(V2Destination.organise);
+        } else {
+          _selectDestination(AppDestination.mediaReview);
+        }
       case TrayAction.quit:
         unawaited(widget.trayService?.quit());
     }
@@ -161,7 +272,23 @@ class _AppShellState extends State<AppShell> {
     });
   }
 
-  Widget _buildPage(AppDestination destination) {
+  void _selectV2Destination(V2Destination destination) {
+    _hasUserNavigated = true;
+    unawaited(
+      widget.settingsService?.setString(
+        AppShell.lastVisitedV2DestinationKey,
+        destination.name,
+      ),
+    );
+    if (destination == _selectedV2Destination) {
+      return;
+    }
+    setState(() {
+      _selectedV2Destination = destination;
+    });
+  }
+
+  Widget _buildV1Page(AppDestination destination) {
     return switch (destination) {
       AppDestination.dashboard => DashboardPage(
         key: const ValueKey(AppDestination.dashboard),
@@ -211,38 +338,111 @@ class _AppShellState extends State<AppShell> {
     };
   }
 
-  @override
-  Widget build(BuildContext context) {
-    const numberKeys = <LogicalKeyboardKey>[
-      LogicalKeyboardKey.digit1,
-      LogicalKeyboardKey.digit2,
-      LogicalKeyboardKey.digit3,
-      LogicalKeyboardKey.digit4,
-      LogicalKeyboardKey.digit5,
-      LogicalKeyboardKey.digit6,
-      LogicalKeyboardKey.digit7,
-      LogicalKeyboardKey.digit8,
-    ];
-    final bindings = <ShortcutActivator, VoidCallback>{
-      for (var i = 0; i < AppDestination.values.length && i < numberKeys.length; i++)
-        SingleActivator(numberKeys[i], alt: true): () =>
+  Widget _buildV2Page(V2Destination destination) {
+    return switch (destination) {
+      V2Destination.home => DashboardPage(
+        key: const ValueKey(V2Destination.home),
+        controller: widget.dashboardController,
+        onCleanNow: () => _selectV2Destination(V2Destination.storage),
+        onUpdateNow: () => _selectV2Destination(V2Destination.maintain),
+        onSortMedia: () => _selectV2Destination(V2Destination.organise),
+      ),
+      V2Destination.storage => CleanupPage(
+        key: const ValueKey(V2Destination.storage),
+        controller: widget.cleanupController,
+        fileFinderController: widget.fileFinderController,
+        duplicateController: widget.duplicateController,
+      ),
+      V2Destination.organise => MediaReviewPage(
+        key: const ValueKey(V2Destination.organise),
+        controller: widget.mediaLibraryController,
+        swipeReviewService: widget.swipeReviewService,
+        folderTargetsController: widget.folderTargetsController,
+        smartSessionsController: widget.smartSessionsController,
+        audioOrganizerController: widget.audioOrganizerController,
+        documentsOrganizerController: widget.documentsOrganizerController,
+        downloadsInboxController: widget.downloadsInboxController,
+      ),
+      V2Destination.maintain => UpdatesPage(
+        key: const ValueKey(V2Destination.maintain),
+        controller: widget.updatesController,
+      ),
+      V2Destination.activity => ActivityPage(
+        key: const ValueKey(V2Destination.activity),
+        controller: widget.activityController,
+      ),
+      V2Destination.settings => SettingsPage(
+        key: const ValueKey(V2Destination.settings),
+        controller: widget.settingsController,
+        onOpenLabs: () => _selectV2Destination(V2Destination.labs),
+      ),
+      V2Destination.labs => LabsPage(
+        key: const ValueKey(V2Destination.labs),
+        developerController: widget.developerController,
+        developerCacheController: widget.developerCacheController,
+        dependencyManagerController: widget.dependencyManagerController,
+        automationController: widget.automationController,
+        featureFlagService: widget.featureFlagService,
+        onFlagsChanged: () => unawaited(_refreshFeatureFlags()),
+      ),
+    };
+  }
+
+  Map<ShortcutActivator, VoidCallback> _buildShortcuts() {
+    if (_isV2Navigation) {
+      final ordered = <V2Destination>[
+        ...V2Destination.primaryValues,
+        ...V2Destination.footerValues,
+        if (_isLabsEnabled) V2Destination.labs,
+      ];
+      return <ShortcutActivator, VoidCallback>{
+        for (var i = 0; i < ordered.length && i < _numberKeys.length; i++)
+          SingleActivator(_numberKeys[i], alt: true): () =>
+              _selectV2Destination(ordered[i]),
+        const SingleActivator(LogicalKeyboardKey.keyL, alt: true, shift: true):
+            () => _selectV2Destination(V2Destination.labs),
+      };
+    }
+
+    return <ShortcutActivator, VoidCallback>{
+      for (
+        var i = 0;
+        i < AppDestination.values.length && i < _numberKeys.length;
+        i++
+      )
+        SingleActivator(_numberKeys[i], alt: true): () =>
             _selectDestination(AppDestination.values[i]),
     };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final sidebar = _isV2Navigation
+        ? V2Sidebar(
+            selectedDestination: _selectedV2Destination,
+            onDestinationSelected: _selectV2Destination,
+            showLabs: _isLabsEnabled,
+          )
+        : AppSidebar(
+            selectedDestination: _selectedDestination,
+            onDestinationSelected: _selectDestination,
+          );
+
+    final activePage = _isV2Navigation
+        ? _buildV2Page(_selectedV2Destination)
+        : _buildV1Page(_selectedDestination);
 
     return CallbackShortcuts(
-      bindings: bindings,
-      child: FocusTraversalGroup(
-        policy: ReadingOrderTraversalPolicy(),
-        child: Scaffold(
+      bindings: _buildShortcuts(),
+      child: Focus(
+        autofocus: true,
+        child: FocusTraversalGroup(
+          policy: ReadingOrderTraversalPolicy(),
+          child: Scaffold(
           body: Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              FocusTraversalGroup(
-                child: AppSidebar(
-                  selectedDestination: _selectedDestination,
-                  onDestinationSelected: _selectDestination,
-                ),
-              ),
+              FocusTraversalGroup(child: sidebar),
               Expanded(
                 child: FocusTraversalGroup(
                   child: AnimatedSwitcher(
@@ -263,13 +463,14 @@ class _AppShellState extends State<AppShell> {
                         ),
                       );
                     },
-                    child: _buildPage(_selectedDestination),
+                    child: activePage,
                   ),
                 ),
               ),
             ],
           ),
         ),
+      ),
       ),
     );
   }

@@ -1,5 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:storage_keeper/app/shell/app_shell.dart';
+import 'package:storage_keeper/app/shell/v2_destination.dart';
+import 'package:storage_keeper/core/services/feature_flag_service.dart';
+import 'package:storage_keeper/core/services/settings_service.dart';
 import 'package:storage_keeper/core/services/system_tray_service.dart';
 import 'package:storage_keeper/core/theme/app_theme.dart';
 import 'package:storage_keeper/features/activity/ui/activity_controller.dart';
@@ -26,6 +29,11 @@ class StorageKeeperApp extends StatelessWidget {
   /// Creates the root [StorageKeeperApp] widget.
   const StorageKeeperApp({
     this.themeMode = ThemeMode.system,
+    this.featureFlagService,
+    this.settingsService,
+    this.initialV2NavigationEnabled = false,
+    this.initialLabsEnabled = false,
+    this.initialV2Destination,
     this.dashboardController,
     this.cleanupController,
     this.fileFinderController,
@@ -50,6 +58,21 @@ class StorageKeeperApp extends StatelessWidget {
 
   /// Theme mode used by [MaterialApp], defaulting to [ThemeMode.system].
   final ThemeMode themeMode;
+
+  /// Optional feature-flag service controlling V2 navigation rollout.
+  final FeatureFlagService? featureFlagService;
+
+  /// Optional settings service used to persist the last visited destination.
+  final SettingsService? settingsService;
+
+  /// Initial state for [V2FeatureFlag.newNavigation] before async load finishes.
+  final bool initialV2NavigationEnabled;
+
+  /// Initial state for [V2FeatureFlag.labs] before async load finishes.
+  final bool initialLabsEnabled;
+
+  /// Optional initial V2 destination displayed when V2 navigation is active.
+  final V2Destination? initialV2Destination;
 
   /// Optional controller wired to the Dashboard screen.
   final DashboardController? dashboardController;
@@ -117,6 +140,11 @@ class StorageKeeperApp extends StatelessWidget {
       darkTheme: AppTheme.dark(),
       themeMode: themeMode,
       home: AppShell(
+        featureFlagService: featureFlagService,
+        settingsService: settingsService,
+        initialV2NavigationEnabled: initialV2NavigationEnabled,
+        initialLabsEnabled: initialLabsEnabled,
+        initialV2Destination: initialV2Destination,
         dashboardController: dashboardController,
         cleanupController: cleanupController,
         fileFinderController: fileFinderController,
