@@ -589,6 +589,7 @@ class _FilterBar extends StatelessWidget {
               suffixIcon: controller.searchQuery.isEmpty
                   ? null
                   : IconButton(
+                      tooltip: 'Clear search',
                       icon: const Icon(Icons.clear, size: 16),
                       onPressed: () {
                         searchController.clear();

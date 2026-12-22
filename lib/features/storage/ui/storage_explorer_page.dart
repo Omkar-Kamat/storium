@@ -400,15 +400,44 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
     if (_searchFocusNode.hasFocus) {
       return KeyEventResult.ignored;
     }
+    final entries = widget.controller.snapshot?.entries ?? const <ExplorerEntry>[];
+    final selected = widget.controller.selectedEntry;
     if (event.logicalKey == LogicalKeyboardKey.space) {
-      if (widget.controller.selectedEntry != null &&
-          !widget.controller.selectedEntry!.isFolder) {
+      if (selected != null && !selected.isFolder) {
         unawaited(widget.controller.toggleQuickLook());
         return KeyEventResult.handled;
       }
     } else if (event.logicalKey == LogicalKeyboardKey.escape &&
         widget.controller.isQuickLookOpen) {
       widget.controller.closeQuickLook();
+      return KeyEventResult.handled;
+    } else if (event.logicalKey == LogicalKeyboardKey.arrowDown &&
+        entries.isNotEmpty) {
+      final idx = selected == null
+          ? -1
+          : entries.indexWhere((e) => e.path == selected.path);
+      final nextIdx = (idx + 1).clamp(0, entries.length - 1);
+      unawaited(widget.controller.selectEntry(entries[nextIdx]));
+      return KeyEventResult.handled;
+    } else if (event.logicalKey == LogicalKeyboardKey.arrowUp &&
+        entries.isNotEmpty) {
+      final idx = selected == null
+          ? entries.length
+          : entries.indexWhere((e) => e.path == selected.path);
+      final prevIdx = (idx - 1).clamp(0, entries.length - 1);
+      unawaited(widget.controller.selectEntry(entries[prevIdx]));
+      return KeyEventResult.handled;
+    } else if (event.logicalKey == LogicalKeyboardKey.enter &&
+        selected != null) {
+      if (selected.isFolder) {
+        unawaited(widget.controller.openEntry(selected));
+      } else {
+        unawaited(widget.controller.toggleQuickLook());
+      }
+      return KeyEventResult.handled;
+    } else if (event.logicalKey == LogicalKeyboardKey.backspace &&
+        widget.controller.canNavigateUp) {
+      unawaited(widget.controller.navigateUp());
       return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
@@ -776,8 +805,8 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
         Row(
           children: [
             Expanded(
-              child: SizedBox(
-                height: 38,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 38),
                 child: TextField(
                   controller: _searchController,
                   focusNode: _searchFocusNode,
@@ -832,8 +861,8 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
               ),
               tooltip:
                   controller.sortDirection == ExplorerSortDirection.descending
-                      ? 'Descending'
-                      : 'Ascending',
+                      ? 'Sort descending'
+                      : 'Sort ascending',
               icon: Icon(
                 controller.sortDirection == ExplorerSortDirection.descending
                     ? Icons.arrow_downward

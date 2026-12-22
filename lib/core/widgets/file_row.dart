@@ -71,9 +71,15 @@ class _FileRowState extends State<FileRow> {
             ? colorScheme.secondaryContainer.withValues(alpha: 0.65)
             : Colors.transparent;
 
-    Widget content = MouseRegion(
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
+    Widget content = Semantics(
+      selected: widget.isSelected,
+      button: widget.onTap != null || widget.onSelectedChanged != null,
+      label: widget.sizeText != null
+          ? '${widget.title}, ${widget.sizeText}'
+          : widget.title,
+      child: MouseRegion(
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
       child: InkWell(
         onTap: widget.onTap ??
             (widget.onSelectedChanged != null
@@ -157,6 +163,7 @@ class _FileRowState extends State<FileRow> {
             ],
           ),
         ),
+      ),
       ),
     );
 
