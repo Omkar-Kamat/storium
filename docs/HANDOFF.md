@@ -683,3 +683,19 @@ lib/
   - `flutter analyze --no-pub`: 0 issues.
   - `flutter test -j 2 --no-pub`: all 305 tests passing.
 - **Next:** Push `main` (and re-tag/re-trigger the `v2.0.0` release workflow if publishing from the updated commit).
+
+---
+
+# Storium V3 Handoff
+
+## V3 Entry 1 — 2026-12-26 (Documentation Setup)
+
+- **Status:** Completed V3 documentation setup (no code changes):
+  - Confirmed all seven V3 documents exist under `docs/`: `docs/AGENTS.md`, `docs/AUTHENTICATION_V3.md`, `docs/SCANNER_V3.md`, `docs/V3_ARCHITECTURE.md`, `docs/V3_ROADMAP.md`, `docs/V3_SPEC.md`, and `docs/V3_TESTING.md`.
+  - Merged V3 `AGENTS.md` with `GEMINI.md` and `.agents/rules/project-rules.md` into root [`AGENTS.md`](../AGENTS.md), and synchronised `GEMINI.md` and `.agents/rules/project-rules.md` while keeping the stronger safety rules and leaving the user's working-tree `docs/AGENTS.md` untouched.
+  - Created [`docs/V3_PROGRESS.md`](V3_PROGRESS.md) as an unchecked copy of all Phase 0–8 checklists from [`docs/V3_ROADMAP.md`](V3_ROADMAP.md).
+  - Documented discrepancies between the V3 docs and the repository (e.g., `AGENTS.md` root vs `docs/AGENTS.md` placement, `release/2.0` vs V3 branching rule, suggested `V3_ARCHITECTURE.md` layout vs current `lib/` layout, and V2 export disclaimers vs audited `v2.0.0` repo state).
+- **Verification:**
+  - `flutter analyze --no-pub`: 0 issues.
+  - `flutter test -j 2 --no-pub`: all 305 tests passing.
+- **Next:** Prompt 2 (repository audit).
