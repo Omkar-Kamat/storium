@@ -6,8 +6,8 @@ Copied from [V3_ROADMAP.md](V3_ROADMAP.md). All checkboxes start unchecked and m
 
 - [x] Audit V2 repository and identify duplicated services; verify which documented functionality exists.
 - [x] Map features, database schemas, recovery records, packaging and privilege escalation.
-- [ ] Establish reproducible release-build performance baselines.
-- [ ] Profile filesystem enumeration, metadata, database, memory and UI bottlenecks.
+- [x] Establish reproducible release-build performance baselines.
+- [x] Profile filesystem enumeration, metadata, database, memory and UI bottlenecks.
 - [ ] Create approved V3 development branch and migration strategy.
 
 **Exit gate:** Existing architecture, performance limitations, migration constraints and authentication behaviour documented; baseline conditions recorded; architecture and branch approach approved. Do not assume all documented V2 features are complete.

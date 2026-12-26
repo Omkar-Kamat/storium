@@ -712,3 +712,17 @@ lib/
   - `flutter analyze --no-pub`: 0 issues.
   - `flutter test -j 2 --no-pub`: all 305 tests passing.
 - **Next:** Prompt 3 (performance baseline).
+
+## V3 Entry 3 — 2026-12-26 (V2 Release-Build Performance Baseline)
+
+- **Status:** Built the reproducible release-mode benchmark harness in [`benchmarks/`](../benchmarks/) and recorded the unmodified V2 baseline (PRF-01 to PRF-06) in [`docs/V3_BASELINE.md`](V3_BASELINE.md) (no scanner or UI code modified):
+  - **Fixture Generator (`benchmarks/fixture_generator.dart`):** Deterministic 10K, 100K, and 1M-file datasets across four workload profiles (`deep_trees`, `flat_dirs`, `mixed_media`, `dev_projects` including `.git/` exclusions) with ground-truth manifests and 1% incremental mutation support.
+  - **Scanner & Stage Harness (`benchmarks/scanner_benchmark.dart`, `benchmarks/bench_stats.dart`, `benchmarks/run_benchmarks.sh`):** Compiled via `dart build cli` (AOT release with `sqlite3` native assets), measuring cold, warm (no-watcher & watcher fast-path), and incremental scans, isolated stage timings (enumeration, metadata, DB batch upserts, checkpoint writes, aggregation), startup (`loadCachedSnapshot`, `LocalStorageExplorerService.browse`), search latency (`searchByPath`, `LocalFastNavigationService.search`), and peak `VmHWM`.
+  - **UI Frame Harness (`benchmarks/frame_benchmark.dart`):** Built via `flutter build linux --release -t benchmarks/frame_benchmark.dart`, recording `SchedulerBinding` build/raster/total frame timings during live 100K scan + `StorageExplorerPage` navigation.
+  - **Key Baseline Findings (1M files, NVMe `ext4`, Ubuntu 26.04.1):** Cold scan median **58.25 s** (p95 **70.71 s**), warm no-watcher **44.98 s**, warm watcher 0-dirty **45.54 s** (due to `startWatching` walking all 215K dirs on finalize), incremental 1% **37.27 s**, cached startup **2.44 s**, explorer root index **5.32 s**, search **201.39 ms**, peak `VmHWM` **673.14 MiB**; 100K UI frame median **4.38 ms**, p95 **13.30 ms**, max **175.51 ms** (main-isolate SQLite/index stall).
+  - Updated [`docs/V3_PROGRESS.md`](V3_PROGRESS.md) Phase 0 baseline and profiling checkboxes.
+- **Verification:**
+  - `flutter analyze --no-pub`: 0 issues.
+  - `flutter test -j 2 --no-pub`: all 305 tests passing.
+  - Release-build benchmarks (`dart build cli` + `flutter build linux --release -t benchmarks/frame_benchmark.dart`): 10K (5 runs), 100K (5 runs + 304 UI frames), and 1M (3 runs) completed with `correctnessVerified: true`.
+- **Next:** Prompt 4 (migration inventory).
