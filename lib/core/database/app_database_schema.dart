@@ -1,7 +1,7 @@
 /// SQLite schema definitions and table/column constants for Storium.
 abstract final class AppDatabaseSchema {
   /// Current SQLite schema version stored in `PRAGMA user_version`.
-  static const int currentVersion = 3;
+  static const int currentVersion = 4;
 
   /// Name of the action log table.
   static const String actionLogTable = 'action_log';
@@ -47,6 +47,22 @@ abstract final class AppDatabaseSchema {
 
   /// Name of the V2 Auto Care settings table.
   static const String autoCareSettingsTable = 'auto_care_settings';
+
+  /// Name of the V3 unified index volumes table.
+  static const String indexVolumesTable = 'index_volumes';
+
+  /// Name of the V3 unified index scan sessions and generations table.
+  static const String indexScanSessionsTable = 'index_scan_sessions';
+
+  /// Name of the V3 unified index files and directories table.
+  static const String indexEntriesTable = 'index_entries';
+
+  /// Name of the V3 unified index directory aggregates table.
+  static const String indexDirectoryAggregatesTable =
+      'index_directory_aggregates';
+
+  /// Name of the V3 unified index entry fingerprints/analysis table.
+  static const String indexEntryAnalysisTable = 'index_entry_analysis';
 
   /// DDL statements executed when initializing schema version 1.
   static const List<String> createV1Statements = <String>[
@@ -255,5 +271,126 @@ abstract final class AppDatabaseSchema {
       updated_at INTEGER NOT NULL
     )
     ''',
+  ];
+
+  /// DDL statements executed when migrating to schema version 4 (V3 shared index).
+  static const List<String> createV4Statements = <String>[
+    '''
+    CREATE TABLE $indexVolumesTable (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      volume_key TEXT NOT NULL UNIQUE,
+      device_id INTEGER,
+      mount_path TEXT NOT NULL,
+      label TEXT NOT NULL DEFAULT '',
+      filesystem_type TEXT NOT NULL DEFAULT '',
+      is_removable INTEGER NOT NULL DEFAULT 0,
+      is_online INTEGER NOT NULL DEFAULT 1,
+      total_bytes INTEGER,
+      available_bytes INTEGER,
+      supports_hard_links INTEGER NOT NULL DEFAULT 1,
+      supports_allocated_size INTEGER NOT NULL DEFAULT 1,
+      last_seen_at INTEGER NOT NULL,
+      last_scanned_at INTEGER,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    )
+    ''',
+    'CREATE INDEX idx_index_volumes_online ON $indexVolumesTable (is_online, mount_path)',
+    'CREATE INDEX idx_index_volumes_mount_path ON $indexVolumesTable (mount_path)',
+    '''
+    CREATE TABLE $indexScanSessionsTable (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      volume_id INTEGER NOT NULL REFERENCES $indexVolumesTable(id) ON DELETE CASCADE,
+      root_path TEXT NOT NULL,
+      generation INTEGER NOT NULL,
+      scan_kind TEXT NOT NULL DEFAULT 'full',
+      status TEXT NOT NULL DEFAULT 'running',
+      started_at INTEGER NOT NULL,
+      completed_at INTEGER,
+      last_checkpoint_at INTEGER,
+      checkpoint_cursor TEXT,
+      files_discovered INTEGER NOT NULL DEFAULT 0,
+      dirs_discovered INTEGER NOT NULL DEFAULT 0,
+      logical_bytes INTEGER NOT NULL DEFAULT 0,
+      allocated_bytes INTEGER NOT NULL DEFAULT 0,
+      error_count INTEGER NOT NULL DEFAULT 0,
+      skipped_count INTEGER NOT NULL DEFAULT 0,
+      is_stale INTEGER NOT NULL DEFAULT 0,
+      error_message TEXT
+    )
+    ''',
+    'CREATE INDEX idx_index_scan_sessions_volume_gen ON $indexScanSessionsTable (volume_id, generation DESC)',
+    'CREATE INDEX idx_index_scan_sessions_status ON $indexScanSessionsTable (status, started_at DESC)',
+    'CREATE INDEX idx_index_scan_sessions_root ON $indexScanSessionsTable (root_path, generation DESC)',
+    '''
+    CREATE TABLE $indexEntriesTable (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      volume_id INTEGER NOT NULL REFERENCES $indexVolumesTable(id) ON DELETE CASCADE,
+      parent_id INTEGER REFERENCES $indexEntriesTable(id) ON DELETE CASCADE,
+      path TEXT NOT NULL UNIQUE,
+      name TEXT NOT NULL,
+      entry_kind TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'other',
+      device_id INTEGER,
+      inode INTEGER,
+      link_count INTEGER NOT NULL DEFAULT 1,
+      is_hard_linked INTEGER NOT NULL DEFAULT 0,
+      logical_size_bytes INTEGER NOT NULL DEFAULT 0,
+      allocated_size_bytes INTEGER NOT NULL DEFAULT 0,
+      modified_at INTEGER NOT NULL,
+      accessed_at INTEGER,
+      changed_at INTEGER,
+      created_at_fs INTEGER,
+      permissions INTEGER,
+      is_hidden INTEGER NOT NULL DEFAULT 0,
+      scan_generation INTEGER NOT NULL DEFAULT 0,
+      last_seen_session_id INTEGER REFERENCES $indexScanSessionsTable(id) ON DELETE SET NULL,
+      freshness_state TEXT NOT NULL DEFAULT 'fresh',
+      indexed_at INTEGER NOT NULL
+    )
+    ''',
+    'CREATE INDEX idx_index_entries_parent_name ON $indexEntriesTable (parent_id, name ASC, id ASC)',
+    'CREATE INDEX idx_index_entries_parent_size ON $indexEntriesTable (parent_id, logical_size_bytes DESC, id ASC)',
+    'CREATE INDEX idx_index_entries_parent_alloc ON $indexEntriesTable (parent_id, allocated_size_bytes DESC, id ASC)',
+    'CREATE INDEX idx_index_entries_parent_mtime ON $indexEntriesTable (parent_id, modified_at DESC, id ASC)',
+    'CREATE INDEX idx_index_entries_volume_inode ON $indexEntriesTable (volume_id, device_id, inode)',
+    'CREATE INDEX idx_index_entries_category_size ON $indexEntriesTable (category, logical_size_bytes DESC, id ASC)',
+    'CREATE INDEX idx_index_entries_volume_gen ON $indexEntriesTable (volume_id, scan_generation)',
+    'CREATE INDEX idx_index_entries_name ON $indexEntriesTable (name COLLATE NOCASE)',
+    '''
+    CREATE TABLE $indexDirectoryAggregatesTable (
+      directory_id INTEGER PRIMARY KEY REFERENCES $indexEntriesTable(id) ON DELETE CASCADE,
+      volume_id INTEGER NOT NULL REFERENCES $indexVolumesTable(id) ON DELETE CASCADE,
+      direct_file_count INTEGER NOT NULL DEFAULT 0,
+      direct_dir_count INTEGER NOT NULL DEFAULT 0,
+      recursive_file_count INTEGER NOT NULL DEFAULT 0,
+      recursive_dir_count INTEGER NOT NULL DEFAULT 0,
+      logical_size_bytes INTEGER NOT NULL DEFAULT 0,
+      allocated_size_bytes INTEGER NOT NULL DEFAULT 0,
+      unique_inode_count INTEGER NOT NULL DEFAULT 0,
+      category_breakdown_json TEXT NOT NULL DEFAULT '{}',
+      scan_generation INTEGER NOT NULL DEFAULT 0,
+      computed_at INTEGER NOT NULL
+    )
+    ''',
+    'CREATE INDEX idx_index_dir_agg_volume_size ON $indexDirectoryAggregatesTable (volume_id, logical_size_bytes DESC)',
+    '''
+    CREATE TABLE $indexEntryAnalysisTable (
+      entry_id INTEGER PRIMARY KEY REFERENCES $indexEntriesTable(id) ON DELETE CASCADE,
+      partial_hash TEXT,
+      sha256 TEXT,
+      perceptual_hash TEXT,
+      media_width INTEGER,
+      media_height INTEGER,
+      media_duration_ms INTEGER,
+      validated_mtime INTEGER NOT NULL,
+      validated_size_bytes INTEGER NOT NULL,
+      validated_inode INTEGER,
+      analyzed_at INTEGER NOT NULL
+    )
+    ''',
+    'CREATE INDEX idx_index_analysis_sha256 ON $indexEntryAnalysisTable (sha256)',
+    'CREATE INDEX idx_index_analysis_partial_hash ON $indexEntryAnalysisTable (partial_hash)',
+    'CREATE INDEX idx_index_analysis_phash ON $indexEntryAnalysisTable (perceptual_hash)',
   ];
 }

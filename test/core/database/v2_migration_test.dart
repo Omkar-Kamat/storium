@@ -69,7 +69,7 @@ void main() {
       addTearDown(migrated.close);
 
       expect(migrated.schemaVersion, AppDatabaseSchema.currentVersion);
-      expect(migrated.schemaVersion, 3);
+      expect(migrated.schemaVersion, greaterThanOrEqualTo(3));
 
       // Verify pre-migration backup exists.
       const backupManager = DatabaseBackupManager();
@@ -165,7 +165,8 @@ void main() {
       final migrated = AppDatabase.openAtPath(dbPath);
       addTearDown(migrated.close);
 
-      expect(migrated.schemaVersion, 3);
+      expect(migrated.schemaVersion, AppDatabaseSchema.currentVersion);
+      expect(migrated.schemaVersion, greaterThanOrEqualTo(3));
       final media = await SqliteMediaIndexRepository(
         migrated,
       ).getAll(mediaType: 'photo');
@@ -211,7 +212,7 @@ void main() {
       }
 
       expect(caught.fromVersion, 1);
-      expect(caught.toVersion, 3);
+      expect(caught.toVersion, AppDatabaseSchema.currentVersion);
       expect(caught.backupPath, isNotNull);
       expect(File(caught.backupPath!).existsSync(), isTrue);
 

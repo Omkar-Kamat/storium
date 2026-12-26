@@ -738,3 +738,19 @@ lib/
   - `flutter analyze --no-pub`: 0 issues.
   - `flutter test -j 2 --no-pub`: all 307 tests passing (including 2 new seeded V1/V2 fixture migration tests).
 - **Next:** Stop at Phase 0 exit gate for user approval of architecture, performance limits, migration constraints, and `v3/develop` branch approach before starting Phase 1.
+
+## V3 Entry 5 — 2026-12-26 (Shared Index Storage Layer — Schema v4)
+
+- **Status:** Implemented the V3 shared index storage layer (`IDX-01` to `IDX-07`, `IDX-09`, `IDX-10`) on `v3/develop` without migrating existing features yet:
+  - **SQLite Schema v4 ([`lib/core/database/app_database_schema.dart`](../lib/core/database/app_database_schema.dart), [`lib/core/database/app_database.dart`](../lib/core/database/app_database.dart)):** Bumped `AppDatabaseSchema.currentVersion` to `4` and added `createV4Statements` for `index_volumes`, `index_scan_sessions`, `index_entries`, `index_directory_aggregates`, and `index_entry_analysis` with covering indexes for parent/category/size/mtime keyset pagination, `(volume_id, device_id, inode)` hard-link/rename identity, generation pruning, and hash lookup.
+  - **Pure-Dart Models & Repository Interfaces ([`lib/core/database/models/unified_index_models.dart`](../lib/core/database/models/unified_index_models.dart), [`lib/core/database/repositories/index_volume_repository.dart`](../lib/core/database/repositories/index_volume_repository.dart), [`lib/core/database/repositories/index_scan_session_repository.dart`](../lib/core/database/repositories/index_scan_session_repository.dart), [`lib/core/database/repositories/unified_index_repository.dart`](../lib/core/database/repositories/unified_index_repository.dart)):**
+    - Separate `logical_size_bytes` and `allocated_size_bytes`, `link_count`/`is_hard_linked`, and hard-link-aware SQLite accounting (`computeVolumeAccounting`, `computeSubtreeAccounting` deduplicating `(device_id, inode)`).
+    - Offline volume tracking (`is_online`, `last_seen_at`) preserving disconnected entries and blocking `pruneDeletedInGeneration` on offline volumes.
+    - Keyset pagination (`listChildrenKeyset`, `queryEntriesKeyset`) across `nameAsc`, `logicalSizeDesc`, `allocatedSizeDesc`, and `modifiedAtDesc`.
+    - Monotonic scan generations, durable checkpoints, and `markUnseenAsStale` for incomplete scans.
+  - **Reference Fixture & Tests ([`test/fixtures/index_reference_fixture.dart`](../test/fixtures/index_reference_fixture.dart), [`test/core/database/unified_index_test.dart`](../test/core/database/unified_index_test.dart)):** Verified V3→V4 upgrade, sparse & hard-link accounting against ground-truth fixture totals, directory aggregates, analysis/hash lookup, keyset pagination without duplicates/gaps, incomplete scan staleness, and offline volume preservation.
+  - **Updated [`docs/V3_PROGRESS.md`](V3_PROGRESS.md):** Checked off `Implement unified persistent index, volume identities and directory aggregates`.
+- **Verification:**
+  - `flutter analyze --no-pub`: 0 issues.
+  - `flutter test -j 2 --no-pub`: all 313 tests passing.
+- **Next:** Prompt 6 (enumeration core).

@@ -154,6 +154,11 @@ class AppDatabase {
         db.execute(statement);
       }
     }
+    if (fromVersion < 4 && toVersion >= 4) {
+      for (final statement in AppDatabaseSchema.createV4Statements) {
+        db.execute(statement);
+      }
+    }
   }
 
   /// Returns the current `PRAGMA user_version` of this database.
