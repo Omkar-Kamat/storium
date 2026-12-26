@@ -699,3 +699,16 @@ lib/
   - `flutter analyze --no-pub`: 0 issues.
   - `flutter test -j 2 --no-pub`: all 305 tests passing.
 - **Next:** Prompt 2 (repository audit).
+
+## V3 Entry 2 — 2026-12-26 (Repository Audit)
+
+- **Status:** Completed Phase 0 repository audit in [`docs/V3_AUDIT.md`](V3_AUDIT.md) (no application code modified):
+  - Verified which V2 features are actively wired (`Home`, `Storage`, `Organise`, `Maintain`, `Activity`, `Settings`, hidden `Labs`) and identified 7 unwired V1 services still present in `lib/features/media_review/data/` and `lib/features/cleanup/data/`.
+  - Mapped all features, services, SQLite schema v3 (15 tables + settings-stored operational JSON blobs), Recovery records (XDG Trash + `trash_index` + V1 `holding/` migration + 5,000-row `action_log` cap), `.deb`/Snap/desktop/metainfo packaging, and every `pkexec`/`systemctl` privilege escalation call site in `LocalUpdateService` (9+ separate `pkexec` sites, no Polkit policy or session reuse).
+  - Catalogued duplicated scanners (9 crawlers), previews (4 paths), thumbnail caches (3 paths), file lists/grids (5 implementations), mutators, and schedulers (`SystemdSchedulerService` vs `LocalAutoCareService._syncAutoCareTimer`).
+  - Recorded test coverage per service, all leftover `Storage Keeper` / `storage_keeper` / `storage-keeper` identifiers, and gaps against the `docs/V3_SPEC.md` preserve and consolidate tables.
+  - Updated [`docs/V3_PROGRESS.md`](V3_PROGRESS.md) Phase 0 audit checkboxes.
+- **Verification:**
+  - `flutter analyze --no-pub`: 0 issues.
+  - `flutter test -j 2 --no-pub`: all 305 tests passing.
+- **Next:** Prompt 3 (performance baseline).

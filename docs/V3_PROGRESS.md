@@ -4,8 +4,8 @@ Copied from [V3_ROADMAP.md](V3_ROADMAP.md). All checkboxes start unchecked and m
 
 ## Phase 0 — Repository audit and baseline (1 week)
 
-- [ ] Audit V2 repository and identify duplicated services; verify which documented functionality exists.
-- [ ] Map features, database schemas, recovery records, packaging and privilege escalation.
+- [x] Audit V2 repository and identify duplicated services; verify which documented functionality exists.
+- [x] Map features, database schemas, recovery records, packaging and privilege escalation.
 - [ ] Establish reproducible release-build performance baselines.
 - [ ] Profile filesystem enumeration, metadata, database, memory and UI bottlenecks.
 - [ ] Create approved V3 development branch and migration strategy.
