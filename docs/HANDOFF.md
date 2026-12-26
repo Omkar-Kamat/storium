@@ -726,3 +726,15 @@ lib/
   - `flutter test -j 2 --no-pub`: all 305 tests passing.
   - Release-build benchmarks (`dart build cli` + `flutter build linux --release -t benchmarks/frame_benchmark.dart`): 10K (5 runs), 100K (5 runs + 304 UI frames), and 1M (3 runs) completed with `correctnessVerified: true`.
 - **Next:** Prompt 4 (migration inventory).
+
+## V3 Entry 4 — 2026-12-26 (Phase 0 Exit: Migration Plan, Fixtures, Branch & Architecture Deviations)
+
+- **Status:** Completed remaining Phase 0 deliverables on branch `v3/develop` (branched from `main` at `e41dca3`):
+  - **Migration Inventory & Plan ([`docs/V3_MIGRATION_PLAN.md`](V3_MIGRATION_PLAN.md)):** Inventoried all V1 (`user_version = 1`) and V2 (`user_version = 3`) database tables and settings JSON blobs, XDG data/cache folders, Recovery locations (`holding/` vs. XDG `Trash/{files,info}`), app/IPC IDs, 8 `storage-keeper-*.{service,timer}` systemd units, `.desktop`/metainfo/Nautilus integration files, CLI flags (`HeadlessCliParser`), and settings export bundles (`storage-keeper-settings.json`). Documented WAL-safe backup gap and MIG-01..10 constraints.
+  - **Seeded V1 & V2 Fixtures ([`test/fixtures/migration_install_fixture.dart`](../test/fixtures/migration_install_fixture.dart), [`test/core/database/migration_fixtures_test.dart`](../test/core/database/migration_fixtures_test.dart)):** Added isolated temporary XDG installation fixtures for V1 (`user_version = 1` + `holding/` + systemd unit + Nautilus + settings bundle) and V2 (`user_version = 3` WAL + XDG Trash + protected/favourite/filing/snapshot/auto_care + operation journal), verifying idempotent V1→V3 and V2→V3 migration.
+  - **Architecture Deviations ([`docs/V3_ARCHITECTURE.md`](V3_ARCHITECTURE.md) §7):** Updated with audited layout/consolidation deviations, safety/Recovery/WAL-backup gaps, V2 1M release-baseline limits, and the exact root cause of repeated administrator password prompts (9+ uncoordinated `pkexec` calls in `LocalUpdateService` with no Polkit `.policy` or session reuse).
+  - **Updated [`docs/V3_PROGRESS.md`](V3_PROGRESS.md):** Checked off the final Phase 0 task.
+- **Verification:**
+  - `flutter analyze --no-pub`: 0 issues.
+  - `flutter test -j 2 --no-pub`: all 307 tests passing (including 2 new seeded V1/V2 fixture migration tests).
+- **Next:** Stop at Phase 0 exit gate for user approval of architecture, performance limits, migration constraints, and `v3/develop` branch approach before starting Phase 1.
