@@ -43,6 +43,11 @@ class AppDatabase {
     final db = sqlite3.open(path);
     try {
       db.execute('PRAGMA journal_mode = WAL');
+      db.execute('PRAGMA synchronous = NORMAL');
+      db.execute('PRAGMA wal_autocheckpoint = 4000');
+      db.execute('PRAGMA cache_size = -16384');
+      db.execute('PRAGMA temp_store = MEMORY');
+      db.execute('PRAGMA busy_timeout = 5000');
       _configureAndMigrate(
         db,
         dbPath: path,

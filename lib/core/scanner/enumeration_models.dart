@@ -107,6 +107,8 @@ class EnumerationRequest {
     this.maxInFlightBatches = 16,
     this.maxRecordedSkips = 256,
     this.maxRecordedErrors = 256,
+    this.resumeDirectories,
+    this.emitCheckpointFrontier = false,
   });
 
   /// Root directory to enumerate.
@@ -147,6 +149,14 @@ class EnumerationRequest {
 
   /// Maximum individual [EnumerationError] samples retained in the result.
   final int maxRecordedErrors;
+
+  /// Optional directory frontier to resume from instead of starting at
+  /// [rootPath] (SCN-15).
+  final List<String>? resumeDirectories;
+
+  /// Whether [EnumerationProgress.pendingDirPaths] should include the current
+  /// unvisited directory frontier for durable checkpointing (SCN-15).
+  final bool emitCheckpointFrontier;
 }
 
 /// Lightweight record for a single enumerated filesystem entry.
@@ -249,6 +259,7 @@ class EnumerationProgress {
     required this.activeWorkers,
     required this.pendingDirs,
     required this.currentPath,
+    this.pendingDirPaths = const <String>[],
   });
 
   /// Cumulative regular files discovered.
@@ -280,6 +291,10 @@ class EnumerationProgress {
 
   /// Most recent directory path being enumerated.
   final String currentPath;
+
+  /// Optional snapshot of unvisited/in-flight directories when
+  /// [EnumerationRequest.emitCheckpointFrontier] is enabled.
+  final List<String> pendingDirPaths;
 }
 
 /// Record of an intentionally skipped location (SCN-19, SCN-20, SCN-23).

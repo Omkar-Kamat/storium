@@ -387,9 +387,11 @@ Future<void> _coordinatorEntrypoint(_CoordinatorInit init) async {
     }
 
     final rootDeviceId = rootStat.deviceId;
-    state.markDirVisited(rootStat.deviceId, rootStat.inode);
+    if (req.resumeDirectories == null) {
+      state.markDirVisited(rootStat.deviceId, rootStat.inode);
+    }
 
-    if (req.includeDirectories) {
+    if (req.includeDirectories && req.resumeDirectories == null) {
       final rootName = _basename(normalizedRoot);
       init.replyPort.send(
         EnumerationBatch(
@@ -473,9 +475,12 @@ Future<void> _runSingleWorkerInCoordinator({
   required Stopwatch stopwatch,
 }) async {
   final req = state.request;
-  final pending = <String>[state.normalizedRoot];
+  final pending = <String>[
+    ...(req.resumeDirectories ?? <String>[state.normalizedRoot]),
+  ];
   var batch = <EnumeratedEntry>[];
   var lastProgressMs = 0;
+  var dirsSinceYield = 0;
 
   void flushBatch() {
     if (batch.isEmpty) {
@@ -496,6 +501,18 @@ Future<void> _runSingleWorkerInCoordinator({
   while (pending.isNotEmpty) {
     if (isCancelled()) {
       break;
+    }
+    if (req.emitCheckpointFrontier) {
+      // Flush any completed batches and emit frontier before blocking on pause.
+      flushBatch();
+      replyPort.send(
+        state.buildProgress(
+          activeWorkers: 0,
+          pendingDirs: pending.length,
+          currentPath: pending.last,
+          pendingDirPaths: List<String>.unmodifiable(pending),
+        ),
+      );
     }
     await waitIfPaused();
     if (isCancelled()) {
@@ -547,11 +564,23 @@ Future<void> _runSingleWorkerInCoordinator({
     }
 
     final elapsed = stopwatch.elapsedMilliseconds;
+    dirsSinceYield++;
     if (elapsed - lastProgressMs >= 80) {
       lastProgressMs = elapsed;
+      dirsSinceYield = 0;
       replyPort.send(
-        state.buildProgress(activeWorkers: 1, pendingDirs: pending.length, currentPath: dirPath),
+        state.buildProgress(
+          activeWorkers: 1,
+          pendingDirs: pending.length,
+          currentPath: dirPath,
+          pendingDirPaths: req.emitCheckpointFrontier
+              ? List<String>.unmodifiable(pending)
+              : const <String>[],
+        ),
       );
+      await Future<void>.delayed(Duration.zero);
+    } else if (dirsSinceYield >= 8) {
+      dirsSinceYield = 0;
       await Future<void>.delayed(Duration.zero);
     }
   }
@@ -571,13 +600,29 @@ Future<void> _runWorkerPool({
   required Stopwatch stopwatch,
 }) async {
   final req = state.request;
-  final pending = <String>[state.normalizedRoot];
+  final pending = <String>[
+    ...(req.resumeDirectories ?? <String>[state.normalizedRoot]),
+  ];
   final workerPorts = List<SendPort?>.filled(state.workerCount, null);
   final workerBusy = List<bool>.filled(state.workerCount, false);
+  final workerInFlight = List<List<String>>.generate(
+    state.workerCount,
+    (_) => const <String>[],
+  );
   final workerRecvPorts = <ReceivePort>[];
   final workerSubs = <StreamSubscription<dynamic>>[];
   final doneCompleter = Completer<void>();
   var lastProgressMs = 0;
+
+  List<String> captureFrontier() {
+    if (!req.emitCheckpointFrontier) {
+      return const <String>[];
+    }
+    return List<String>.unmodifiable(<String>[
+      for (final chunk in workerInFlight) ...chunk,
+      ...pending,
+    ]);
+  }
 
   void maybeFinish() {
     if (doneCompleter.isCompleted) {
@@ -613,6 +658,7 @@ Future<void> _runWorkerPool({
         chunk.add(pending.removeLast());
       }
       workerBusy[i] = true;
+      workerInFlight[i] = chunk;
       port.send(_WorkerDispatch(chunk));
     }
     maybeFinish();
@@ -641,6 +687,7 @@ Future<void> _runWorkerPool({
         );
       } else if (message is _WorkerTaskDone) {
         workerBusy[workerId] = false;
+        workerInFlight[workerId] = const <String>[];
         state.dirsDiscovered += message.dirsEnumeratedDelta;
         state.symlinksDiscovered += message.symlinksDelta;
         for (final skip in message.skipped) {
@@ -663,7 +710,7 @@ Future<void> _runWorkerPool({
         }
 
         final elapsed = stopwatch.elapsedMilliseconds;
-        if (elapsed - lastProgressMs >= 80) {
+        if (isPaused() || elapsed - lastProgressMs >= 80) {
           lastProgressMs = elapsed;
           final active = workerBusy.where((b) => b).length;
           replyPort.send(
@@ -671,6 +718,7 @@ Future<void> _runWorkerPool({
               activeWorkers: active,
               pendingDirs: pending.length,
               currentPath: message.lastPath,
+              pendingDirPaths: captureFrontier(),
             ),
           );
         }
@@ -1164,6 +1212,7 @@ class _CoordinatorState {
     required int activeWorkers,
     required int pendingDirs,
     required String currentPath,
+    List<String> pendingDirPaths = const <String>[],
   }) {
     return EnumerationProgress(
       filesDiscovered: filesDiscovered,
@@ -1176,6 +1225,7 @@ class _CoordinatorState {
       activeWorkers: activeWorkers,
       pendingDirs: pendingDirs,
       currentPath: currentPath,
+      pendingDirPaths: pendingDirPaths,
     );
   }
 

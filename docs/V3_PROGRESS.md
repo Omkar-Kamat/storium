@@ -16,7 +16,7 @@ Copied from [V3_ROADMAP.md](V3_ROADMAP.md). All checkboxes start unchecked and m
 
 - [x] Implement unified persistent index, volume identities and directory aggregates.
 - [x] Optimise directory enumeration and metadata collection.
-- [ ] Implement batched database writing and incremental aggregate updates.
+- [x] Implement batched database writing and incremental aggregate updates.
 - [ ] Implement incremental scanning and watcher reconciliation.
 - [ ] Add checkpoints, resource profiles and background scheduling.
 - [ ] Migrate existing discovery consumers to shared index behind a safe transition.

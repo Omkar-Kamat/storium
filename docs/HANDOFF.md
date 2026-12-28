@@ -768,3 +768,17 @@ lib/
   - `flutter analyze --no-pub`: 0 issues.
   - `flutter test -j 2 --no-pub`: all 323 tests passing (including 10 new scanner & ground-truth tests).
 - **Next:** Prompt 7 (batched writer).
+
+## V3 Entry 7 — 2026-12-28 (Fast & Resumable Index Persistence)
+
+- **Status:** Implemented batched SQLite persistence, incremental directory-size aggregates, durable checkpoints, and safe pause/resume/cancel handling (`SCN-12` to `SCN-16`, `SCN-22`, `IDX-09`) on `v3/develop`:
+  - **Measured SQLite WAL Configuration ([`lib/core/database/app_database.dart`](../lib/core/database/app_database.dart), [`benchmarks/wal_writer_benchmark.dart`](../benchmarks/wal_writer_benchmark.dart), [`docs/V3_PERSISTENCE_BENCHMARK.md`](V3_PERSISTENCE_BENCHMARK.md)):** Benchmarked WAL PRAGMAs and batch sizes in release mode (`dart build cli`) on 100K and 1M entries; configured `PRAGMA journal_mode = WAL`, `synchronous = NORMAL`, `wal_autocheckpoint = 4000`, `cache_size = -16384`, `temp_store = MEMORY`, and `busy_timeout = 5000`, with `batchSize = 2500`.
+  - **Bounded Batched Writer & Incremental Aggregates ([`lib/core/scanner/batched_index_writer.dart`](../lib/core/scanner/batched_index_writer.dart)):** Implemented `BatchedIndexWriter` with a bounded queue + high/low water backpressure callbacks, long-lived prepared statements inside `BEGIN IMMEDIATE ... COMMIT` transactions, bounded `32,768`-entry LRU directory caches, idempotent `new - old` incremental `index_directory_aggregates` propagation up ancestor chains, and `pruneStaleEntriesWithAggregates` for verified complete scans.
+  - **Checkpoint Frontier & Cooperative Yielding ([`lib/core/scanner/enumeration_models.dart`](../lib/core/scanner/enumeration_models.dart), [`lib/core/scanner/parallel_directory_enumerator.dart`](../lib/core/scanner/parallel_directory_enumerator.dart)):** Added `resumeDirectories` and lossless `pendingDirPaths` frontier emission (`inFlight + pending`), plus periodic event-loop yielding in single-worker mode for immediate `pause()`/`cancel()` responsiveness.
+  - **Resumable Scan Coordinator ([`lib/core/scanner/persistent_scan_service.dart`](../lib/core/scanner/persistent_scan_service.dart)):** Implemented `PersistentScanService` / `DefaultPersistentScanService` coordinating `startScan`, `resumeScan`, `pause`, `resume`, `cancel`, and `listIncompleteSessions`. Preserves all entries and marks unseen entries/sessions visibly stale (`IndexFreshnessState.stale`, `is_stale = true`) on partial scans, permission failures, or cancellations, and marks disconnected drives offline (`is_online = false`) without deleting or marking files missing.
+  - **Tests & 1M-File Verification ([`test/core/scanner/persistent_scan_service_test.dart`](../test/core/scanner/persistent_scan_service_test.dart)):** Added 8 tests covering WAL PRAGMAs, incremental aggregates, backpressure, idempotent checkpoint resume, pause/resume/cancel, permission-error staleness, offline drive preservation, and complete-scan pruning. 1M-file release benchmark (`1,021,001` entries + aggregates) completed in `28,924 ms` (`35,299 entries/s`) with `67.7 MiB` peak `VmHWM` (`+3.8 MiB` vs 100K's `63.9 MiB`).
+  - **Updated [`docs/V3_PROGRESS.md`](V3_PROGRESS.md):** Checked off `Implement batched database writing and incremental aggregate updates`.
+- **Verification:**
+  - `flutter analyze --no-pub`: 0 issues.
+  - `flutter test -j 2 --no-pub`: all 331 tests passing (including 8 new persistence & resumability tests).
+- **Next:** Prompt 8 (incremental scanning).
