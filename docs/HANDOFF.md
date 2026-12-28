@@ -800,3 +800,19 @@ lib/
   - `flutter analyze --no-pub`: 0 issues.
   - `flutter test -j 2 --no-pub`: all 341 tests passing (including 10 new incremental scanning & reconciliation tests).
 - **Next:** Prompt 9 (progressive results and profiles).
+
+## V3 Entry 9 — 2026-12-28 (Progressive Results, Resource Profiles, Priority & Lazy Analysis)
+
+- **Status:** Implemented instant cached startup, streaming partial initial scans, resource profiles, user-visible priority scheduling, and lazy revalidated content/media analysis (`SCN-07`, `SCN-08`, `SCN-17`, `SCN-18`, `SCN-21`, `SCN-24`) on `v3/develop`:
+  - **Resource Profiles & Persistence ([`lib/core/scanner/scan_resource_profile.dart`](../lib/core/scanner/scan_resource_profile.dart)):** Added `ScanResourceProfileConfig` for `lowPower`, `balanced` (default), and `maxSpeed` (governing worker concurrency, writer batch sizes/watermarks, cooperative background delays, and lazy analysis concurrency without hardcoded CPU percentage promises), plus `ScanProfilePreferenceStore` backed by `SettingsService`.
+  - **Instant Startup, Streaming Partial Results & Priority ([`lib/core/scanner/index_scan_coordinator.dart`](../lib/core/scanner/index_scan_coordinator.dart)):** Added `IndexScanCoordinator` / `DefaultIndexScanCoordinator` with `ScanCompletenessState` and `IndexScanSnapshot`:
+    - Immediately emits cached SQLite volume accounting and top directory aggregates on startup (`cachedRefreshing`) while running `IncrementalScanService.refresh` in the background (`SCN-07`).
+    - Streams live `scanningPartial` snapshots during first/incomplete scans with explicit `"Partial results — scan in progress (not complete)"` labelling (`isComplete: false`, `isPartial: true`) until verified completion (`SCN-08`).
+    - Coordinates `runUserVisibleTask` / `beginUserVisibleWork` / `endUserVisibleWork` to pause/defer background indexing while user-visible work runs, resuming automatically afterward (`SCN-21`).
+  - **Lazy Analysis & Revalidated Fingerprint Reuse ([`lib/core/scanner/lazy_analysis_service.dart`](../lib/core/scanner/lazy_analysis_service.dart)):** Added `LazyAnalysisService` / `DefaultLazyAnalysisService` with pure-Dart FNV-1a `partialHash` and FIPS 180-4 `sha256`, plus injectable `LazyMediaAnalysisDelegate` for on-demand perceptual hashing, media dimensions/duration, and thumbnails (`SCN-17`). Revalidates `(deviceId, inode, logicalSizeBytes, modifiedAtMs, changedAtMs)` before reusing cached `index_entry_analysis` rows and guards against mid-read file modifications (`SCN-18`).
+  - **Tests ([`test/core/scanner/scan_coordinator_and_profiles_test.dart`](../test/core/scanner/scan_coordinator_and_profiles_test.dart), [`test/core/scanner/lazy_analysis_service_test.dart`](../test/core/scanner/lazy_analysis_service_test.dart)):** Added 9 tests covering resource profiles, preference persistence, instant cached startup + background refresh, streaming partial results labelling, user-visible priority pausing/resuming background scans, lazy-only analysis, revalidated fingerprint reuse, inode-reuse rejection, and on-demand media/thumbnail delegation.
+  - **Updated [`docs/V3_PROGRESS.md`](V3_PROGRESS.md):** Checked off `Add checkpoints, resource profiles and background scheduling`.
+- **Verification:**
+  - `flutter analyze --no-pub`: 0 issues.
+  - `flutter test -j 2 --no-pub`: all 350 tests passing (including 9 new coordinator, profile, priority, and lazy analysis tests).
+- **Next:** Prompt 10 (move features onto the shared index).
