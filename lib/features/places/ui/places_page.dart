@@ -563,6 +563,10 @@ class _DefaultProtectionTile extends StatelessWidget {
         return Icons.vpn_key_outlined;
       case ProtectedLocationCategory.sourceCode:
         return Icons.code_rounded;
+      case ProtectedLocationCategory.backup:
+        return Icons.backup_outlined;
+      case ProtectedLocationCategory.syncFolder:
+        return Icons.sync_outlined;
       case ProtectedLocationCategory.userProtected:
         return Icons.shield_outlined;
     }

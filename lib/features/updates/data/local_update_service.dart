@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:storage_keeper/core/database/models/action_log_entry.dart';
 import 'package:storage_keeper/core/database/repositories/action_log_repository.dart';
+import 'package:storage_keeper/core/safety/safety.dart';
 import 'package:storage_keeper/core/services/settings_service.dart';
 import 'package:storage_keeper/features/cleanup/domain/cleanup_models.dart';
 import 'package:storage_keeper/features/cleanup/domain/cleanup_service.dart';
@@ -24,9 +25,12 @@ class LocalUpdateService implements UpdateService {
     this._cleanupService,
     DeveloperToolchainService? developerToolchainService,
     DateTime Function()? clock,
+    SafetyPolicy? safetyPolicy,
   })  : _developerToolchainService = developerToolchainService ??
             DeveloperToolchainService(commandRunner: _commandRunner),
-        _clock = clock ?? DateTime.now;
+        _clock = clock ?? DateTime.now,
+        _safetyPolicy = safetyPolicy ??
+            DefaultSafetyPolicy(settingsService: _settingsService);
 
   /// Settings key storing the last update check UTC timestamp.
   static const String lastCheckedAtKey = 'updates_last_checked_at';
@@ -47,6 +51,7 @@ class LocalUpdateService implements UpdateService {
   final CleanupService? _cleanupService;
   final DeveloperToolchainService _developerToolchainService;
   final DateTime Function() _clock;
+  final SafetyPolicy _safetyPolicy;
 
   @override
   Future<DateTime?> getLastCheckedAt() {
@@ -308,7 +313,12 @@ class LocalUpdateService implements UpdateService {
   Future<UpdateInstallResult> installUpdates(
     List<PendingUpdate> updates, {
     void Function(UpdateInstallProgress progress)? onProgress,
+    SafetyEntryPoint entryPoint = SafetyEntryPoint.ui,
   }) async {
+    await _safetyPolicy.ensureWritable(
+      entryPoint: entryPoint,
+      operation: SafetyOperationKind.maintenance,
+    );
     if (updates.isEmpty) {
       return UpdateInstallResult(
         outcome: UpdateHistoryOutcome.success,
@@ -838,7 +848,12 @@ class LocalUpdateService implements UpdateService {
   Future<PostUpdateCleanupResult> runPostUpdateCleanup(
     List<PostUpdateCleanupOption> options, {
     void Function(UpdateInstallProgress progress)? onProgress,
+    SafetyEntryPoint entryPoint = SafetyEntryPoint.ui,
   }) async {
+    await _safetyPolicy.ensureWritable(
+      entryPoint: entryPoint,
+      operation: SafetyOperationKind.maintenance,
+    );
     if (options.isEmpty) {
       return PostUpdateCleanupResult(
         outcome: UpdateHistoryOutcome.success,

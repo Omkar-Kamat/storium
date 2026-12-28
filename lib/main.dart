@@ -9,6 +9,7 @@ import 'package:storage_keeper/app/shell/app_shell.dart';
 import 'package:storage_keeper/app/shell/method_channel_system_tray_service.dart';
 import 'package:storage_keeper/app/shell/v2_destination.dart';
 import 'package:storage_keeper/core/database/database.dart';
+import 'package:storage_keeper/core/safety/safety.dart';
 import 'package:storage_keeper/core/scanner/filesystem_watcher.dart';
 import 'package:storage_keeper/core/scanner/incremental_scan_service.dart';
 import 'package:storage_keeper/core/scanner/index_scan_coordinator.dart';
@@ -157,15 +158,21 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
   final trayService = MethodChannelSystemTrayService(
     settingsService: settingsService,
   );
+  final scanSnapshotsRepository = SqliteScanSnapshotsRepository(database);
+  final protectedLocationsRepository =
+      SqliteProtectedLocationsRepository(database);
+  final safetyPolicy = DefaultSafetyPolicy(
+    settingsService: settingsService,
+    protectedLocationsRepository: protectedLocationsRepository,
+  );
   final safeTrashService = DefaultSafeTrashService(
     trashIndexRepository: trashIndexRepository,
     actionLogRepository: actionLogRepository,
     settingsService: settingsService,
+    safetyPolicy: safetyPolicy,
+    protectedLocationsRepository: protectedLocationsRepository,
   );
 
-  final scanSnapshotsRepository = SqliteScanSnapshotsRepository(database);
-  final protectedLocationsRepository =
-      SqliteProtectedLocationsRepository(database);
   final inboxItemsRepository = SqliteInboxItemsRepository(database);
   final reviewedMarkersRepository = SqliteReviewedMarkersRepository(database);
 
@@ -214,12 +221,14 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
     safeTrashService: safeTrashService,
     protectedLocationsRepository: protectedLocationsRepository,
     settingsService: settingsService,
+    safetyPolicy: safetyPolicy,
   );
 
   final updateService = LocalUpdateService(
     settingsService: settingsService,
     actionLogRepository: actionLogRepository,
     cleanupService: cleanupService,
+    safetyPolicy: safetyPolicy,
   );
   final updatesController = UpdatesController(
     service: updateService,
@@ -232,15 +241,20 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
   );
   final gitMaintenanceService = LocalGitMaintenanceService(
     actionLogRepository: actionLogRepository,
+    settingsService: settingsService,
+    safetyPolicy: safetyPolicy,
   );
   final developerCacheService = LocalDeveloperCacheService(
     safeTrashService: safeTrashService,
     actionLogRepository: actionLogRepository,
     settingsService: settingsService,
     unifiedIndexRepository: unifiedIndexRepository,
+    safetyPolicy: safetyPolicy,
   );
   final dependencyManagerService = LocalDependencyManagerService(
     actionLogRepository: actionLogRepository,
+    settingsService: settingsService,
+    safetyPolicy: safetyPolicy,
   );
 
   final schedulerService = SystemdSchedulerService();
@@ -256,6 +270,7 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
     gitMaintenanceService: gitMaintenanceService,
     dependencyManagerService: dependencyManagerService,
     developerCacheService: developerCacheService,
+    safetyPolicy: safetyPolicy,
   );
 
   final dashboardController = DashboardController(

@@ -4,6 +4,8 @@ import 'dart:io';
 
 import 'package:storage_keeper/core/database/models/action_log_entry.dart';
 import 'package:storage_keeper/core/database/repositories/action_log_repository.dart';
+import 'package:storage_keeper/core/safety/safety.dart';
+import 'package:storage_keeper/core/services/settings_service.dart';
 import 'package:storage_keeper/features/developer/data/git_maintenance_parser.dart';
 import 'package:storage_keeper/features/developer/domain/developer_models.dart';
 import 'package:storage_keeper/features/developer/domain/git_maintenance_models.dart';
@@ -46,11 +48,15 @@ class LocalGitMaintenanceService implements GitMaintenanceService {
     GitCommandRunner? commandRunner,
     GitDirSizeCalculator? gitDirSizeCalculator,
     DateTime Function()? clock,
+    SettingsService? settingsService,
+    SafetyPolicy? safetyPolicy,
   }) : this._(
           actionLogRepository: actionLogRepository,
           commandRunner: commandRunner,
           gitDirSizeCalculator: gitDirSizeCalculator,
           clock: clock,
+          settingsService: settingsService,
+          safetyPolicy: safetyPolicy,
         );
 
   LocalGitMaintenanceService._({
@@ -58,10 +64,14 @@ class LocalGitMaintenanceService implements GitMaintenanceService {
     GitCommandRunner? commandRunner,
     GitDirSizeCalculator? gitDirSizeCalculator,
     DateTime Function()? clock,
+    SettingsService? settingsService,
+    SafetyPolicy? safetyPolicy,
   })  : _commandRunner = commandRunner ?? _defaultCommandRunner,
         _gitDirSizeCalculator =
             gitDirSizeCalculator ?? _defaultGitDirSizeCalculator,
-        _clock = clock ?? DateTime.now;
+        _clock = clock ?? DateTime.now,
+        _safetyPolicy = safetyPolicy ??
+            DefaultSafetyPolicy(settingsService: settingsService);
 
   /// Action log type used when recording a deleted Git branch.
   static const String branchDeleteActionType = 'git_branch_delete';
@@ -70,12 +80,17 @@ class LocalGitMaintenanceService implements GitMaintenanceService {
   final GitCommandRunner _commandRunner;
   final GitDirSizeCalculator _gitDirSizeCalculator;
   final DateTime Function() _clock;
+  final SafetyPolicy _safetyPolicy;
 
   @override
   Future<GitFetchAllResult> fetchAllRepositories(
     List<GitRepoInfo> repositories, {
     GitFetchProgressCallback? onProgress,
   }) async {
+    await _safetyPolicy.ensureWritable(
+      entryPoint: SafetyEntryPoint.labs,
+      operation: SafetyOperationKind.developer,
+    );
     final startedAt = _clock();
     final results = <GitFetchRepoResult>[];
     final total = repositories.length;
@@ -169,6 +184,11 @@ class LocalGitMaintenanceService implements GitMaintenanceService {
 
   @override
   Future<GitPullResult> pullFastForwardIfClean(GitRepoInfo repo) async {
+    await _safetyPolicy.ensureWritable(
+      entryPoint: SafetyEntryPoint.labs,
+      operation: SafetyOperationKind.developer,
+      targetPath: repo.path,
+    );
     final eligibility = evaluatePullEligibility(repo);
     switch (eligibility) {
       case GitPullEligibility.detachedHead:
@@ -366,6 +386,11 @@ class LocalGitMaintenanceService implements GitMaintenanceService {
     String? defaultBranch,
     bool force = false,
   }) async {
+    await _safetyPolicy.ensureWritable(
+      entryPoint: SafetyEntryPoint.labs,
+      operation: SafetyOperationKind.developer,
+      targetPath: repoPath,
+    );
     if (GitMaintenanceParser.isProtectedBranch(branchName, defaultBranch)) {
       return BranchDeleteResult(
         repoPath: repoPath,
@@ -453,6 +478,11 @@ class LocalGitMaintenanceService implements GitMaintenanceService {
     required String branchName,
     required String commitId,
   }) async {
+    await _safetyPolicy.ensureWritable(
+      entryPoint: SafetyEntryPoint.labs,
+      operation: SafetyOperationKind.restore,
+      targetPath: repoPath,
+    );
     final recreateCmd = await _commandRunner(
       <String>['branch', '--', branchName, commitId],
       workingDirectory: repoPath,

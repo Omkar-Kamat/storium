@@ -4,7 +4,7 @@ import '../../../core/database/models/trash_index_entry.dart';
 import '../../../core/database/repositories/action_log_repository.dart';
 import '../../../core/database/repositories/protected_locations_repository.dart';
 import '../../../core/database/repositories/rules_repository.dart';
-import '../../../core/services/protected_location_checker.dart';
+import '../../../core/safety/safety.dart';
 import '../../../core/services/safe_file_mover.dart';
 import '../../../core/services/safe_trash_service.dart';
 import '../../../core/services/settings_service.dart';
@@ -22,9 +22,20 @@ class LocalSortingRuleService implements SortingRuleService {
     this.settingsService,
     SafeFileMover? fileMover,
     DateTime Function()? clock,
-  })  : _fileMover =
-            fileMover ?? SafeFileMover(actionLogRepository: actionLogRepository),
-        _clock = clock ?? DateTime.now;
+    SafetyPolicy? safetyPolicy,
+  })  : _fileMover = fileMover ??
+            SafeFileMover(
+              actionLogRepository: actionLogRepository,
+              safetyPolicy: safetyPolicy,
+              settingsService: settingsService,
+              protectedLocationsRepository: protectedLocationsRepository,
+            ),
+        _clock = clock ?? DateTime.now,
+        _safetyPolicy = safetyPolicy ??
+            DefaultSafetyPolicy(
+              settingsService: settingsService,
+              protectedLocationsRepository: protectedLocationsRepository,
+            );
 
   /// Repository persisting rules in SQLite.
   final RulesRepository rulesRepository;
@@ -39,6 +50,7 @@ class LocalSortingRuleService implements SortingRuleService {
   final SettingsService? settingsService;
   final SafeFileMover _fileMover;
   final DateTime Function() _clock;
+  final SafetyPolicy _safetyPolicy;
 
   @override
   Future<List<SortingRule>> loadRules({bool onlyEnabled = false}) async {
@@ -169,6 +181,10 @@ class LocalSortingRuleService implements SortingRuleService {
 
   @override
   Future<RuleApplyResult> applyMatches(List<RuleMatchCandidate> candidates) async {
+    await _safetyPolicy.ensureWritable(
+      entryPoint: SafetyEntryPoint.automation,
+      operation: SafetyOperationKind.automation,
+    );
     final movedRecords = <SafeMoveRecord>[];
     final trashedEntries = <TrashIndexEntry>[];
     final failures = <String>[];

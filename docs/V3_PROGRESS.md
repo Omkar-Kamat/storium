@@ -26,7 +26,7 @@ Copied from [V3_ROADMAP.md](V3_ROADMAP.md). All checkboxes start unchecked and m
 
 ## Phase 2 — Safety, operations and authentication (4 weeks)
 
-- [ ] Implement central safety policy, read-only mode and operation revalidation.
+- [x] Implement central safety policy, read-only mode and operation revalidation.
 - [ ] Implement transactional journals, recoverable steps and batch undo.
 - [ ] Consolidate privileged system operations behind restricted adapters.
 - [ ] Implement Polkit-backed approved-session/batch authorisation.

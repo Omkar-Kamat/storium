@@ -7,6 +7,7 @@ import 'package:storage_keeper/core/database/models/trash_index_entry.dart';
 import 'package:storage_keeper/core/database/models/unified_index_models.dart';
 import 'package:storage_keeper/core/database/repositories/action_log_repository.dart';
 import 'package:storage_keeper/core/database/repositories/unified_index_repository.dart';
+import 'package:storage_keeper/core/safety/safety.dart';
 import 'package:storage_keeper/core/services/safe_trash_models.dart';
 import 'package:storage_keeper/core/services/safe_trash_service.dart';
 import 'package:storage_keeper/core/services/settings_service.dart';
@@ -30,6 +31,7 @@ class LocalDeveloperCacheService implements DeveloperCacheService {
     DependencyProcessRunner? processRunner,
     String? homeDirectory,
     UnifiedIndexRepository? unifiedIndexRepository,
+    SafetyPolicy? safetyPolicy,
   }) : this._(
           safeTrashService: safeTrashService,
           actionLogRepository: actionLogRepository,
@@ -38,6 +40,7 @@ class LocalDeveloperCacheService implements DeveloperCacheService {
           processRunner: processRunner,
           homeDirectory: homeDirectory,
           unifiedIndexRepository: unifiedIndexRepository,
+          safetyPolicy: safetyPolicy,
         );
 
   LocalDeveloperCacheService._({
@@ -48,8 +51,14 @@ class LocalDeveloperCacheService implements DeveloperCacheService {
     DependencyProcessRunner? processRunner,
     this._homeDirectory,
     this._unifiedIndexRepository,
+    SafetyPolicy? safetyPolicy,
   })  : _dockerInspector = dockerInspector ?? const DockerInspector(),
-        _processRunner = processRunner ?? defaultDependencyProcessRunner;
+        _processRunner = processRunner ?? defaultDependencyProcessRunner,
+        _safetyPolicy = safetyPolicy ??
+            DefaultSafetyPolicy(
+              settingsService: _settingsService,
+              homeDirectoryPath: _homeDirectory,
+            );
 
   static const String _hibernatedProjectsKey = 'v2_hibernated_projects';
 
@@ -60,6 +69,7 @@ class LocalDeveloperCacheService implements DeveloperCacheService {
   final DependencyProcessRunner _processRunner;
   final String? _homeDirectory;
   final UnifiedIndexRepository? _unifiedIndexRepository;
+  final SafetyPolicy _safetyPolicy;
 
   String get _resolvedHome =>
       _homeDirectory ?? Platform.environment['HOME'] ?? '';
@@ -69,11 +79,22 @@ class LocalDeveloperCacheService implements DeveloperCacheService {
       _safeTrashService.getDevArtifactRetentionDays();
 
   @override
-  Future<void> setDevArtifactRetentionDays(int days) =>
-      _safeTrashService.setDevArtifactRetentionDays(days);
+  Future<void> setDevArtifactRetentionDays(int days) async {
+    await _safetyPolicy.ensureWritable(
+      entryPoint: SafetyEntryPoint.labs,
+      operation: SafetyOperationKind.settingsMutation,
+    );
+    return _safeTrashService.setDevArtifactRetentionDays(days);
+  }
 
   @override
-  Future<TrashUndoResult> undoLastTrash() => _safeTrashService.undoLast();
+  Future<TrashUndoResult> undoLastTrash() async {
+    await _safetyPolicy.ensureWritable(
+      entryPoint: SafetyEntryPoint.labs,
+      operation: SafetyOperationKind.restore,
+    );
+    return _safeTrashService.undoLast();
+  }
 
   @override
   Future<List<ProjectArtifact>> scanProjectArtifacts(
@@ -215,6 +236,10 @@ class LocalDeveloperCacheService implements DeveloperCacheService {
     List<ProjectArtifact> items, {
     bool confirmedDirtyRepos = false,
   }) async {
+    await _safetyPolicy.ensureWritable(
+      entryPoint: SafetyEntryPoint.labs,
+      operation: SafetyOperationKind.developer,
+    );
     final retentionDays = await getDevArtifactRetentionDays();
     final trashed = <TrashIndexEntry>[];
     final failures = <DeveloperCleanFailure>[];
@@ -276,6 +301,10 @@ class LocalDeveloperCacheService implements DeveloperCacheService {
   Future<DeveloperCleanResult> cleanGlobalCaches(
     List<GlobalCacheItem> items,
   ) async {
+    await _safetyPolicy.ensureWritable(
+      entryPoint: SafetyEntryPoint.labs,
+      operation: SafetyOperationKind.developer,
+    );
     final retentionDays = await getDevArtifactRetentionDays();
     final trashed = <TrashIndexEntry>[];
     final failures = <DeveloperCleanFailure>[];
@@ -334,6 +363,10 @@ class LocalDeveloperCacheService implements DeveloperCacheService {
   Future<DeveloperCleanResult> executeDockerCleanup(
     List<GlobalCacheItem> dockerItems,
   ) async {
+    await _safetyPolicy.ensureWritable(
+      entryPoint: SafetyEntryPoint.labs,
+      operation: SafetyOperationKind.developer,
+    );
     final failures = <DeveloperCleanFailure>[];
     final executedCommands = <String>[];
     var cleanedCount = 0;
@@ -493,6 +526,10 @@ class LocalDeveloperCacheService implements DeveloperCacheService {
     List<HibernationProjectSummary> projects, {
     bool confirmedUncommitted = false,
   }) async {
+    await _safetyPolicy.ensureWritable(
+      entryPoint: SafetyEntryPoint.labs,
+      operation: SafetyOperationKind.hibernation,
+    );
     final retentionDays = await getDevArtifactRetentionDays();
     final trashed = <TrashIndexEntry>[];
     final failures = <DeveloperCleanFailure>[];
@@ -628,6 +665,11 @@ class LocalDeveloperCacheService implements DeveloperCacheService {
     String projectPath,
     RestorationCommand command,
   ) async {
+    await _safetyPolicy.ensureWritable(
+      entryPoint: SafetyEntryPoint.labs,
+      operation: SafetyOperationKind.developer,
+      targetPath: projectPath,
+    );
     final executable = command.executable;
     if (!command.isSupported || executable == null) {
       return RestorationRunResult(

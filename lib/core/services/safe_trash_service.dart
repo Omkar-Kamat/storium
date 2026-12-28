@@ -5,7 +5,11 @@ import '../database/app_data_path_resolver.dart';
 import '../database/models/action_log_entry.dart';
 import '../database/models/trash_index_entry.dart';
 import '../database/repositories/action_log_repository.dart';
+import '../database/repositories/protected_locations_repository.dart';
 import '../database/repositories/trash_index_repository.dart';
+import '../safety/posix_metadata_preserver.dart';
+import '../safety/safety_models.dart';
+import '../safety/safety_policy.dart';
 import 'safe_trash_file_system.dart';
 import 'safe_trash_models.dart';
 import 'settings_service.dart';
@@ -135,10 +139,19 @@ class DefaultSafeTrashService implements SafeTrashService {
     String? holdingDirectoryPath,
     AppDataPathResolver? pathResolver,
     DateTime Function()? clock,
+    SafetyPolicy? safetyPolicy,
+    ProtectedLocationsRepository? protectedLocationsRepository,
+    PosixMetadataPreserver? metadataPreserver,
   })  : _fileSystem = fileSystem ?? const LocalSafeTrashFileSystem(),
         _explicitHoldingDirectoryPath = holdingDirectoryPath,
         _pathResolver = pathResolver ?? const AppDataPathResolver(),
-        _clock = clock ?? _defaultUtcClock;
+        _clock = clock ?? _defaultUtcClock,
+        _safetyPolicy = safetyPolicy ??
+            DefaultSafetyPolicy(
+              settingsService: settingsService,
+              protectedLocationsRepository: protectedLocationsRepository,
+            ),
+        _metadataPreserver = metadataPreserver ?? PosixMetadataPreserver();
 
   static const int _exdevErrno = 18;
   static const int _eaccesErrno = 13;
@@ -157,6 +170,8 @@ class DefaultSafeTrashService implements SafeTrashService {
   final String? _explicitHoldingDirectoryPath;
   final AppDataPathResolver _pathResolver;
   final DateTime Function() _clock;
+  final SafetyPolicy _safetyPolicy;
+  final PosixMetadataPreserver _metadataPreserver;
   int _collisionCounter = 0;
   bool _v1MigrationChecked = false;
 
@@ -201,7 +216,11 @@ class DefaultSafeTrashService implements SafeTrashService {
   }
 
   @override
-  Future<void> setRetentionDays(int days) {
+  Future<void> setRetentionDays(int days) async {
+    await _safetyPolicy.ensureWritable(
+      entryPoint: SafetyEntryPoint.ui,
+      operation: SafetyOperationKind.settingsMutation,
+    );
     if (days < 1) {
       throw SafeTrashException(
         SafeTrashErrorCode.invalidArgument,
@@ -226,7 +245,11 @@ class DefaultSafeTrashService implements SafeTrashService {
   }
 
   @override
-  Future<void> setDevArtifactRetentionDays(int days) {
+  Future<void> setDevArtifactRetentionDays(int days) async {
+    await _safetyPolicy.ensureWritable(
+      entryPoint: SafetyEntryPoint.ui,
+      operation: SafetyOperationKind.settingsMutation,
+    );
     if (days < 1) {
       throw SafeTrashException(
         SafeTrashErrorCode.invalidArgument,
@@ -249,6 +272,9 @@ class DefaultSafeTrashService implements SafeTrashService {
   Future<TrashIndexEntry> moveToHolding(
     String filePath, {
     int? retentionDays,
+    SafetyEntryPoint entryPoint = SafetyEntryPoint.ui,
+    SafetyApproval approval = SafetyApproval.confirmed,
+    FileIdentitySnapshot? expectedIdentity,
   }) async {
     final trimmedPath = filePath.trim();
     if (trimmedPath.isEmpty) {
@@ -263,6 +289,16 @@ class DefaultSafeTrashService implements SafeTrashService {
         'Retention period must be at least 1 day (got $retentionDays).',
       );
     }
+
+    await _safetyPolicy.validateOperation(
+      SafetyCheckRequest(
+        entryPoint: entryPoint,
+        operation: SafetyOperationKind.trash,
+        sourcePath: trimmedPath,
+        expectedIdentity: expectedIdentity,
+        approval: approval,
+      ),
+    );
 
     final entityType = await _fileSystem.entityType(trimmedPath);
     if (entityType == FileSystemEntityType.notFound) {
@@ -407,7 +443,13 @@ class DefaultSafeTrashService implements SafeTrashService {
     TrashIndexEntry item, {
     String? destinationPath,
     RestoreDestinationPrompt? onDestinationTaken,
+    SafetyEntryPoint entryPoint = SafetyEntryPoint.ui,
   }) async {
+    await _safetyPolicy.ensureWritable(
+      entryPoint: entryPoint,
+      operation: SafetyOperationKind.restore,
+      targetPath: destinationPath ?? item.originalPath,
+    );
     if (item.id == null) {
       throw const SafeTrashException(
         SafeTrashErrorCode.invalidArgument,
@@ -538,7 +580,14 @@ class DefaultSafeTrashService implements SafeTrashService {
   }
 
   @override
-  Future<TrashPurgeResult> purgeExpired({DateTime? asOf}) async {
+  Future<TrashPurgeResult> purgeExpired({
+    DateTime? asOf,
+    SafetyEntryPoint entryPoint = SafetyEntryPoint.ui,
+  }) async {
+    await _safetyPolicy.ensureWritable(
+      entryPoint: entryPoint,
+      operation: SafetyOperationKind.purge,
+    );
     final cutoff = (asOf ?? _clock()).toUtc();
     final expired = await trashIndexRepository.getExpired(cutoff);
     return _purgeEntries(expired, timestamp: cutoff);
@@ -548,7 +597,12 @@ class DefaultSafeTrashService implements SafeTrashService {
   Future<TrashPurgeResult> purgeSelected(
     List<TrashIndexEntry> items, {
     required bool userConfirmed,
+    SafetyEntryPoint entryPoint = SafetyEntryPoint.ui,
   }) async {
+    await _safetyPolicy.ensureWritable(
+      entryPoint: entryPoint,
+      operation: SafetyOperationKind.purge,
+    );
     if (!userConfirmed) {
       throw const SafeTrashException(
         SafeTrashErrorCode.confirmationRequired,
@@ -559,7 +613,14 @@ class DefaultSafeTrashService implements SafeTrashService {
   }
 
   @override
-  Future<TrashPurgeResult> emptyRecovery({required bool userConfirmed}) async {
+  Future<TrashPurgeResult> emptyRecovery({
+    required bool userConfirmed,
+    SafetyEntryPoint entryPoint = SafetyEntryPoint.ui,
+  }) async {
+    await _safetyPolicy.ensureWritable(
+      entryPoint: entryPoint,
+      operation: SafetyOperationKind.purge,
+    );
     if (!userConfirmed) {
       throw const SafeTrashException(
         SafeTrashErrorCode.confirmationRequired,
@@ -651,7 +712,12 @@ class DefaultSafeTrashService implements SafeTrashService {
   @override
   Future<TrashUndoResult> undoLast({
     RestoreDestinationPrompt? onDestinationTaken,
+    SafetyEntryPoint entryPoint = SafetyEntryPoint.ui,
   }) async {
+    await _safetyPolicy.ensureWritable(
+      entryPoint: entryPoint,
+      operation: SafetyOperationKind.restore,
+    );
     final recentApplied = await actionLogRepository.getRecent(
       limit: 1,
       status: ActionLogStatus.applied,
@@ -1199,6 +1265,8 @@ class DefaultSafeTrashService implements SafeTrashService {
       );
     }
 
+    final preservedMetadata =
+        isDirectory ? null : await _metadataPreserver.capture(sourcePath);
     final stagingPath = await _allocateUniqueStagingPath(destinationPath);
     var stagingCreated = false;
     try {
@@ -1206,6 +1274,7 @@ class DefaultSafeTrashService implements SafeTrashService {
         await _fileSystem.copyDirectory(sourcePath, stagingPath);
       } else {
         await _fileSystem.copyFile(sourcePath, stagingPath);
+        await _metadataPreserver.apply(stagingPath, preservedMetadata);
       }
       stagingCreated = true;
 

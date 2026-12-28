@@ -6,8 +6,8 @@ import '../../../core/database/models/auto_care_setting_entry.dart';
 import '../../../core/database/repositories/action_log_repository.dart';
 import '../../../core/database/repositories/auto_care_settings_repository.dart';
 import '../../../core/database/repositories/protected_locations_repository.dart';
+import '../../../core/safety/safety.dart';
 import '../../../core/services/notification_service.dart';
-import '../../../core/services/protected_location_checker.dart';
 import '../../../core/services/safe_trash_service.dart';
 import '../../../core/services/settings_service.dart';
 import '../../../core/utils/byte_formatter.dart';
@@ -45,7 +45,13 @@ class LocalAutoCareService implements AutoCareService {
     this.fileInboxService,
     this.onSyncSystemdAutoCare,
     DateTime Function()? clock,
-  }) : _clock = clock ?? _defaultUtcClock;
+    SafetyPolicy? safetyPolicy,
+  }) : _clock = clock ?? _defaultUtcClock,
+       _safetyPolicy = safetyPolicy ??
+           DefaultSafetyPolicy(
+             settingsService: settingsService,
+             protectedLocationsRepository: protectedLocationsRepository,
+           );
 
   /// Settings key tracking whether V1 schedules were migrated to Auto Care.
   static const String keyMigratedV1 = 'v2_auto_care_migrated_v1';
@@ -144,6 +150,7 @@ class LocalAutoCareService implements AutoCareService {
   final Future<void> Function(bool enabled)? onSyncSystemdAutoCare;
 
   final DateTime Function() _clock;
+  final SafetyPolicy _safetyPolicy;
 
   static DateTime _defaultUtcClock() => DateTime.now().toUtc();
 
@@ -220,6 +227,10 @@ class LocalAutoCareService implements AutoCareService {
 
   @override
   Future<AutoCareRunResult> runAutoCare({bool ignoreIdle = true}) async {
+    await _safetyPolicy.ensureWritable(
+      entryPoint: SafetyEntryPoint.automation,
+      operation: SafetyOperationKind.automation,
+    );
     final now = _clock().toUtc();
     final config = await loadConfig();
     if (!config.isEnabled) {

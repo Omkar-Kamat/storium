@@ -3,6 +3,11 @@ import 'dart:io';
 
 import '../database/models/action_log_entry.dart';
 import '../database/repositories/action_log_repository.dart';
+import '../database/repositories/protected_locations_repository.dart';
+import '../safety/posix_metadata_preserver.dart';
+import '../safety/safety_models.dart';
+import '../safety/safety_policy.dart';
+import 'settings_service.dart';
 
 /// Reason a [SafeFileMover] operation could not be completed.
 enum SafeMoveFailureReason {
@@ -80,13 +85,25 @@ class SafeFileMover {
     required this.actionLogRepository,
     DateTime Function()? clock,
     FreeSpaceChecker? freeSpaceChecker,
+    SafetyPolicy? safetyPolicy,
+    SettingsService? settingsService,
+    ProtectedLocationsRepository? protectedLocationsRepository,
+    PosixMetadataPreserver? metadataPreserver,
   }) : _clock = clock ?? DateTime.now,
-       _freeSpaceChecker = freeSpaceChecker ?? _defaultFreeSpaceChecker;
+       _freeSpaceChecker = freeSpaceChecker ?? _defaultFreeSpaceChecker,
+       _safetyPolicy = safetyPolicy ??
+           DefaultSafetyPolicy(
+             settingsService: settingsService,
+             protectedLocationsRepository: protectedLocationsRepository,
+           ),
+       _metadataPreserver = metadataPreserver ?? PosixMetadataPreserver();
 
   /// Repository recording file moves for undo.
   final ActionLogRepository actionLogRepository;
   final DateTime Function() _clock;
   final FreeSpaceChecker _freeSpaceChecker;
+  final SafetyPolicy _safetyPolicy;
+  final PosixMetadataPreserver _metadataPreserver;
 
   /// Moves [sourcePath] into [destinationDir], creating [destinationDir] if
   /// needed and logging the move in `action_log` under [actionType].
@@ -100,7 +117,16 @@ class SafeFileMover {
     Map<String, Object?> extraUndoData = const <String, Object?>{},
     int? expectedSizeBytes,
     int? expectedModifiedMs,
+    FileIdentitySnapshot? expectedIdentity,
+    SafetyEntryPoint entryPoint = SafetyEntryPoint.ui,
+    SafetyApproval approval = SafetyApproval.confirmed,
   }) async {
+    await _safetyPolicy.ensureWritable(
+      entryPoint: entryPoint,
+      operation: SafetyOperationKind.filing,
+      targetPath: sourcePath,
+    );
+
     final sourceFile = File(sourcePath);
     if (!await sourceFile.exists()) {
       throw SafeMoveException(
@@ -148,6 +174,18 @@ class SafeFileMover {
       destinationPath = await _nextAvailablePath(destinationDir, fileName);
     }
 
+    await _safetyPolicy.validateOperation(
+      SafetyCheckRequest(
+        entryPoint: entryPoint,
+        operation: SafetyOperationKind.filing,
+        sourcePath: sourcePath,
+        destinationPath: destinationPath,
+        destinationRoot: destinationDir,
+        expectedIdentity: expectedIdentity,
+        approval: approval,
+      ),
+    );
+
     // Record intent before mutating the filesystem so power loss is detectable.
     final pendingLog = await actionLogRepository.insert(
       ActionLogEntry(
@@ -189,7 +227,15 @@ class SafeFileMover {
 
   /// Undoes a previously completed [record], restoring the file to its
   /// original path (avoiding overwriting if a new file appeared there).
-  Future<String> undoMove(SafeMoveRecord record) async {
+  Future<String> undoMove(
+    SafeMoveRecord record, {
+    SafetyEntryPoint entryPoint = SafetyEntryPoint.ui,
+  }) async {
+    await _safetyPolicy.ensureWritable(
+      entryPoint: entryPoint,
+      operation: SafetyOperationKind.restore,
+      targetPath: record.originalPath,
+    );
     final currentFile = File(record.destinationPath);
     if (!await currentFile.exists()) {
       throw SafeMoveException(
@@ -247,9 +293,11 @@ class SafeFileMover {
       );
     }
 
+    final preservedMetadata = await _metadataPreserver.capture(sourcePath);
     final stagingPath = await _nextStagingPath(destDir, _basename(destinationPath));
     try {
       await _copyVerified(sourcePath, stagingPath, expectedBytes);
+      await _metadataPreserver.apply(stagingPath, preservedMetadata);
       if (await FileSystemEntity.type(destinationPath, followLinks: false) !=
           FileSystemEntityType.notFound) {
         throw const SafeMoveException(

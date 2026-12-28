@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:storage_keeper/core/database/models/action_log_entry.dart';
 import 'package:storage_keeper/core/database/repositories/action_log_repository.dart';
+import 'package:storage_keeper/core/safety/safety.dart';
+import 'package:storage_keeper/core/services/settings_service.dart';
 import 'package:storage_keeper/features/developer/data/dependency_command_runner.dart';
 import 'package:storage_keeper/features/developer/data/dependency_parsers.dart';
 import 'package:storage_keeper/features/developer/domain/dependency_manager_service.dart';
@@ -25,11 +27,15 @@ class LocalDependencyManagerService implements DependencyManagerService {
     DependencyProcessRunner? commandRunner,
     SharedCacheSizeLookup? cacheSizeLookup,
     DateTime Function()? clock,
+    SettingsService? settingsService,
+    SafetyPolicy? safetyPolicy,
   }) : this._(
           actionLogRepository: actionLogRepository,
           commandRunner: commandRunner,
           cacheSizeLookup: cacheSizeLookup,
           clock: clock,
+          settingsService: settingsService,
+          safetyPolicy: safetyPolicy,
         );
 
   LocalDependencyManagerService._({
@@ -37,14 +43,19 @@ class LocalDependencyManagerService implements DependencyManagerService {
     DependencyProcessRunner? commandRunner,
     SharedCacheSizeLookup? cacheSizeLookup,
     DateTime Function()? clock,
+    SettingsService? settingsService,
+    SafetyPolicy? safetyPolicy,
   })  : _commandRunner = commandRunner ?? defaultDependencyProcessRunner,
         _cacheSizeLookup = cacheSizeLookup ?? _defaultSharedCacheSizeLookup,
-        _clock = clock ?? DateTime.now;
+        _clock = clock ?? DateTime.now,
+        _safetyPolicy = safetyPolicy ??
+            DefaultSafetyPolicy(settingsService: settingsService);
 
   final ActionLogRepository _actionLogRepository;
   final DependencyProcessRunner _commandRunner;
   final SharedCacheSizeLookup _cacheSizeLookup;
   final DateTime Function() _clock;
+  final SafetyPolicy _safetyPolicy;
 
   @override
   Future<ProjectDependencyReport> inspectProject(GitRepoInfo repo) async {
@@ -161,6 +172,11 @@ class LocalDependencyManagerService implements DependencyManagerService {
     required ProjectDependency dependency,
     String? targetVersion,
   }) async {
+    await _safetyPolicy.ensureWritable(
+      entryPoint: SafetyEntryPoint.labs,
+      operation: SafetyOperationKind.developer,
+      targetPath: repo.path,
+    );
     final statusResult = await _commandRunner(
       'git',
       const ['status', '--porcelain'],
@@ -335,6 +351,11 @@ class LocalDependencyManagerService implements DependencyManagerService {
     required GitRepoInfo repo,
     required DependencyUpdateResult previousResult,
   }) async {
+    await _safetyPolicy.ensureWritable(
+      entryPoint: SafetyEntryPoint.labs,
+      operation: SafetyOperationKind.restore,
+      targetPath: repo.path,
+    );
     final branchName = previousResult.branchName;
     final previousBranch = previousResult.previousBranch;
     if (branchName == null || previousBranch == null) {

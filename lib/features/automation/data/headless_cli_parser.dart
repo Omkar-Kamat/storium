@@ -15,6 +15,7 @@ class HeadlessCliParser {
 
     var isHeadless = false;
     var dryRun = false;
+    var readOnly = false;
     var showHelp = false;
     var listTasks = false;
     String? rawTask;
@@ -29,6 +30,8 @@ class HeadlessCliParser {
         isHeadless = true;
       } else if (arg == '--dry-run') {
         dryRun = true;
+      } else if (arg == '--read-only') {
+        readOnly = true;
       } else if (arg == '--help' || arg == '-h') {
         isHeadless = true;
         showHelp = true;
@@ -61,6 +64,7 @@ class HeadlessCliParser {
         showHelp: showHelp,
         listTasks: listTasks,
         dryRun: dryRun,
+        readOnly: readOnly,
       );
     }
 
@@ -78,6 +82,7 @@ class HeadlessCliParser {
         isHeadless: true,
         isAutoCareTask: true,
         dryRun: dryRun,
+        readOnly: readOnly,
       );
     }
 
@@ -94,6 +99,7 @@ class HeadlessCliParser {
       isHeadless: true,
       taskKind: taskKind,
       dryRun: dryRun,
+      readOnly: readOnly,
     );
   }
 
@@ -135,7 +141,7 @@ class HeadlessCliParser {
       ..writeln('Storage Keeper — Headless Automation Mode')
       ..writeln()
       ..writeln('Usage:')
-      ..writeln('  storage_keeper --task=<name> [--dry-run]')
+      ..writeln('  storage_keeper --task=<name> [--dry-run] [--read-only]')
       ..writeln('  storage_keeper --list-tasks')
       ..writeln('  storage_keeper --help')
       ..writeln()

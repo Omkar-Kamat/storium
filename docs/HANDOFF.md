@@ -830,3 +830,17 @@ lib/
   - `flutter analyze --no-pub`: 0 issues.
   - `flutter test -j 2 --no-pub`: all 352 tests passing.
 - **Next:** STOP at Phase 1 exit gate for user approval before starting Phase 2.
+
+## V3 Entry 11 — 2026-12-29 (Central Safety Policy, Read-Only Mode & Revalidation)
+
+- **Status:** Implemented the central safety policy across all entry points (`SAF-01` to `SAF-05`, `SAF-14`, `SAF-15`) on `v3/develop`:
+  - **Safety Policy & Models ([`lib/core/safety/safety_policy.dart`](../lib/core/safety/safety_policy.dart), [`lib/core/safety/safety_models.dart`](../lib/core/safety/safety_models.dart), [`lib/core/safety/safety.dart`](../lib/core/safety/safety.dart)):** Added `SafetyPolicy` / `DefaultSafetyPolicy` enforcing Read-Only mode (`safety_read_only_mode`), protected locations, explicit user approval for destructive personal-file operations (`SAF-04`, blocking `automation` unconditionally and unconfirmed requests), `PosixLstat` identity revalidation (`SAF-02`), symlink race checks, and destination containment verification.
+  - **Expanded Protection Rules ([`lib/core/services/protected_location_checker.dart`](../lib/core/services/protected_location_checker.dart)):** Added `ProtectedLocationCategory.backup` (`~/Backups`, `/timeshift`, `/var/backups`, `storage_keeper/backups`) and `ProtectedLocationCategory.syncFolder` (`~/Dropbox`, `~/Google Drive`, `~/OneDrive`, `~/Nextcloud`, `~/ownCloud`, `~/Sync`, `~/Syncthing`, sync markers) alongside system, personal, hidden config, `.git`, and source/manifest protections.
+  - **Metadata Preservation ([`lib/core/safety/posix_metadata_preserver.dart`](../lib/core/safety/posix_metadata_preserver.dart)):** Added `PosixMetadataPreserver` (`chmod` and `utimensat` via `libc` FFI with `dart:io` fallback) and wired it into cross-device copies in `SafeFileMover` and `DefaultSafeTrashService` (`SAF-05`).
+  - **All Entry Points Enforced (`SAF-14`, `SAF-15`):** Wired `SafetyPolicy` into UI/core mutators (`DefaultSafeTrashService`, `SafeFileMover`, `LocalCleanupService`, `LocalUpdateService`), CLI (`HeadlessCliParser` `--read-only` + `HeadlessTaskRunner`), Automation (`LocalAutomationService`, `LocalAutoCareService`, `LocalSortingRuleService`), Labs (`LocalDeveloperCacheService`, `LocalGitMaintenanceService`, `LocalDependencyManagerService`), and `lib/main.dart`.
+  - **Tests ([`test/core/safety/safety_policy_test.dart`](../test/core/safety/safety_policy_test.dart)):** Added 9 tests verifying all protected location categories, identity revalidation, symlink race & destination containment checks, explicit personal-file approval, POSIX metadata preservation, and Read-Only mode blocking across UI, CLI, Automation, and Labs.
+  - **Updated [`docs/V3_PROGRESS.md`](V3_PROGRESS.md):** Checked off `Implement central safety policy, read-only mode and operation revalidation`.
+- **Verification:**
+  - `flutter analyze --no-pub`: 0 issues.
+  - `flutter test -j 2 --no-pub`: all 361 tests passing.
+- **Next:** Prompt 12 (transactional operations).
