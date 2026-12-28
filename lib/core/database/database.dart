@@ -28,6 +28,7 @@ export 'repositories/inbox_items_repository.dart';
 export 'repositories/index_scan_session_repository.dart';
 export 'repositories/index_volume_repository.dart';
 export 'repositories/media_index_repository.dart';
+export 'repositories/operation_journal_repository.dart';
 export 'repositories/protected_locations_repository.dart';
 export 'repositories/recommendations_repository.dart';
 export 'repositories/reviewed_markers_repository.dart';

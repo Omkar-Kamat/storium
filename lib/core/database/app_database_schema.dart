@@ -1,7 +1,7 @@
 /// SQLite schema definitions and table/column constants for Storium.
 abstract final class AppDatabaseSchema {
   /// Current SQLite schema version stored in `PRAGMA user_version`.
-  static const int currentVersion = 4;
+  static const int currentVersion = 5;
 
   /// Name of the action log table.
   static const String actionLogTable = 'action_log';
@@ -63,6 +63,12 @@ abstract final class AppDatabaseSchema {
 
   /// Name of the V3 unified index entry fingerprints/analysis table.
   static const String indexEntryAnalysisTable = 'index_entry_analysis';
+
+  /// Name of the V3 durable operation pipeline journal table.
+  static const String operationJournalsTable = 'operation_journals';
+
+  /// Name of the V3 durable operation pipeline step journal table.
+  static const String operationJournalStepsTable = 'operation_journal_steps';
 
   /// DDL statements executed when initializing schema version 1.
   static const List<String> createV1Statements = <String>[
@@ -392,5 +398,65 @@ abstract final class AppDatabaseSchema {
     'CREATE INDEX idx_index_analysis_sha256 ON $indexEntryAnalysisTable (sha256)',
     'CREATE INDEX idx_index_analysis_partial_hash ON $indexEntryAnalysisTable (partial_hash)',
     'CREATE INDEX idx_index_analysis_phash ON $indexEntryAnalysisTable (perceptual_hash)',
+  ];
+
+  /// DDL statements executed when upgrading to schema version 5.
+  static const List<String> createV5Statements = <String>[
+    '''
+    CREATE TABLE $operationJournalsTable (
+      id TEXT PRIMARY KEY,
+      plan_version INTEGER NOT NULL DEFAULT 1,
+      kind TEXT NOT NULL,
+      entry_point TEXT NOT NULL,
+      status TEXT NOT NULL,
+      supports_undo INTEGER NOT NULL DEFAULT 1,
+      undo_limitation_reason TEXT,
+      approval_granted INTEGER NOT NULL DEFAULT 0,
+      approval_summary TEXT,
+      total_steps INTEGER NOT NULL DEFAULT 0,
+      completed_steps INTEGER NOT NULL DEFAULT 0,
+      failed_steps INTEGER NOT NULL DEFAULT 0,
+      skipped_steps INTEGER NOT NULL DEFAULT 0,
+      potential_savings_bytes INTEGER NOT NULL DEFAULT 0,
+      held_in_recovery_bytes INTEGER NOT NULL DEFAULT 0,
+      actually_reclaimed_bytes INTEGER NOT NULL DEFAULT 0,
+      error_message TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      completed_at INTEGER
+    )
+    ''',
+    'CREATE INDEX idx_op_journals_status ON $operationJournalsTable (status, updated_at DESC)',
+    'CREATE INDEX idx_op_journals_created ON $operationJournalsTable (created_at DESC)',
+    '''
+    CREATE TABLE $operationJournalStepsTable (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      operation_id TEXT NOT NULL REFERENCES $operationJournalsTable(id) ON DELETE CASCADE,
+      step_index INTEGER NOT NULL,
+      step_kind TEXT NOT NULL,
+      source_path TEXT NOT NULL,
+      destination_path TEXT,
+      staging_path TEXT,
+      actual_destination_path TEXT,
+      expected_size_bytes INTEGER,
+      expected_modified_ms INTEGER,
+      expected_device_id INTEGER,
+      expected_inode INTEGER,
+      expected_changed_ms INTEGER,
+      verified_sha256 TEXT,
+      bytes_processed INTEGER NOT NULL DEFAULT 0,
+      is_cross_device INTEGER NOT NULL DEFAULT 0,
+      is_reversible INTEGER NOT NULL DEFAULT 1,
+      status TEXT NOT NULL,
+      action_log_id INTEGER REFERENCES $actionLogTable(id) ON DELETE SET NULL,
+      trash_index_id INTEGER REFERENCES $trashIndexTable(id) ON DELETE SET NULL,
+      failure_code TEXT,
+      error_message TEXT,
+      updated_at INTEGER NOT NULL,
+      UNIQUE(operation_id, step_index)
+    )
+    ''',
+    'CREATE INDEX idx_op_steps_operation ON $operationJournalStepsTable (operation_id, step_index ASC)',
+    'CREATE INDEX idx_op_steps_status ON $operationJournalStepsTable (operation_id, status)',
   ];
 }

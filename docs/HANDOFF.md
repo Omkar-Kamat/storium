@@ -844,3 +844,21 @@ lib/
   - `flutter analyze --no-pub`: 0 issues.
   - `flutter test -j 2 --no-pub`: all 361 tests passing.
 - **Next:** Prompt 12 (transactional operations).
+
+## V3 Entry 12 — 2026-12-29 (Shared Operation Pipeline & Fault-Injection Recovery)
+
+- **Status:** Implemented the shared V3 transactional operation pipeline (`SAF-05` to `SAF-08`, `SAF-12`, `SAF-13`, `IDX-11`, `OPS-08`) on `v3/develop`:
+  - **Schema v5 Durable Journals ([`lib/core/database/app_database_schema.dart`](../lib/core/database/app_database_schema.dart), [`lib/core/database/app_database.dart`](../lib/core/database/app_database.dart), [`lib/core/database/repositories/operation_journal_repository.dart`](../lib/core/database/repositories/operation_journal_repository.dart)):** Added `operation_journals` and `operation_journal_steps` tables with `OperationJournalRepository` / `SqliteOperationJournalRepository` for atomic plan/step persistence and startup interrupted-operation queries.
+  - **10-Stage Operation Pipeline ([`lib/core/operations/operation_pipeline.dart`](../lib/core/operations/operation_pipeline.dart), [`lib/core/operations/operation_models.dart`](../lib/core/operations/operation_models.dart), [`lib/core/operations/operation_file_system.dart`](../lib/core/operations/operation_file_system.dart), [`lib/core/operations/operations.dart`](../lib/core/operations/operations.dart)):**
+    - Executes versioned plan (`planVersion = 1`), safety/conflict/space checks, preview (`SAF-13` separating `potentialSavingsBytes`, `heldInRecoveryBytes`, and `actuallyReclaimedBytes`), explicit approval (`SAF-04`), identity revalidation (`SAF-02`), durable SQLite journaling (`SAF-07`), execution, cross-drive SHA-256 + size verification before source removal (`SAF-06`) with POSIX metadata preservation (`SAF-05`), `action_log`/`trash_index` recording, and index update (`IDX-11`).
+    - Never overwrites conflicting destination or undo paths silently.
+    - Batch undo (`SAF-08`) reverses supported moves, renames, and recoverable removals in reverse order, and refuses/reports honestly for irreversible operations (`purge`, `packageMaintenance`).
+    - Startup recovery (`OPS-08`) detects interrupted operations, cleans up orphaned `.staging.*` files, promotes `copiedVerified` steps whose move already completed on disk, and supports clean resume or acknowledgement.
+  - **Unified Index Updater ([`lib/core/operations/index_operation_updater.dart`](../lib/core/operations/index_operation_updater.dart)):** Updates `index_entries` and `index_directory_aggregates` on move, rename, trash, restore, purge, and batch undo (`IDX-11`).
+  - **Recovery Safety Fixes ([`lib/core/services/safe_trash_service.dart`](../lib/core/services/safe_trash_service.dart)):** Enforced `SAF-12` in `purgeExpired` (never automatically purges recoverable personal files) and removed the 5,000-row cap in `getActuallyRecoveredBytes` (`SAF-13`).
+  - **Tests ([`test/core/operations/operation_pipeline_test.dart`](../test/core/operations/operation_pipeline_test.dart), [`test/core/operations/operation_fault_injection_test.dart`](../test/core/operations/operation_fault_injection_test.dart)):** Added 26 tests covering all 10 pipeline stages, `SAF-05`, `SAF-06`, `SAF-08`, `SAF-12`, `SAF-13`, `IDX-11`, `OPS-08`, crash fault-injection at all 13 journal boundaries and 5 write boundaries, plus `ENOSPC` (disk full), `EACCES` (permission denied), and `ENODEV` (drive disconnect).
+  - **Updated [`docs/V3_PROGRESS.md`](V3_PROGRESS.md):** Checked off `Implement transactional journals, recoverable steps and batch undo`.
+- **Verification:**
+  - `flutter analyze --no-pub`: 0 issues.
+  - `flutter test -j 2 --no-pub`: all 387 tests passing (including 26 new operation pipeline & fault-injection tests).
+- **Next:** Prompt 13 (scheduler and migrating mutators).

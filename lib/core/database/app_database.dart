@@ -164,6 +164,11 @@ class AppDatabase {
         db.execute(statement);
       }
     }
+    if (fromVersion < 5 && toVersion >= 5) {
+      for (final statement in AppDatabaseSchema.createV5Statements) {
+        db.execute(statement);
+      }
+    }
   }
 
   /// Returns the current `PRAGMA user_version` of this database.

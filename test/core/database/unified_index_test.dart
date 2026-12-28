@@ -69,7 +69,7 @@ void main() {
 
       final upgraded = AppDatabase.openAtPath(dbPath);
       addTearDown(upgraded.close);
-      expect(upgraded.schemaVersion, 4);
+      expect(upgraded.schemaVersion, AppDatabaseSchema.currentVersion);
       final setting = upgraded.raw.select(
         "SELECT value FROM settings WHERE key = 'theme_mode'",
       );

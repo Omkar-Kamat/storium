@@ -590,7 +590,29 @@ class DefaultSafeTrashService implements SafeTrashService {
     );
     final cutoff = (asOf ?? _clock()).toUtc();
     final expired = await trashIndexRepository.getExpired(cutoff);
-    return _purgeEntries(expired, timestamp: cutoff);
+    // SAF-12: Never automatically purge recoverable personal files.
+    final eligible = expired
+        .where((entry) => !_isPersonalPath(entry.originalPath))
+        .toList(growable: false);
+    return _purgeEntries(eligible, timestamp: cutoff);
+  }
+
+  static bool _isPersonalPath(String path) {
+    final lower = path.toLowerCase();
+    const personalSegments = <String>[
+      '/documents/',
+      '/pictures/',
+      '/videos/',
+      '/music/',
+      '/desktop/',
+      '/downloads/',
+    ];
+    for (final seg in personalSegments) {
+      if (lower.contains(seg)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   @override
@@ -1011,7 +1033,7 @@ class DefaultSafeTrashService implements SafeTrashService {
   @override
   Future<int> getActuallyRecoveredBytes() async {
     final entries = await actionLogRepository.getRecent(
-      limit: 5000,
+      limit: 1000000,
       status: ActionLogStatus.applied,
     );
     var freedBytes = 0;
