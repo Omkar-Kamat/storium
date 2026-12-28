@@ -1,13 +1,17 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import '../../../core/database/models/inbox_item_entry.dart';
 import '../../../core/database/models/reviewed_marker_entry.dart';
+import '../../../core/database/models/unified_index_models.dart';
 import '../../../core/database/repositories/inbox_items_repository.dart';
 import '../../../core/database/repositories/protected_locations_repository.dart';
 import '../../../core/database/repositories/reviewed_markers_repository.dart';
+import '../../../core/database/repositories/unified_index_repository.dart';
+import '../../../core/scanner/enumeration_models.dart';
+import '../../../core/scanner/index_scan_coordinator.dart';
+import '../../../core/scanner/parallel_directory_enumerator.dart';
 import '../../../core/services/protected_location_checker.dart';
 import '../../../core/services/safe_trash_service.dart';
 import '../../../core/services/settings_service.dart';
@@ -28,6 +32,8 @@ class LocalFileInboxService implements FileInboxService {
     required this._settingsService,
     required this._safeTrashService,
     this._protectedLocationsRepository,
+    this.unifiedIndexRepository,
+    this.indexScanCoordinator,
     MediaThumbnailGenerator? thumbnailGenerator,
     this._defaultHomeDirectory,
   }) : _thumbnailGenerator =
@@ -42,6 +48,12 @@ class LocalFileInboxService implements FileInboxService {
   final SettingsService _settingsService;
   final SafeTrashService _safeTrashService;
   final ProtectedLocationsRepository? _protectedLocationsRepository;
+
+  /// Shared V3 unified index repository.
+  final UnifiedIndexRepository? unifiedIndexRepository;
+
+  /// Optional V3 scan coordinator used to populate unindexed watched folders.
+  final IndexScanCoordinator? indexScanCoordinator;
   final MediaThumbnailGenerator _thumbnailGenerator;
   final String? _defaultHomeDirectory;
 
@@ -137,14 +149,15 @@ class LocalFileInboxService implements FileInboxService {
 
     final scanned = watched.isEmpty
         ? const <_ScannedInboxFile>[]
-        : await Isolate.run(
-            () => _scanFoldersInIsolate(
-              _InboxScanRequest(
-                watchedFolders: watched,
-                protectedPaths: protectedPaths,
-              ),
-            ),
-          );
+        : (unifiedIndexRepository != null
+              ? await _scanFoldersFromUnifiedIndex(
+                  watchedFolders: watched,
+                  protectedPaths: protectedPaths,
+                )
+              : await _scanFoldersWithEnumerator(
+                  watchedFolders: watched,
+                  protectedPaths: protectedPaths,
+                ));
 
     final existingList = await _inboxItemsRepository.getItems();
     final existingByPath = <String, InboxItemEntry>{
@@ -421,6 +434,152 @@ class LocalFileInboxService implements FileInboxService {
     }
   }
 
+  Future<List<_ScannedInboxFile>> _scanFoldersFromUnifiedIndex({
+    required List<String> watchedFolders,
+    required List<String> protectedPaths,
+  }) async {
+    final repo = unifiedIndexRepository!;
+    final filter = ProtectedLocationFilter(protectedPaths);
+    final seen = <String>{};
+    final results = <_ScannedInboxFile>[];
+
+    for (final rawRoot in watchedFolders) {
+      final rootPath = _normalizeDirPath(rawRoot);
+      if (rootPath.isEmpty || filter.isProtected(rootPath)) {
+        continue;
+      }
+      var rootEntry = await repo.getByPath(rootPath);
+      if (rootEntry == null && indexScanCoordinator != null) {
+        await indexScanCoordinator!
+            .openRoot(
+              IndexScanCoordinatorRequest(
+                rootPath: rootPath,
+                protectedPaths: protectedPaths,
+              ),
+            )
+            .drain<void>();
+        rootEntry = await repo.getByPath(rootPath);
+      }
+      if (rootEntry == null) {
+        continue;
+      }
+
+      IndexKeysetCursor? cursor;
+      while (true) {
+        final page = await repo.queryEntriesKeyset(
+          IndexEntryQuery(
+            volumeId: rootEntry.volumeId,
+            entryKind: IndexEntryKind.file,
+            sortBy: IndexSortField.nameAsc,
+          ),
+          after: cursor,
+          limit: 1000,
+        );
+        if (page.items.isEmpty) {
+          break;
+        }
+        for (final entry in page.items) {
+          if (!entry.path.startsWith('$rootPath/') ||
+              entry.isHidden ||
+              entry.name.startsWith('.') ||
+              _hasHiddenSegmentUnderRoot(entry.path, rootPath) ||
+              filter.isProtected(entry.path)) {
+            continue;
+          }
+          if (!seen.add(entry.path)) {
+            continue;
+          }
+          final slash = entry.path.lastIndexOf('/');
+          final folder = slash > 0 ? entry.path.substring(0, slash) : '/';
+          results.add(
+            _ScannedInboxFile(
+              path: entry.path,
+              name: entry.name,
+              folder: folder,
+              kind: FileInboxClassifier.classify(entry.name),
+              sizeBytes: entry.logicalSizeBytes,
+              modifiedAtMs: entry.modifiedAt,
+            ),
+          );
+        }
+        if (!page.hasMore || page.nextCursor == null) {
+          break;
+        }
+        cursor = page.nextCursor;
+      }
+    }
+
+    return results;
+  }
+
+  static bool _hasHiddenSegmentUnderRoot(String path, String rootPath) {
+    final prefix = rootPath.endsWith('/') ? rootPath : '$rootPath/';
+    if (!path.startsWith(prefix)) {
+      return false;
+    }
+    final relative = path.substring(prefix.length);
+    for (final segment in relative.split('/')) {
+      if (segment.startsWith('.')) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  Future<List<_ScannedInboxFile>> _scanFoldersWithEnumerator({
+    required List<String> watchedFolders,
+    required List<String> protectedPaths,
+  }) async {
+    final filter = ProtectedLocationFilter(protectedPaths);
+    final seen = <String>{};
+    final results = <_ScannedInboxFile>[];
+    const enumerator = ParallelDirectoryEnumerator();
+
+    for (final rawRoot in watchedFolders) {
+      final rootPath = _normalizeDirPath(rawRoot);
+      if (rootPath.isEmpty ||
+          !Directory(rootPath).existsSync() ||
+          filter.isProtected(rootPath)) {
+        continue;
+      }
+      final session = enumerator.enumerate(
+        EnumerationRequest(
+          rootPath: rootPath,
+          protectedPaths: protectedPaths,
+        ),
+      );
+      await for (final batch in session.batches) {
+        for (final entry in batch.entries) {
+          if (entry.kind != EnumeratedEntryKind.file ||
+              entry.isHidden ||
+              entry.name.startsWith('.') ||
+              _hasHiddenSegmentUnderRoot(entry.path, rootPath) ||
+              filter.isProtected(entry.path)) {
+            continue;
+          }
+          if (!seen.add(entry.path)) {
+            continue;
+          }
+          final slash = entry.path.lastIndexOf('/');
+          final folder = slash > 0 ? entry.path.substring(0, slash) : '/';
+          results.add(
+            _ScannedInboxFile(
+              path: entry.path,
+              name: entry.name,
+              folder: folder,
+              kind: FileInboxClassifier.classify(entry.name),
+              sizeBytes: entry.logicalSizeBytes,
+              modifiedAtMs: entry.modifiedAtMs,
+            ),
+          );
+        }
+      }
+      await session.result;
+    }
+
+    return results;
+  }
+
   Future<List<String>> _loadProtectedPaths() async {
     final repo = _protectedLocationsRepository;
     if (repo == null) {
@@ -533,16 +692,6 @@ class LocalFileInboxService implements FileInboxService {
   }
 }
 
-class _InboxScanRequest {
-  const _InboxScanRequest({
-    required this.watchedFolders,
-    required this.protectedPaths,
-  });
-
-  final List<String> watchedFolders;
-  final List<String> protectedPaths;
-}
-
 class _ScannedInboxFile {
   const _ScannedInboxFile({
     required this.path,
@@ -559,82 +708,4 @@ class _ScannedInboxFile {
   final FileInboxKind kind;
   final int sizeBytes;
   final int modifiedAtMs;
-}
-
-List<_ScannedInboxFile> _scanFoldersInIsolate(_InboxScanRequest request) {
-  final filter = ProtectedLocationFilter(<String>[
-    ...ProtectedLocationFilter.defaultSystemPaths,
-    ...request.protectedPaths,
-  ]);
-  final seen = <String>{};
-  final results = <_ScannedInboxFile>[];
-
-  for (final rootPath in request.watchedFolders) {
-    final rootDir = Directory(rootPath);
-    if (!rootDir.existsSync() || filter.isProtected(rootPath)) {
-      continue;
-    }
-    _walkDirectory(rootDir, filter, seen, results);
-  }
-
-  return results;
-}
-
-void _walkDirectory(
-  Directory dir,
-  ProtectedLocationFilter filter,
-  Set<String> seen,
-  List<_ScannedInboxFile> results,
-) {
-  List<FileSystemEntity> entities;
-  try {
-    entities = dir.listSync(followLinks: false);
-  } on FileSystemException {
-    return;
-  }
-
-  for (final entity in entities) {
-    final path = entity.path;
-    final slash = path.lastIndexOf('/');
-    final name = slash >= 0 ? path.substring(slash + 1) : path;
-    if (name.startsWith('.')) {
-      continue;
-    }
-    if (filter.isProtected(path)) {
-      continue;
-    }
-
-    if (entity is Directory) {
-      _walkDirectory(entity, filter, seen, results);
-      continue;
-    }
-
-    if (entity is! File) {
-      continue;
-    }
-    if (!seen.add(path)) {
-      continue;
-    }
-
-    FileStat stat;
-    try {
-      stat = entity.statSync();
-    } on FileSystemException {
-      continue;
-    }
-    if (stat.type != FileSystemEntityType.file) {
-      continue;
-    }
-
-    results.add(
-      _ScannedInboxFile(
-        path: path,
-        name: name,
-        folder: dir.path,
-        kind: FileInboxClassifier.classify(name),
-        sizeBytes: stat.size,
-        modifiedAtMs: stat.modified.toUtc().millisecondsSinceEpoch,
-      ),
-    );
-  }
 }

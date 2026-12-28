@@ -4,7 +4,9 @@ import 'dart:isolate';
 
 import 'package:storage_keeper/core/database/models/action_log_entry.dart';
 import 'package:storage_keeper/core/database/models/trash_index_entry.dart';
+import 'package:storage_keeper/core/database/models/unified_index_models.dart';
 import 'package:storage_keeper/core/database/repositories/action_log_repository.dart';
+import 'package:storage_keeper/core/database/repositories/unified_index_repository.dart';
 import 'package:storage_keeper/core/services/safe_trash_models.dart';
 import 'package:storage_keeper/core/services/safe_trash_service.dart';
 import 'package:storage_keeper/core/services/settings_service.dart';
@@ -27,6 +29,7 @@ class LocalDeveloperCacheService implements DeveloperCacheService {
     SettingsService? settingsService,
     DependencyProcessRunner? processRunner,
     String? homeDirectory,
+    UnifiedIndexRepository? unifiedIndexRepository,
   }) : this._(
           safeTrashService: safeTrashService,
           actionLogRepository: actionLogRepository,
@@ -34,6 +37,7 @@ class LocalDeveloperCacheService implements DeveloperCacheService {
           settingsService: settingsService,
           processRunner: processRunner,
           homeDirectory: homeDirectory,
+          unifiedIndexRepository: unifiedIndexRepository,
         );
 
   LocalDeveloperCacheService._({
@@ -43,6 +47,7 @@ class LocalDeveloperCacheService implements DeveloperCacheService {
     this._settingsService,
     DependencyProcessRunner? processRunner,
     this._homeDirectory,
+    this._unifiedIndexRepository,
   })  : _dockerInspector = dockerInspector ?? const DockerInspector(),
         _processRunner = processRunner ?? defaultDependencyProcessRunner;
 
@@ -54,6 +59,7 @@ class LocalDeveloperCacheService implements DeveloperCacheService {
   final SettingsService? _settingsService;
   final DependencyProcessRunner _processRunner;
   final String? _homeDirectory;
+  final UnifiedIndexRepository? _unifiedIndexRepository;
 
   String get _resolvedHome =>
       _homeDirectory ?? Platform.environment['HOME'] ?? '';
@@ -76,6 +82,79 @@ class LocalDeveloperCacheService implements DeveloperCacheService {
     if (repos.isEmpty) {
       return const <ProjectArtifact>[];
     }
+    final indexRepo = _unifiedIndexRepository;
+    if (indexRepo != null) {
+      final indexedArtifacts = <ProjectArtifact>[];
+      final unindexedRepos = <GitRepoInfo>[];
+
+      for (final repo in repos) {
+        final repoEntry = await indexRepo.getByPath(repo.path);
+        if (repoEntry == null || repoEntry.id == null) {
+          unindexedRepos.add(repo);
+          continue;
+        }
+        final childAggregates = await indexRepo.listChildAggregates(
+          repoEntry.id!,
+          limit: 500,
+        );
+        final aggByDirId = <int, IndexDirectoryAggregate>{
+          for (final agg in childAggregates) agg.directoryId: agg,
+        };
+        final childrenPage = await indexRepo.listChildrenKeyset(
+          parentId: repoEntry.id!,
+          limit: 500,
+        );
+        for (final child in childrenPage.items) {
+          if (child.entryKind != IndexEntryKind.directory) {
+            continue;
+          }
+          final dirName = child.name;
+          if (dirName == '.git' ||
+              !ProjectTypeDetector.isRegenerableDirectory(dirName)) {
+            continue;
+          }
+          final agg = child.id == null ? null : aggByDirId[child.id!];
+          final sizeBytes = agg?.logicalSizeBytes ?? child.logicalSizeBytes;
+          final containsUntracked = _hasUntrackedFiles(repo.path, dirName);
+          final spec = ArtifactCatalog.describeProjectDir(
+            repo.projectType,
+            dirName,
+          );
+          indexedArtifacts.add(
+            ProjectArtifact(
+              id: child.path,
+              repoPath: repo.path,
+              repoName: repo.name,
+              projectType: repo.projectType,
+              dirName: dirName,
+              path: child.path,
+              kind: spec.kind,
+              sizeBytes: sizeBytes,
+              lastActivity: DateTime.fromMillisecondsSinceEpoch(
+                child.modifiedAt,
+                isUtc: true,
+              ),
+              rebuildCommand: spec.rebuildCommand,
+              isGitClean: !repo.hasUncommittedChanges,
+              containsUntrackedFiles: containsUntracked,
+            ),
+          );
+        }
+      }
+
+      if (unindexedRepos.isNotEmpty) {
+        final serialized =
+            unindexedRepos.map((r) => r.toJson()).toList(growable: false);
+        final fallback = await Isolate.run(
+          () => _scanProjectArtifactsInIsolate(serialized),
+        );
+        indexedArtifacts.addAll(fallback);
+      }
+
+      indexedArtifacts.sort((a, b) => b.sizeBytes.compareTo(a.sizeBytes));
+      return indexedArtifacts;
+    }
+
     final serialized = repos.map((r) => r.toJson()).toList(growable: false);
     return Isolate.run(() => _scanProjectArtifactsInIsolate(serialized));
   }

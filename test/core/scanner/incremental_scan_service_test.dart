@@ -486,6 +486,15 @@ void main() {
         expect(budgetRes.mode, IncrementalRefreshMode.fullReconciliation);
         expect(budgetRes.reconciliationReason, 'watch_budget_exceeded');
         expect(await indexRepo.getByPath('$root/d2/f3.txt'), isNotNull);
+
+        // Subsequent refresh with the same budget-exhausted watcher must also
+        // reconcile rather than assuming 0-dirty coverage.
+        await File('$root/d2/f4.txt').writeAsString('four');
+        final secondBudgetRes = await incrementalScan.refresh(
+          IncrementalRefreshRequest(rootPath: root, watcher: tightWatcher),
+        );
+        expect(secondBudgetRes.mode, IncrementalRefreshMode.fullReconciliation);
+        expect(await indexRepo.getByPath('$root/d2/f4.txt'), isNotNull);
       } finally {
         await tightWatcher.stop();
       }

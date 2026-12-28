@@ -9,6 +9,11 @@ import 'package:storage_keeper/app/shell/app_shell.dart';
 import 'package:storage_keeper/app/shell/method_channel_system_tray_service.dart';
 import 'package:storage_keeper/app/shell/v2_destination.dart';
 import 'package:storage_keeper/core/database/database.dart';
+import 'package:storage_keeper/core/scanner/filesystem_watcher.dart';
+import 'package:storage_keeper/core/scanner/incremental_scan_service.dart';
+import 'package:storage_keeper/core/scanner/index_scan_coordinator.dart';
+import 'package:storage_keeper/core/scanner/lazy_analysis_service.dart';
+import 'package:storage_keeper/core/scanner/persistent_scan_service.dart';
 import 'package:storage_keeper/core/services/feature_flag_service.dart';
 import 'package:storage_keeper/core/services/file_manager_integration_service.dart';
 import 'package:storage_keeper/core/services/learned_filing_preferences_service.dart';
@@ -31,10 +36,10 @@ import 'package:storage_keeper/features/automation/ui/automation_controller.dart
 import 'package:storage_keeper/features/cleanup/data/local_cleanup_service.dart';
 import 'package:storage_keeper/features/cleanup/data/local_duplicate_service.dart';
 import 'package:storage_keeper/features/dashboard/data/default_attention_feed_engine.dart';
-import 'package:storage_keeper/features/dashboard/data/isolate_storage_scanner.dart';
 import 'package:storage_keeper/features/dashboard/data/providers/downloads_recommendation_provider.dart';
 import 'package:storage_keeper/features/dashboard/data/providers/smart_cleanup_recommendation_provider.dart';
 import 'package:storage_keeper/features/dashboard/data/providers/updates_recommendation_provider.dart';
+import 'package:storage_keeper/features/dashboard/data/shared_index_storage_scanner.dart';
 import 'package:storage_keeper/features/dashboard/domain/recommendation_provider.dart';
 import 'package:storage_keeper/features/dashboard/ui/dashboard_controller.dart';
 import 'package:storage_keeper/features/dashboard/ui/home_controller.dart';
@@ -163,11 +168,46 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
       SqliteProtectedLocationsRepository(database);
   final inboxItemsRepository = SqliteInboxItemsRepository(database);
   final reviewedMarkersRepository = SqliteReviewedMarkersRepository(database);
-  final storageScanner = IsolateStorageScanner(
-    scanCacheRepository: scanCacheRepository,
+
+  final indexVolumeRepository = SqliteIndexVolumeRepository(database);
+  final indexScanSessionRepository = SqliteIndexScanSessionRepository(database);
+  final unifiedIndexRepository = SqliteUnifiedIndexRepository(database);
+  final persistentScanService = DefaultPersistentScanService(
+    database: database,
+    volumeRepository: indexVolumeRepository,
+    sessionRepository: indexScanSessionRepository,
+    indexRepository: unifiedIndexRepository,
+  );
+  final incrementalScanService = DefaultIncrementalScanService(
+    database: database,
+    volumeRepository: indexVolumeRepository,
+    sessionRepository: indexScanSessionRepository,
+    indexRepository: unifiedIndexRepository,
+  );
+  final indexScanCoordinator = DefaultIndexScanCoordinator(
+    database: database,
+    volumeRepository: indexVolumeRepository,
+    sessionRepository: indexScanSessionRepository,
+    indexRepository: unifiedIndexRepository,
+    persistentScanService: persistentScanService,
+    incrementalScanService: incrementalScanService,
+    settingsService: settingsService,
+  );
+  final lazyAnalysisService = DefaultLazyAnalysisService(
+    database: database,
+    indexRepository: unifiedIndexRepository,
+    coordinator: indexScanCoordinator,
+  );
+  final indexWatcher = InotifyFilesystemWatcher();
+  final storageScanner = SharedIndexStorageScanner(
+    unifiedIndexRepository: unifiedIndexRepository,
+    indexVolumeRepository: indexVolumeRepository,
+    indexScanSessionRepository: indexScanSessionRepository,
+    coordinator: indexScanCoordinator,
     settingsService: settingsService,
     scanSnapshotsRepository: scanSnapshotsRepository,
     protectedLocationsRepository: protectedLocationsRepository,
+    watcher: indexWatcher,
   );
 
   final cleanupService = LocalCleanupService(
@@ -188,6 +228,7 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
 
   final developerService = LocalDeveloperRepoService(
     settingsService: settingsService,
+    unifiedIndexRepository: unifiedIndexRepository,
   );
   final gitMaintenanceService = LocalGitMaintenanceService(
     actionLogRepository: actionLogRepository,
@@ -196,6 +237,7 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
     safeTrashService: safeTrashService,
     actionLogRepository: actionLogRepository,
     settingsService: settingsService,
+    unifiedIndexRepository: unifiedIndexRepository,
   );
   final dependencyManagerService = LocalDependencyManagerService(
     actionLogRepository: actionLogRepository,
@@ -226,6 +268,9 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
     safeTrashService: safeTrashService,
     settingsService: settingsService,
     protectedLocationsRepository: protectedLocationsRepository,
+    unifiedIndexRepository: unifiedIndexRepository,
+    indexScanCoordinator: indexScanCoordinator,
+    lazyAnalysisService: lazyAnalysisService,
   );
 
   final rulesRepository = SqliteRulesRepository(database);
@@ -285,6 +330,8 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
     cleanupService: cleanupService,
     duplicateService: duplicateService,
     scanCacheRepository: scanCacheRepository,
+    unifiedIndexRepository: unifiedIndexRepository,
+    indexScanCoordinator: indexScanCoordinator,
     protectedLocationsRepository: protectedLocationsRepository,
     settingsService: settingsService,
   );
@@ -319,11 +366,14 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
 
   final storageExplorerService = LocalStorageExplorerService(
     scanCacheRepository: scanCacheRepository,
+    unifiedIndexRepository: unifiedIndexRepository,
     protectedLocationsRepository: protectedLocationsRepository,
     safeTrashService: safeTrashService,
     settingsService: settingsService,
   );
-  final externalDriveService = LinuxExternalDriveService();
+  final externalDriveService = LinuxExternalDriveService(
+    indexVolumeRepository: indexVolumeRepository,
+  );
   final externalDrivesController = ExternalDrivesController(
     service: externalDriveService,
   );
@@ -354,6 +404,8 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
     settingsService: settingsService,
     safeTrashService: safeTrashService,
     protectedLocationsRepository: protectedLocationsRepository,
+    unifiedIndexRepository: unifiedIndexRepository,
+    indexScanCoordinator: indexScanCoordinator,
   );
   final filingPreferencesRepository = SqliteFilingPreferencesRepository(
     database,
@@ -429,6 +481,7 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
 
   final fastNavigationService = LocalFastNavigationService(
     scanCacheRepository: scanCacheRepository,
+    unifiedIndexRepository: unifiedIndexRepository,
     favouriteFoldersRepository: favouriteFoldersRepository,
     attentionFeedEngine: attentionFeedEngine,
     recommendationsLoader: () async => homeController.feedItems.isNotEmpty

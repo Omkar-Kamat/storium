@@ -3,7 +3,13 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:storage_keeper/core/database/models/trash_index_entry.dart';
+import 'package:storage_keeper/core/database/models/unified_index_models.dart';
 import 'package:storage_keeper/core/database/repositories/protected_locations_repository.dart';
+import 'package:storage_keeper/core/database/repositories/unified_index_repository.dart';
+import 'package:storage_keeper/core/scanner/enumeration_models.dart';
+import 'package:storage_keeper/core/scanner/index_scan_coordinator.dart';
+import 'package:storage_keeper/core/scanner/lazy_analysis_service.dart';
+import 'package:storage_keeper/core/scanner/parallel_directory_enumerator.dart';
 import 'package:storage_keeper/core/services/protected_location_checker.dart';
 import 'package:storage_keeper/core/services/safe_trash_service.dart';
 import 'package:storage_keeper/core/services/settings_service.dart';
@@ -20,6 +26,9 @@ class LocalDuplicateService implements DuplicateService {
     required this.safeTrashService,
     this.settingsService,
     this.protectedLocationsRepository,
+    this.unifiedIndexRepository,
+    this.indexScanCoordinator,
+    this.lazyAnalysisService,
   });
 
   /// Safe Trash service used for recoverable duplicate removal and undo.
@@ -30,6 +39,15 @@ class LocalDuplicateService implements DuplicateService {
 
   /// Optional repository of user-protected locations.
   final ProtectedLocationsRepository? protectedLocationsRepository;
+
+  /// Shared V3 unified index repository.
+  final UnifiedIndexRepository? unifiedIndexRepository;
+
+  /// Optional V3 scan coordinator used to populate the shared index if empty.
+  final IndexScanCoordinator? indexScanCoordinator;
+
+  /// Optional V3 lazy analysis service for revalidated fingerprint reuse (CON-02).
+  final LazyAnalysisService? lazyAnalysisService;
 
   static const Set<String> _imageExtensions = <String>{
     '.png',
@@ -53,13 +71,17 @@ class LocalDuplicateService implements DuplicateService {
       protectedLocationsRepository,
       settingsService: settingsService,
     );
-    final userProtectedPaths = checker.userProtectedPaths;
-    return Isolate.run(
-      () => _runScanInIsolate(
-        resolvedRoot,
-        similarityPercent,
-        userProtectedPaths,
-      ),
+    if (unifiedIndexRepository != null) {
+      return _scanFromUnifiedIndex(
+        rootPath: resolvedRoot,
+        similarityPercent: similarityPercent,
+        checker: checker,
+      );
+    }
+    return _scanWithEnumerator(
+      rootPath: resolvedRoot,
+      similarityPercent: similarityPercent,
+      checker: checker,
     );
   }
 
@@ -180,15 +202,27 @@ class LocalDuplicateService implements DuplicateService {
     return Platform.environment['HOME'] ?? Directory.current.path;
   }
 
-  static Future<DuplicateScanResult> _runScanInIsolate(
-    String rootPath,
-    int similarityPercent,
-    List<String> userProtectedPaths,
-  ) async {
+  Future<DuplicateScanResult> _scanFromUnifiedIndex({
+    required String rootPath,
+    required int similarityPercent,
+    required ProtectedLocationChecker checker,
+  }) async {
     final stopwatch = Stopwatch()..start();
-    final checker = ProtectedLocationChecker(userProtectedPaths);
-    final rootDir = Directory(rootPath);
-    if (!await rootDir.exists()) {
+    final repo = unifiedIndexRepository!;
+    var rootEntry = await repo.getByPath(rootPath);
+    if (rootEntry == null && indexScanCoordinator != null) {
+      await indexScanCoordinator!
+          .openRoot(
+            IndexScanCoordinatorRequest(
+              rootPath: rootPath,
+              protectedPaths: checker.userProtectedPaths,
+            ),
+          )
+          .drain<void>();
+      rootEntry = await repo.getByPath(rootPath);
+    }
+
+    if (rootEntry == null) {
       stopwatch.stop();
       return DuplicateScanResult(
         rootPath: rootPath,
@@ -206,61 +240,59 @@ class LocalDuplicateService implements DuplicateService {
 
     final candidates = <_RawFileEntry>[];
     final imageCandidates = <_RawFileEntry>[];
-    final dirQueue = <Directory>[rootDir];
+    final indexEntriesByPath = <String, IndexEntry>{};
 
-    while (dirQueue.isNotEmpty) {
-      final currentDir = dirQueue.removeLast();
-      if (_shouldSkipPath(currentDir.path) ||
-          checker.isProtected(
-            currentDir.path,
-          )) {
-        continue;
+    IndexKeysetCursor? cursor;
+    while (true) {
+      final page = await repo.queryEntriesKeyset(
+        IndexEntryQuery(
+          volumeId: rootEntry.volumeId,
+          entryKind: IndexEntryKind.file,
+          minLogicalSizeBytes: 1,
+        ),
+        after: cursor,
+        limit: 2000,
+      );
+      if (page.items.isEmpty) {
+        break;
       }
-      List<FileSystemEntity> entities;
-      try {
-        entities = currentDir.listSync(followLinks: false);
-      } on FileSystemException {
-        continue;
-      }
-      for (final entity in entities) {
-        if (_shouldSkipPath(entity.path) ||
-            checker.isProtected(
-              entity.path,
-            )) {
+      for (final item in page.items) {
+        if ((item.path != rootPath && !item.path.startsWith('$rootPath/')) ||
+            _shouldSkipPath(item.path) ||
+            checker.isProtected(item.path)) {
           continue;
         }
-        if (entity is Directory) {
-          dirQueue.add(entity);
-          continue;
-        }
-        if (entity is! File) {
-          continue;
-        }
-        try {
-          final stat = entity.statSync();
-          if (stat.type != FileSystemEntityType.file || stat.size <= 0) {
-            continue;
-          }
-          final entry = _RawFileEntry(
-            path: entity.path,
-            name: _baseName(entity.path),
-            folderPath: currentDir.path,
-            sizeBytes: stat.size,
-            modifiedAt: stat.modified,
-            isImage: _isImageFile(entity.path),
-          );
-          candidates.add(entry);
-          if (entry.isImage) {
-            imageCandidates.add(entry);
-          }
-        } catch (_) {
-          // Skip unreadable or vanished files.
+        final raw = _RawFileEntry(
+          path: item.path,
+          name: item.name,
+          folderPath: _parentPathOf(item.path),
+          sizeBytes: item.logicalSizeBytes,
+          modifiedAt: DateTime.fromMillisecondsSinceEpoch(
+            item.modifiedAt,
+            isUtc: true,
+          ),
+          isImage: _isImageFile(item.path),
+        );
+        candidates.add(raw);
+        indexEntriesByPath[item.path] = item;
+        if (raw.isImage) {
+          imageCandidates.add(raw);
         }
       }
+      if (!page.hasMore || page.nextCursor == null) {
+        break;
+      }
+      cursor = page.nextCursor;
     }
 
-    // Stage 1: Exact duplicates (size -> fast content fingerprint -> byte confirm).
-    final exactGroups = _findExactDuplicatesSync(candidates);
+    final exactGroups = lazyAnalysisService != null
+        ? await _findExactDuplicatesLazy(
+            candidates: candidates,
+            indexEntriesByPath: indexEntriesByPath,
+            analysisService: lazyAnalysisService!,
+          )
+        : await Isolate.run(() => _findExactDuplicatesSync(candidates));
+
     final excludedExactPaths = <String>{};
     for (final group in exactGroups) {
       for (final item in group.items) {
@@ -270,31 +302,262 @@ class LocalDuplicateService implements DuplicateService {
       }
     }
 
-    // Stage 2: Similar photos (perceptual dHash, excluding non-anchor exact dups).
-    final photoFingerprints = <PhotoFingerprint>[];
-    for (final img in imageCandidates) {
-      if (excludedExactPaths.contains(img.path)) {
+    final filteredImages = imageCandidates
+        .where((img) => !excludedExactPaths.contains(img.path))
+        .toList(growable: false);
+
+    final photoFingerprints = await Isolate.run(() async {
+      final fps = <PhotoFingerprint>[];
+      for (final img in filteredImages) {
+        final decoded = await PerceptualHasher.hashFile(img.path);
+        if (decoded == null) {
+          continue;
+        }
+        fps.add(
+          PhotoFingerprint(
+            path: img.path,
+            name: img.name,
+            folderPath: img.folderPath,
+            sizeBytes: img.sizeBytes,
+            modifiedAt: img.modifiedAt,
+            width: decoded.width,
+            height: decoded.height,
+            dHash: decoded.dHash,
+            dHashVertical: decoded.dHashVertical,
+            colorSignature: decoded.colorSignature,
+          ),
+        );
+      }
+      return fps;
+    });
+
+    final similarGroups = _clusterSimilarPhotos(
+      photoFingerprints: photoFingerprints,
+      excludedExactPaths: excludedExactPaths,
+      similarityPercent: similarityPercent,
+    );
+
+    stopwatch.stop();
+    return DuplicateScanResult(
+      rootPath: rootPath,
+      scannedFilesCount: candidates.length,
+      scannedPhotosCount: photoFingerprints.length,
+      exactGroups: exactGroups,
+      similarPhotoGroups: similarGroups,
+      photoFingerprints: photoFingerprints,
+      excludedExactPaths: excludedExactPaths,
+      similarityPercent: similarityPercent,
+      scanDuration: stopwatch.elapsed,
+      scannedAt: DateTime.now().toUtc(),
+    );
+  }
+
+  static Future<List<DuplicateGroup>> _findExactDuplicatesLazy({
+    required List<_RawFileEntry> candidates,
+    required Map<String, IndexEntry> indexEntriesByPath,
+    required LazyAnalysisService analysisService,
+  }) async {
+    final bySize = <int, List<_RawFileEntry>>{};
+    for (final file in candidates) {
+      (bySize[file.sizeBytes] ??= <_RawFileEntry>[]).add(file);
+    }
+
+    final byPartial = <String, List<_RawFileEntry>>{};
+    for (final entry in bySize.entries) {
+      if (entry.value.length < 2) {
         continue;
       }
-      final decoded = await PerceptualHasher.hashFile(img.path);
-      if (decoded == null) {
+      for (final file in entry.value) {
+        final indexEntry = indexEntriesByPath[file.path];
+        if (indexEntry == null) {
+          continue;
+        }
+        try {
+          final res = await analysisService.analyzeEntry(
+            indexEntry,
+          );
+          final partial = res.analysis.partialHash;
+          if (partial == null) {
+            continue;
+          }
+          final key = '${file.sizeBytes}:$partial';
+          (byPartial[key] ??= <_RawFileEntry>[]).add(file);
+        } catch (_) {
+          // Skip files modified mid-read or unreadable.
+        }
+      }
+    }
+
+    final bySha = <String, List<_RawFileEntry>>{};
+    for (final bucket in byPartial.values) {
+      if (bucket.length < 2) {
         continue;
       }
-      photoFingerprints.add(
-        PhotoFingerprint(
-          path: img.path,
-          name: img.name,
-          folderPath: img.folderPath,
-          sizeBytes: img.sizeBytes,
-          modifiedAt: img.modifiedAt,
-          width: decoded.width,
-          height: decoded.height,
-          dHash: decoded.dHash,
-          dHashVertical: decoded.dHashVertical,
-          colorSignature: decoded.colorSignature,
+      for (final file in bucket) {
+        final indexEntry = indexEntriesByPath[file.path];
+        if (indexEntry == null) {
+          continue;
+        }
+        try {
+          final res = await analysisService.analyzeEntry(
+            indexEntry,
+            kinds: const <LazyAnalysisKind>{LazyAnalysisKind.sha256},
+          );
+          final sha = res.analysis.sha256;
+          if (sha == null) {
+            continue;
+          }
+          final key = '${file.sizeBytes}:$sha';
+          (bySha[key] ??= <_RawFileEntry>[]).add(file);
+        } catch (_) {
+          // Skip files modified mid-read or unreadable.
+        }
+      }
+    }
+
+    final groups = <DuplicateGroup>[];
+    var groupCounter = 0;
+    for (final cluster in bySha.values) {
+      if (cluster.length < 2) {
+        continue;
+      }
+      final scored = _rankCopies(
+        cluster
+            .map(
+              (f) => DuplicateItem(
+                path: f.path,
+                name: f.name,
+                folderPath: f.folderPath,
+                sizeBytes: f.sizeBytes,
+                modifiedAt: f.modifiedAt,
+                isImage: f.isImage,
+                isEditedHint: f.isImage && _isEditedPhotoPath(f.path),
+              ),
+            )
+            .toList(),
+      );
+      groups.add(
+        DuplicateGroup(
+          id: 'exact_${++groupCounter}',
+          kind: DuplicateKind.exact,
+          items: scored,
+          suggestedKeepPath: scored.first.path,
+          similarityPercent: 100,
+          keepExplanation: scored.first.keepReason,
         ),
       );
     }
+
+    groups.sort(
+      (a, b) => b.defaultReclaimableBytes.compareTo(a.defaultReclaimableBytes),
+    );
+    return groups;
+  }
+
+  static String _parentPathOf(String path) {
+    final idx = path.lastIndexOf('/');
+    if (idx <= 0) {
+      return '/';
+    }
+    return path.substring(0, idx);
+  }
+
+  Future<DuplicateScanResult> _scanWithEnumerator({
+    required String rootPath,
+    required int similarityPercent,
+    required ProtectedLocationChecker checker,
+  }) async {
+    final stopwatch = Stopwatch()..start();
+    if (!Directory(rootPath).existsSync()) {
+      stopwatch.stop();
+      return DuplicateScanResult(
+        rootPath: rootPath,
+        scannedFilesCount: 0,
+        scannedPhotosCount: 0,
+        exactGroups: const <DuplicateGroup>[],
+        similarPhotoGroups: const <DuplicateGroup>[],
+        photoFingerprints: const <PhotoFingerprint>[],
+        excludedExactPaths: const <String>{},
+        similarityPercent: similarityPercent,
+        scanDuration: stopwatch.elapsed,
+        scannedAt: DateTime.now().toUtc(),
+      );
+    }
+
+    final candidates = <_RawFileEntry>[];
+    final imageCandidates = <_RawFileEntry>[];
+    final session = const ParallelDirectoryEnumerator().enumerate(
+      EnumerationRequest(
+        rootPath: rootPath,
+        protectedPaths: checker.userProtectedPaths,
+      ),
+    );
+    await for (final batch in session.batches) {
+      for (final entry in batch.entries) {
+        if (entry.kind != EnumeratedEntryKind.file ||
+            entry.logicalSizeBytes <= 0 ||
+            _shouldSkipPath(entry.path) ||
+            checker.isProtected(entry.path)) {
+          continue;
+        }
+        final raw = _RawFileEntry(
+          path: entry.path,
+          name: entry.name,
+          folderPath: _parentPathOf(entry.path),
+          sizeBytes: entry.logicalSizeBytes,
+          modifiedAt: DateTime.fromMillisecondsSinceEpoch(
+            entry.modifiedAtMs,
+            isUtc: true,
+          ),
+          isImage: _isImageFile(entry.path),
+        );
+        candidates.add(raw);
+        if (raw.isImage) {
+          imageCandidates.add(raw);
+        }
+      }
+    }
+    await session.result;
+
+    final exactGroups = await Isolate.run(
+      () => _findExactDuplicatesSync(candidates),
+    );
+    final excludedExactPaths = <String>{};
+    for (final group in exactGroups) {
+      for (final item in group.items) {
+        if (item.path != group.suggestedKeepPath) {
+          excludedExactPaths.add(item.path);
+        }
+      }
+    }
+
+    final filteredImages = imageCandidates
+        .where((img) => !excludedExactPaths.contains(img.path))
+        .toList(growable: false);
+    final photoFingerprints = await Isolate.run(() async {
+      final fps = <PhotoFingerprint>[];
+      for (final img in filteredImages) {
+        final decoded = await PerceptualHasher.hashFile(img.path);
+        if (decoded == null) {
+          continue;
+        }
+        fps.add(
+          PhotoFingerprint(
+            path: img.path,
+            name: img.name,
+            folderPath: img.folderPath,
+            sizeBytes: img.sizeBytes,
+            modifiedAt: img.modifiedAt,
+            width: decoded.width,
+            height: decoded.height,
+            dHash: decoded.dHash,
+            dHashVertical: decoded.dHashVertical,
+            colorSignature: decoded.colorSignature,
+          ),
+        );
+      }
+      return fps;
+    });
 
     final similarGroups = _clusterSimilarPhotos(
       photoFingerprints: photoFingerprints,

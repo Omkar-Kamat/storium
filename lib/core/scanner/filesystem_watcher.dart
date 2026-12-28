@@ -162,6 +162,7 @@ class InotifyFilesystemWatcher implements FilesystemWatcher {
   bool _isWatching = false;
   bool _isStopping = false;
   bool _needsReconciliation = false;
+  bool _watchBudgetExhausted = false;
   String? _reconciliationReason;
   final Map<int, Set<int>> _visitedDirs = <int, Set<int>>{};
 
@@ -284,10 +285,12 @@ class InotifyFilesystemWatcher implements FilesystemWatcher {
 
   @override
   WatcherEventBatch drainEvents() {
+    final effectiveNeedsReconciliation =
+        _needsReconciliation || _watchBudgetExhausted;
     if (_dirtyDirectories.isEmpty &&
         _dirtyPaths.isEmpty &&
         _moveHints.isEmpty &&
-        !_needsReconciliation) {
+        !effectiveNeedsReconciliation) {
       return WatcherEventBatch.empty;
     }
 
@@ -295,15 +298,18 @@ class InotifyFilesystemWatcher implements FilesystemWatcher {
       dirtyDirectories: Set<String>.from(_dirtyDirectories),
       dirtyPaths: Set<String>.from(_dirtyPaths),
       moveHints: List<WatcherMoveHint>.from(_moveHints),
-      needsReconciliation: _needsReconciliation,
-      reconciliationReason: _reconciliationReason,
+      needsReconciliation: effectiveNeedsReconciliation,
+      reconciliationReason:
+          _reconciliationReason ??
+          (_watchBudgetExhausted ? 'watch_budget_exceeded' : null),
     );
 
     _dirtyDirectories.clear();
     _dirtyPaths.clear();
     _moveHints.clear();
-    _needsReconciliation = false;
-    _reconciliationReason = null;
+    _needsReconciliation = _watchBudgetExhausted;
+    _reconciliationReason =
+        _watchBudgetExhausted ? 'watch_budget_exceeded' : null;
 
     return batch;
   }
@@ -328,6 +334,8 @@ class InotifyFilesystemWatcher implements FilesystemWatcher {
     _moveHints.clear();
     _visitedDirs.clear();
     _needsReconciliation = false;
+    _watchBudgetExhausted = false;
+    _reconciliationReason = null;
     _reconciliationReason = null;
     _watchedRootPath = null;
     _rootDeviceId = null;
@@ -528,6 +536,9 @@ class InotifyFilesystemWatcher implements FilesystemWatcher {
   }
 
   void _flagReconciliation(String reason) {
+    if (reason == 'watch_budget_exceeded' || reason == 'watch_attach_failed') {
+      _watchBudgetExhausted = true;
+    }
     _needsReconciliation = true;
     _reconciliationReason ??= reason;
   }

@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:storage_keeper/core/database/models/unified_index_models.dart';
+import 'package:storage_keeper/core/database/repositories/unified_index_repository.dart';
 import 'package:storage_keeper/core/services/settings_service.dart';
 import 'package:storage_keeper/features/developer/data/git_status_parser.dart';
 import 'package:storage_keeper/features/developer/data/project_type_detector.dart';
@@ -22,14 +24,17 @@ class LocalDeveloperRepoService implements DeveloperRepoService {
   LocalDeveloperRepoService({
     required SettingsService settingsService,
     DeveloperFolderPicker? folderPicker,
+    UnifiedIndexRepository? unifiedIndexRepository,
   }) : this._(
           settingsService: settingsService,
           folderPicker: folderPicker,
+          unifiedIndexRepository: unifiedIndexRepository,
         );
 
   LocalDeveloperRepoService._({
     required this._settingsService,
     DeveloperFolderPicker? folderPicker,
+    this._unifiedIndexRepository,
   }) : _folderPicker = folderPicker ?? _defaultFolderPicker;
 
   static const String _scanFoldersKey = 'developer_scan_folders';
@@ -37,6 +42,7 @@ class LocalDeveloperRepoService implements DeveloperRepoService {
 
   final SettingsService _settingsService;
   final DeveloperFolderPicker _folderPicker;
+  final UnifiedIndexRepository? _unifiedIndexRepository;
 
   @override
   Future<List<String>> loadScanFolders() async {
@@ -159,16 +165,72 @@ class LocalDeveloperRepoService implements DeveloperRepoService {
         },
       );
       final result = await completer.future;
+      final enriched = await _enrichFromUnifiedIndex(result);
       await _settingsService.setString(
         _scanCacheKey,
-        jsonEncode(result.toJson()),
+        jsonEncode(enriched.toJson()),
       );
-      return result;
+      return enriched;
     } finally {
       await subscription.cancel();
       receivePort.close();
       worker?.kill(priority: Isolate.immediate);
     }
+  }
+
+  Future<DeveloperScanResult> _enrichFromUnifiedIndex(
+    DeveloperScanResult result,
+  ) async {
+    final indexRepo = _unifiedIndexRepository;
+    if (indexRepo == null || result.repositories.isEmpty) {
+      return result;
+    }
+    final updatedRepos = <GitRepoInfo>[];
+    for (final repo in result.repositories) {
+      final entry = await indexRepo.getByPath(repo.path);
+      if (entry == null || entry.id == null) {
+        updatedRepos.add(repo);
+        continue;
+      }
+      final agg = await indexRepo.getDirectoryAggregate(entry.id!);
+      final indexedBytes = agg?.logicalSizeBytes ?? repo.sizeBytes;
+      final children = await indexRepo.listChildrenKeyset(
+        parentId: entry.id!,
+        limit: 500,
+      );
+      final regenerable = <String>{...repo.regenerableDirs};
+      for (final child in children.items) {
+        if (child.entryKind == IndexEntryKind.directory &&
+            child.name != '.git' &&
+            ProjectTypeDetector.isRegenerableDirectory(child.name)) {
+          regenerable.add(child.name);
+        }
+      }
+      updatedRepos.add(
+        GitRepoInfo(
+          name: repo.name,
+          path: repo.path,
+          projectType: repo.projectType,
+          currentBranch: repo.currentBranch,
+          remoteName: repo.remoteName,
+          remoteUrl: repo.remoteUrl,
+          lastCommitDate: repo.lastCommitDate,
+          uncommittedCount: repo.uncommittedCount,
+          unpushedCommits: repo.unpushedCommits,
+          commitsBehind: repo.commitsBehind,
+          sizeBytes: indexedBytes > 0 ? indexedBytes : repo.sizeBytes,
+          regenerableBytes: repo.regenerableBytes,
+          regenerableDirs: regenerable.toList(growable: false)..sort(),
+          isNested: repo.isNested,
+        ),
+      );
+    }
+    return DeveloperScanResult(
+      scanFolders: result.scanFolders,
+      repositories: updatedRepos,
+      scannedAt: result.scannedAt,
+      warnings: result.warnings,
+    );
   }
 
   static Future<String?> _defaultFolderPicker() async {

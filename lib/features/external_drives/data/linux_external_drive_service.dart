@@ -2,6 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:storage_keeper/core/database/models/unified_index_models.dart';
+import 'package:storage_keeper/core/database/repositories/index_volume_repository.dart';
+
 import '../domain/external_drive_models.dart';
 import '../domain/external_drive_service.dart';
 
@@ -79,6 +82,7 @@ class LinuxExternalDriveService implements ExternalDriveService {
   /// Creates a [LinuxExternalDriveService].
   LinuxExternalDriveService({
     this.pollInterval = const Duration(seconds: 3),
+    this.indexVolumeRepository,
     Future<String> Function()? readProcMounts,
     Future<String?> Function()? runLsblk,
     Future<({int totalBytes, int freeBytes})?> Function(String mountPath)?
@@ -91,6 +95,9 @@ class LinuxExternalDriveService implements ExternalDriveService {
 
   /// Polling interval for [watchDrives].
   final Duration pollInterval;
+
+  /// Optional shared V3 volume repository for online/offline reconciliation.
+  final IndexVolumeRepository? indexVolumeRepository;
 
   final Future<String> Function() _readProcMounts;
   final Future<String?> Function() _runLsblk;
@@ -155,6 +162,7 @@ class LinuxExternalDriveService implements ExternalDriveService {
     final mountsRaw = await _readProcMounts();
     final mounts = parseProcMounts(mountsRaw);
     if (mounts.isEmpty) {
+      await _reconcileIndexVolumes(const <ExternalDrive>[]);
       return const <ExternalDrive>[];
     }
 
@@ -207,7 +215,56 @@ class LinuxExternalDriveService implements ExternalDriveService {
     }
 
     drives.sort((a, b) => a.label.toLowerCase().compareTo(b.label.toLowerCase()));
+    await _reconcileIndexVolumes(drives);
     return drives;
+  }
+
+  Future<void> _reconcileIndexVolumes(List<ExternalDrive> mountedDrives) async {
+    final repo = indexVolumeRepository;
+    if (repo == null) {
+      return;
+    }
+    final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
+    final mountedKeys = <String>{};
+    for (final drive in mountedDrives) {
+      final key = 'path:${drive.mountPath}';
+      mountedKeys.add(key);
+      final existing = await repo.getByKey(key);
+      if (existing != null && existing.id != null) {
+        await repo.setOnlineState(
+          existing.id!,
+          isOnline: true,
+          seenAt: nowMs,
+          mountPath: drive.mountPath,
+        );
+      } else {
+        await repo.upsertVolume(
+          IndexVolume(
+            volumeKey: key,
+            label: drive.label,
+            mountPath: drive.mountPath,
+            filesystemType: drive.fileSystemType,
+            isRemovable: drive.isRemovable,
+            lastSeenAt: nowMs,
+            createdAt: nowMs,
+            updatedAt: nowMs,
+          ),
+        );
+      }
+    }
+
+    final knownVolumes = await repo.listAll();
+    for (final vol in knownVolumes) {
+      if (!vol.isRemovable || vol.id == null) {
+        continue;
+      }
+      if (!mountedKeys.contains(vol.volumeKey) && vol.isOnline) {
+        await repo.setOnlineState(
+          vol.id!,
+          isOnline: false,
+        );
+      }
+    }
   }
 
   @override

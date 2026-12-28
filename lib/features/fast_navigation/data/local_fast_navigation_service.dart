@@ -1,6 +1,8 @@
 import 'package:storage_keeper/core/database/models/scan_cache_entry.dart';
+import 'package:storage_keeper/core/database/models/unified_index_models.dart';
 import 'package:storage_keeper/core/database/repositories/favourite_folders_repository.dart';
 import 'package:storage_keeper/core/database/repositories/scan_cache_repository.dart';
+import 'package:storage_keeper/core/database/repositories/unified_index_repository.dart';
 import 'package:storage_keeper/core/utils/byte_formatter.dart';
 import 'package:storage_keeper/features/dashboard/domain/attention_feed_engine.dart';
 import 'package:storage_keeper/features/dashboard/domain/recommendation_models.dart';
@@ -14,6 +16,7 @@ class LocalFastNavigationService implements FastNavigationService {
   /// Creates a [LocalFastNavigationService].
   LocalFastNavigationService({
     this.scanCacheRepository,
+    this.unifiedIndexRepository,
     this.favouriteFoldersRepository,
     this.attentionFeedEngine,
     this.recommendationsLoader,
@@ -21,8 +24,11 @@ class LocalFastNavigationService implements FastNavigationService {
     this.maxFolderResults = 8,
   });
 
-  /// Local SQLite scan cache used for fast file and folder search.
+  /// Local SQLite scan cache used for legacy fallback search.
   final ScanCacheRepository? scanCacheRepository;
+
+  /// Shared V3 unified index repository used for fast file and folder search.
+  final UnifiedIndexRepository? unifiedIndexRepository;
 
   /// Optional repository of user favourite folders with numbered shortcuts.
   final FavouriteFoldersRepository? favouriteFoldersRepository;
@@ -446,6 +452,10 @@ class LocalFastNavigationService implements FastNavigationService {
   }
 
   Future<List<FastNavigationItem>> _searchFilesAndFolders(String query) async {
+    final indexRepo = unifiedIndexRepository;
+    if (indexRepo != null) {
+      return _searchUnifiedIndex(indexRepo, query);
+    }
     final repo = scanCacheRepository;
     if (repo == null) {
       return const <FastNavigationItem>[];
@@ -503,6 +513,73 @@ class LocalFastNavigationService implements FastNavigationService {
             path: entry.path,
             parentFolderPath: parent,
             sizeBytes: entry.sizeBytes,
+          ),
+        );
+      }
+    }
+
+    return <FastNavigationItem>[...folderItems, ...fileItems];
+  }
+
+  Future<List<FastNavigationItem>> _searchUnifiedIndex(
+    UnifiedIndexRepository indexRepo,
+    String query,
+  ) async {
+    List<IndexEntry> matches;
+    try {
+      final page = await indexRepo.queryEntriesKeyset(
+        IndexEntryQuery(
+          nameContains: query,
+        ),
+        limit: maxFileResults + maxFolderResults * 2,
+      );
+      matches = page.items;
+    } catch (_) {
+      return const <FastNavigationItem>[];
+    }
+
+    if (matches.isEmpty) {
+      return const <FastNavigationItem>[];
+    }
+
+    final seenFolders = <String>{};
+    final folderItems = <FastNavigationItem>[];
+    final fileItems = <FastNavigationItem>[];
+
+    for (final entry in matches) {
+      final offlineSuffix = entry.isVolumeOnline ? '' : ' · Offline drive';
+      if (entry.entryKind == IndexEntryKind.directory) {
+        if (seenFolders.add(entry.path) &&
+            folderItems.length < maxFolderResults) {
+          folderItems.add(
+            FastNavigationItem(
+              id: 'folder:${entry.path}',
+              title: entry.name.isEmpty ? entry.path : entry.name,
+              subtitle: '${entry.path}$offlineSuffix',
+              category: FastNavigationCategory.folder,
+              icon: FastNavigationIcon.folder,
+              path: entry.path,
+              parentFolderPath: _parentPath(entry.path),
+            ),
+          );
+        }
+        continue;
+      }
+
+      final parent = _parentPath(entry.path);
+      if (fileItems.length < maxFileResults) {
+        final formattedSize = ByteFormatter.format(entry.logicalSizeBytes);
+        fileItems.add(
+          FastNavigationItem(
+            id: 'file:${entry.path}',
+            title: entry.name.isEmpty ? entry.path : entry.name,
+            subtitle:
+                '$formattedSize · ${parent.isEmpty ? entry.path : parent}$offlineSuffix',
+            category: FastNavigationCategory.file,
+            icon: FastNavigationIcon.file,
+            path: entry.path,
+            parentFolderPath: parent,
+            sizeBytes: entry.logicalSizeBytes,
           ),
         );
       }

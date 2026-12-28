@@ -1,8 +1,11 @@
 import 'dart:io';
 import 'dart:isolate';
 
+import '../../../core/database/models/unified_index_models.dart';
 import '../../../core/database/repositories/protected_locations_repository.dart';
 import '../../../core/database/repositories/scan_cache_repository.dart';
+import '../../../core/database/repositories/unified_index_repository.dart';
+import '../../../core/scanner/index_scan_coordinator.dart';
 import '../../../core/services/protected_location_checker.dart';
 import '../../../core/services/safe_trash_models.dart';
 import '../../../core/services/safe_trash_service.dart';
@@ -25,6 +28,8 @@ class LocalSmartCleanupService implements SmartCleanupService {
     this.cleanupService,
     this.duplicateService,
     this.scanCacheRepository,
+    this.unifiedIndexRepository,
+    this.indexScanCoordinator,
     this.protectedLocationsRepository,
     this.settingsService,
     this.openFolderHandler,
@@ -39,8 +44,14 @@ class LocalSmartCleanupService implements SmartCleanupService {
   /// Optional duplicate & similar photo detection service.
   final DuplicateService? duplicateService;
 
-  /// Optional cached file metadata repository.
+  /// Optional legacy cached file metadata repository.
   final ScanCacheRepository? scanCacheRepository;
+
+  /// Shared V3 unified index repository.
+  final UnifiedIndexRepository? unifiedIndexRepository;
+
+  /// Optional V3 scan coordinator used to populate the shared index if empty.
+  final IndexScanCoordinator? indexScanCoordinator;
 
   /// Optional protected locations repository.
   final ProtectedLocationsRepository? protectedLocationsRepository;
@@ -200,30 +211,11 @@ class LocalSmartCleanupService implements SmartCleanupService {
       );
     }
 
-    // 4. Scan root (or cached scan_cache) for build output dirs, large files,
-    //    old downloads/files, and protected source code.
-    final scanned = await Isolate.run(
-      () => _scanRootInIsolate(
+    // 4. Query shared unified index (or legacy fallback) for build output dirs,
+    //    large files, old downloads/files, and protected source code.
+    if (unifiedIndexRepository != null) {
+      await _appendFromUnifiedIndex(
         rootPath: resolvedRoot,
-        holdingPath: holdingPath,
-        protectedPaths: protectedFilter.paths,
-        largeFileThresholdBytes: largeFileThresholdBytes,
-        oldFileThresholdDays: oldFileThresholdDays,
-        nowUtc: nowUtc,
-      ),
-    );
-
-    for (final item in scanned) {
-      if (seenPaths.add(item.path)) {
-        items.add(item);
-      }
-    }
-
-    // If scan_cache has additional large/old files not seen on disk walk (e.g.
-    // when rootPath differs or unit-tested with ScanCacheRepository), include
-    // them carefully with uncertain last-opened status when statSync is absent.
-    if (scanCacheRepository != null && items.isEmpty) {
-      await _appendFromScanCache(
         protectedFilter: protectedFilter,
         holdingPath: holdingPath,
         largeFileThresholdBytes: largeFileThresholdBytes,
@@ -232,6 +224,35 @@ class LocalSmartCleanupService implements SmartCleanupService {
         seenPaths: seenPaths,
         items: items,
       );
+    } else {
+      final scanned = await Isolate.run(
+        () => _scanRootInIsolate(
+          rootPath: resolvedRoot,
+          holdingPath: holdingPath,
+          protectedPaths: protectedFilter.paths,
+          largeFileThresholdBytes: largeFileThresholdBytes,
+          oldFileThresholdDays: oldFileThresholdDays,
+          nowUtc: nowUtc,
+        ),
+      );
+
+      for (final item in scanned) {
+        if (seenPaths.add(item.path)) {
+          items.add(item);
+        }
+      }
+
+      if (scanCacheRepository != null && items.isEmpty) {
+        await _appendFromScanCache(
+          protectedFilter: protectedFilter,
+          holdingPath: holdingPath,
+          largeFileThresholdBytes: largeFileThresholdBytes,
+          oldFileThresholdDays: oldFileThresholdDays,
+          nowUtc: nowUtc,
+          seenPaths: seenPaths,
+          items: items,
+        );
+      }
     }
 
     return SmartCleanupScanResult(
@@ -411,6 +432,163 @@ class LocalSmartCleanupService implements SmartCleanupService {
             keepExplanation: group.keepExplanation,
           ),
         );
+      }
+    }
+  }
+
+  Future<void> _appendFromUnifiedIndex({
+    required String rootPath,
+    required ProtectedLocationFilter protectedFilter,
+    required String holdingPath,
+    required int largeFileThresholdBytes,
+    required int oldFileThresholdDays,
+    required DateTime nowUtc,
+    required Set<String> seenPaths,
+    required List<SmartCleanupItem> items,
+  }) async {
+    final repo = unifiedIndexRepository!;
+    var rootEntry = await repo.getByPath(rootPath);
+    if (rootEntry == null && indexScanCoordinator != null) {
+      await indexScanCoordinator!
+          .openRoot(
+            IndexScanCoordinatorRequest(
+              rootPath: rootPath,
+              protectedPaths: protectedFilter.paths,
+            ),
+          )
+          .drain<void>();
+      rootEntry = await repo.getByPath(rootPath);
+    }
+    if (rootEntry == null) {
+      return;
+    }
+
+    // 1. Build-output directories from shared index + directory aggregates.
+    final buildOutputDirs = <String>[];
+    IndexKeysetCursor? dirCursor;
+    while (true) {
+      final page = await repo.queryEntriesKeyset(
+        IndexEntryQuery(
+          volumeId: rootEntry.volumeId,
+          entryKind: IndexEntryKind.directory,
+          sortBy: IndexSortField.nameAsc,
+        ),
+        after: dirCursor,
+        limit: 1000,
+      );
+      if (page.items.isEmpty) {
+        break;
+      }
+      for (final dir in page.items) {
+        final dirPath = ProtectedLocationFilter.normalizePath(dir.path);
+        if (!_isInside(dirPath, rootPath) && dirPath != rootPath) {
+          continue;
+        }
+        if (_isInside(dirPath, holdingPath) ||
+            protectedFilter.isProtected(dirPath)) {
+          continue;
+        }
+        if (buildOutputDirs.any((p) => _isInside(dirPath, p))) {
+          continue;
+        }
+        if (_buildOutputDirNames.contains(dir.name)) {
+          buildOutputDirs.add(dirPath);
+          final agg = dir.id == null
+              ? null
+              : await repo.getDirectoryAggregate(dir.id!);
+          final dirSize = agg?.logicalSizeBytes ?? dir.logicalSizeBytes;
+          final spec = ArtifactCatalog.describeProjectDir(
+            ProjectType.other,
+            dir.name,
+          );
+          if (seenPaths.add(dirPath)) {
+            items.add(
+              SmartCleanupItem(
+                path: dirPath,
+                name: dir.name,
+                sizeBytes: dirSize,
+                group: SmartCleanupGroup.regenerable,
+                filters: const <SmartCleanupFilter>{
+                  SmartCleanupFilter.cachesAndBuildOutput,
+                },
+                reason: 'Verified build output (${dir.name})',
+                detailNote: 'Rebuild anytime: ${spec.rebuildCommand}',
+                isFolder: true,
+                rebuildNote: spec.rebuildCommand,
+              ),
+            );
+          }
+        }
+      }
+      if (!page.hasMore || page.nextCursor == null) {
+        break;
+      }
+      dirCursor = page.nextCursor;
+    }
+
+    // 2. Large files and old files from shared index.
+    final oldCutoffMs = nowUtc
+        .subtract(Duration(days: oldFileThresholdDays))
+        .millisecondsSinceEpoch;
+    final candidateQueries = <IndexEntryQuery>[
+      IndexEntryQuery(
+        volumeId: rootEntry.volumeId,
+        entryKind: IndexEntryKind.file,
+        minLogicalSizeBytes: largeFileThresholdBytes,
+      ),
+      IndexEntryQuery(
+        volumeId: rootEntry.volumeId,
+        entryKind: IndexEntryKind.file,
+        maxModifiedAt: oldCutoffMs,
+        sortBy: IndexSortField.modifiedAtDesc,
+      ),
+    ];
+
+    for (final query in candidateQueries) {
+      IndexKeysetCursor? fileCursor;
+      while (true) {
+        final page = await repo.queryEntriesKeyset(
+          query,
+          after: fileCursor,
+          limit: 1000,
+        );
+        if (page.items.isEmpty) {
+          break;
+        }
+        for (final entry in page.items) {
+          final normalized = ProtectedLocationFilter.normalizePath(entry.path);
+          if (!_isInside(normalized, rootPath) ||
+              protectedFilter.isProtected(normalized) ||
+              _isInside(normalized, holdingPath) ||
+              buildOutputDirs.any((p) => _isInside(normalized, p)) ||
+              seenPaths.contains(normalized)) {
+            continue;
+          }
+          final item = _classifyFile(
+            path: normalized,
+            sizeBytes: entry.logicalSizeBytes,
+            modifiedAt: DateTime.fromMillisecondsSinceEpoch(
+              entry.modifiedAt,
+              isUtc: true,
+            ),
+            accessedAt: entry.accessedAt == null
+                ? null
+                : DateTime.fromMillisecondsSinceEpoch(
+                    entry.accessedAt!,
+                    isUtc: true,
+                  ),
+            largeFileThresholdBytes: largeFileThresholdBytes,
+            oldFileThresholdDays: oldFileThresholdDays,
+            nowUtc: nowUtc,
+          );
+          if (item != null && seenPaths.add(normalized)) {
+            items.add(item);
+          }
+        }
+        if (!page.hasMore || page.nextCursor == null) {
+          break;
+        }
+        fileCursor = page.nextCursor;
       }
     }
   }

@@ -816,3 +816,17 @@ lib/
   - `flutter analyze --no-pub`: 0 issues.
   - `flutter test -j 2 --no-pub`: all 350 tests passing (including 9 new coordinator, profile, priority, and lazy analysis tests).
 - **Next:** Prompt 10 (move features onto the shared index).
+
+## V3 Entry 10 — 2026-12-28 (Consumer Migration, Release Benchmarks & Phase 1 Report)
+
+- **Status:** Migrated all discovery consumers onto the V3 shared index (`CON-01`, `CON-02`, `SCN-02`), removed redundant `listSync` crawlers after parity tests passed, ran 10K/100K/1M release benchmarks + 100K UI frame benchmark, and wrote [`docs/PHASE_1_REPORT.md`](PHASE_1_REPORT.md):
+  - **Shared Scanner & History:** Added [`SharedIndexStorageScanner`](../lib/features/dashboard/data/shared_index_storage_scanner.dart) backed by `DefaultIndexScanCoordinator` and `UnifiedIndexRepository` (persisting `scan_snapshots` from `index_directory_aggregates` for `LocalStorageTimelineService`), wired into [`lib/main.dart`](../lib/main.dart).
+  - **Migrated Consumers:** Updated `LocalStorageExplorerService` (Explorer), `LocalSmartCleanupService` (Cleanup), `LocalDuplicateService` (Duplicates + `LazyAnalysisService`), `LocalFileInboxService` (Inbox), `LocalFastNavigationService` (Search), `LocalDeveloperRepoService` & `LocalDeveloperCacheService` (Projects), and `LinuxExternalDriveService` (Drives online/offline volume reconciliation, fixing early-return when 0 drives are mounted).
+  - **Watcher Correctness Fix ([`lib/core/scanner/filesystem_watcher.dart`](../lib/core/scanner/filesystem_watcher.dart)):** Fixed `InotifyFilesystemWatcher` so `_watchBudgetExhausted` persists across `drainEvents()`, ensuring partial-coverage watchers always trigger `fullReconciliation` instead of missing newly created files.
+  - **Parity & Regression Tests ([`test/core/scanner/shared_index_consumer_parity_test.dart`](../test/core/scanner/shared_index_consumer_parity_test.dart), [`test/core/scanner/incremental_scan_service_test.dart`](../test/core/scanner/incremental_scan_service_test.dart)):** Verified parity across all 8 consumers + `SharedIndexStorageScanner` and persistent watch-budget reconciliation.
+  - **Benchmarks ([`benchmarks/v3_scanner_benchmark.dart`](../benchmarks/v3_scanner_benchmark.dart), [`benchmarks/v3_frame_benchmark.dart`](../benchmarks/v3_frame_benchmark.dart), [`docs/PHASE_1_REPORT.md`](PHASE_1_REPORT.md)):** Verified `correctnessVerified: true` at 10K, 100K, and 1M. Cached startup (`0.26 ms` vs `2,444.81 ms`), Explorer open (`0.33 ms` vs `5,317.62 ms`), and Search (`148.74 ms` vs `206.27 ms`) beat V3 targets at 1M; documented unmet 1M cold-scan (`128.40 s` due to `computeVolumeAccounting` streaming contention), 100K/1M watcher-cap fallback (`8,192` watch cap), and 100K UI frame-time (`372.72 ms` max due to UI-isolate SQLite writes).
+  - **Updated [`docs/V3_PROGRESS.md`](V3_PROGRESS.md):** Checked off the remaining Phase 1 tasks.
+- **Verification:**
+  - `flutter analyze --no-pub`: 0 issues.
+  - `flutter test -j 2 --no-pub`: all 352 tests passing.
+- **Next:** STOP at Phase 1 exit gate for user approval before starting Phase 2.

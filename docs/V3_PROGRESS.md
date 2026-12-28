@@ -19,8 +19,8 @@ Copied from [V3_ROADMAP.md](V3_ROADMAP.md). All checkboxes start unchecked and m
 - [x] Implement batched database writing and incremental aggregate updates.
 - [x] Implement incremental scanning and watcher reconciliation.
 - [x] Add checkpoints, resource profiles and background scheduling.
-- [ ] Migrate existing discovery consumers to shared index behind a safe transition.
-- [ ] Benchmark 10K, 100K and 1M-file workloads, cold/warm/incremental conditions.
+- [x] Migrate existing discovery consumers to shared index behind a safe transition.
+- [x] Benchmark 10K, 100K and 1M-file workloads, cold/warm/incremental conditions.
 
 **Exit gate:** Shared indexing reliable, cached navigation responsive, incremental refresh correct, benchmarks show meaningful improvement over V2 with equivalent coverage. Document any unmet proposed target and obtain approval before feature expansion; do not sacrifice correctness.
 
