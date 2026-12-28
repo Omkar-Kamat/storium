@@ -170,6 +170,7 @@ class EnumeratedEntry {
     this.logicalSizeBytes = 0,
     this.allocatedSizeBytes = 0,
     this.modifiedAtMs = 0,
+    this.changedAtMs,
     this.deviceId,
     this.inode,
     this.linkCount = 1,
@@ -198,6 +199,10 @@ class EnumeratedEntry {
 
   /// Modification time (`mtime`) in UTC epoch milliseconds.
   final int modifiedAtMs;
+
+  /// Inode status change time (`ctime`) in UTC epoch milliseconds, if
+  /// collected.
+  final int? changedAtMs;
 
   /// POSIX `st_dev` device identifier, if collected.
   final int? deviceId;

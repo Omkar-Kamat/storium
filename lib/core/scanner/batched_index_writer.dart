@@ -514,7 +514,7 @@ class BatchedIndexWriter {
       effectiveAllocated,
       entry.modifiedAtMs,
       null,
-      null,
+      entry.changedAtMs,
       null,
       entry.permissions,
       entry.isHidden ? 1 : 0,

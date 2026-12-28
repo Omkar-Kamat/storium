@@ -782,3 +782,21 @@ lib/
   - `flutter analyze --no-pub`: 0 issues.
   - `flutter test -j 2 --no-pub`: all 331 tests passing (including 8 new persistence & resumability tests).
 - **Next:** Prompt 8 (incremental scanning).
+
+## V3 Entry 8 — 2026-12-28 (Incremental Scanning & Watcher Reconciliation)
+
+- **Status:** Implemented incremental scanning, Linux `inotify` filesystem notifications, validated move/rename identity tracking, and missed-event reconciliation (`SCN-09` to `SCN-11`, `IDX-12`) on `v3/develop`:
+  - **`st_ctim` Support ([`lib/core/scanner/posix_lstat.dart`](../lib/core/scanner/posix_lstat.dart), [`lib/core/scanner/enumeration_models.dart`](../lib/core/scanner/enumeration_models.dart), [`lib/core/scanner/parallel_directory_enumerator.dart`](../lib/core/scanner/parallel_directory_enumerator.dart), [`lib/core/scanner/batched_index_writer.dart`](../lib/core/scanner/batched_index_writer.dart)):** Added `changedAtMs` (`st_ctim`) extraction in `PosixLstat` (Linux x86_64 `struct stat` offsets `104`/`112`) and persisted it to `index_entries.changed_at`.
+  - **Linux Filesystem Watcher ([`lib/core/scanner/filesystem_watcher.dart`](../lib/core/scanner/filesystem_watcher.dart)):** Added pure-Dart `FilesystemWatcher` interface and `InotifyFilesystemWatcher` using non-recursive `Directory.watch()` per directory, enforcing `ProtectedLocationChecker`, symlink/mount-boundary guards, dynamic watch attachment on new subdirectories, `/proc/sys/fs/inotify/max_user_watches`-bounded watch caps, and overflow/budget/stream-loss `needsReconciliation` flagging.
+  - **Incremental Refresh & Reconciliation ([`lib/core/scanner/incremental_scan_service.dart`](../lib/core/scanner/incremental_scan_service.dart)):** Added `IncrementalScanService` / `DefaultIncrementalScanService` supporting:
+    - Zero-dirty fast path (`noChangesFastPath`) when watcher is healthy with no events.
+    - Targeted watcher refresh (`targetedWatcher`) inspecting only dirty directories/subtrees proportionally to changed data.
+    - Full tree reconciliation (`fullReconciliation`) for overflow, watcher loss, offline changes, and changes during a scan, without assuming directory `mtime` proves file contents are unchanged.
+    - Validated `(device_id, inode)` move/rename detection for files and directories (preserving `index_entry_analysis` and updating descendant paths and `index_directory_aggregates`), while guarding against inode reuse (requiring matching kind, `logical_size_bytes`, and `modified_at`, plus hard-link path check) and invalidating stale analysis on inode reuse or content change.
+    - Offline/disconnected volume preservation (`offlineVolume`) and partial-scan staleness without pruning.
+  - **Tests ([`test/core/scanner/incremental_scan_service_test.dart`](../test/core/scanner/incremental_scan_service_test.dart)):** Added 10 tests covering no-change fast path, created files/nested dirs, modified files without directory `mtime` reliance, validated file & directory moves preserving `index_entry_analysis`, inode reuse guard, deleted entries, watcher overflow/budget loss/offline changes, changes during a scan, offline volume preservation, and proportional targeted refresh.
+  - **Updated [`docs/V3_PROGRESS.md`](V3_PROGRESS.md):** Checked off `Implement incremental scanning and watcher reconciliation`.
+- **Verification:**
+  - `flutter analyze --no-pub`: 0 issues.
+  - `flutter test -j 2 --no-pub`: all 341 tests passing (including 10 new incremental scanning & reconciliation tests).
+- **Next:** Prompt 9 (progressive results and profiles).

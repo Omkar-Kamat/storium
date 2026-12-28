@@ -36,6 +36,7 @@ class PosixStatResult {
     required this.logicalSizeBytes,
     required this.allocatedSizeBytes,
     required this.modifiedAtMs,
+    this.changedAtMs,
   });
 
   /// Filesystem entry kind from `st_mode & S_IFMT`.
@@ -61,6 +62,9 @@ class PosixStatResult {
 
   /// `st_mtim` modification time in UTC epoch milliseconds.
   final int modifiedAtMs;
+
+  /// `st_ctim` status change time in UTC epoch milliseconds, if available.
+  final int? changedAtMs;
 }
 
 /// Fast, reusable-buffer POSIX `lstat` reader for Linux x86_64 with a pure
@@ -139,6 +143,8 @@ class PosixLstat {
   static const int _offBlocks = 64;
   static const int _offMtimeSec = 88;
   static const int _offMtimeNsec = 96;
+  static const int _offCtimeSec = 104;
+  static const int _offCtimeNsec = 112;
 
   static const int _sIfmt = 0xF000;
   static const int _sIfdir = 0x4000;
@@ -196,6 +202,8 @@ class PosixLstat {
     final blocks = bd.getInt64(_offBlocks, Endian.host);
     final mtimeSec = bd.getInt64(_offMtimeSec, Endian.host);
     final mtimeNsec = bd.getInt64(_offMtimeNsec, Endian.host);
+    final ctimeSec = bd.getInt64(_offCtimeSec, Endian.host);
+    final ctimeNsec = bd.getInt64(_offCtimeNsec, Endian.host);
 
     return PosixStatResult(
       kind: kind,
@@ -206,6 +214,7 @@ class PosixLstat {
       logicalSizeBytes: size < 0 ? 0 : size,
       allocatedSizeBytes: blocks < 0 ? 0 : blocks * 512,
       modifiedAtMs: mtimeSec * 1000 + (mtimeNsec ~/ 1000000),
+      changedAtMs: ctimeSec * 1000 + (ctimeNsec ~/ 1000000),
     );
   }
 
