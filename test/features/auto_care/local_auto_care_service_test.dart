@@ -75,6 +75,7 @@ class _FakeSafeTrashService extends Fake implements SafeTrashService {
   Future<TrashIndexEntry> moveToHolding(
     String filePath, {
     int? retentionDays,
+    Object? entryPoint,
   }) async {
     movedPaths.add(filePath);
     return TrashIndexEntry(

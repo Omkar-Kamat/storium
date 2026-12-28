@@ -132,7 +132,11 @@ class _FakeSafeTrashService implements SafeTrashService {
   Future<int> getActuallyRecoveredBytes() async => 0;
 
   @override
-  Future<TrashIndexEntry> moveToHolding(String filePath, {int? retentionDays}) {
+  Future<TrashIndexEntry> moveToHolding(
+    String filePath, {
+    int? retentionDays,
+    Object? entryPoint,
+  }) {
     throw UnimplementedError();
   }
 

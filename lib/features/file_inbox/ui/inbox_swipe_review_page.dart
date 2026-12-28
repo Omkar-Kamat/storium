@@ -954,7 +954,7 @@ class _InboxSwipeReviewPageState extends State<InboxSwipeReviewPage>
               Text(
                 'Kept: ${ctrl.keptCount} · Filed: ${ctrl.filedCount} · '
                 'Moved to Recovery: ${ctrl.trashedCount}'
-                '${ctrl.savedBytes > 0 ? ' (${ByteFormatter.format(ctrl.savedBytes)})' : ''}',
+                '${ctrl.savedBytes > 0 ? ' (${ByteFormatter.format(ctrl.savedBytes)} held in Recovery)' : ''}',
                 style: theme.textTheme.bodyMedium,
                 textAlign: TextAlign.center,
               ),

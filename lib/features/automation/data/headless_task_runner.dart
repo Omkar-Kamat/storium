@@ -119,11 +119,13 @@ class HeadlessTaskRunner {
             operation: SafetyOperationKind.automation,
           );
         }
+        final journalRepo = SqliteOperationJournalRepository(db);
         final safeTrash = DefaultSafeTrashService(
           trashIndexRepository: trashRepo,
           actionLogRepository: actionLogRepo,
           settingsService: settings,
           safetyPolicy: policy,
+          journalRepository: journalRepo,
         );
         final cleanup = LocalCleanupService(
           safeTrashService: safeTrash,
@@ -188,11 +190,13 @@ class HeadlessTaskRunner {
                   protectedLocationsRepository: protectedRepo,
                   readOnlyOverride: options.readOnly ? true : null,
                 );
+            final journalRepo = SqliteOperationJournalRepository(db);
             final safeTrash = DefaultSafeTrashService(
               trashIndexRepository: trashRepo,
               actionLogRepository: actionLogRepo,
               settingsService: settings,
               safetyPolicy: policy,
+              journalRepository: journalRepo,
             );
             final cleanup = LocalCleanupService(
               safeTrashService: safeTrash,

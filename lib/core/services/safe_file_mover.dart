@@ -1,9 +1,15 @@
-import 'dart:convert';
 import 'dart:io';
 
 import '../database/models/action_log_entry.dart';
+import '../database/models/trash_index_entry.dart';
 import '../database/repositories/action_log_repository.dart';
+import '../database/repositories/operation_journal_repository.dart';
 import '../database/repositories/protected_locations_repository.dart';
+import '../database/repositories/trash_index_repository.dart';
+import '../operations/operation_file_system.dart';
+import '../operations/operation_models.dart';
+import '../operations/operation_pipeline.dart';
+import '../operations/operation_scheduler.dart';
 import '../safety/posix_metadata_preserver.dart';
 import '../safety/safety_models.dart';
 import '../safety/safety_policy.dart';
@@ -75,10 +81,8 @@ class SafeMoveException implements Exception {
   String toString() => message;
 }
 
-/// Pure-Dart utility for safely moving files between folders with atomic
-/// rename, cross-device (`EXDEV`) copy+verify fallback, deterministic name-clash
-/// handling, crash-safe `pending` -> `applied` `action_log` recording, and
-/// undo support.
+/// Pure-Dart utility for safely moving files between folders, routed through
+/// [OperationPipeline] and [OperationScheduler] (`CON-03`, `SAF-09`, `OPS-02`).
 class SafeFileMover {
   /// Creates a [SafeFileMover].
   SafeFileMover({
@@ -89,21 +93,49 @@ class SafeFileMover {
     SettingsService? settingsService,
     ProtectedLocationsRepository? protectedLocationsRepository,
     PosixMetadataPreserver? metadataPreserver,
+    OperationJournalRepository? journalRepository,
+    TrashIndexRepository? trashIndexRepository,
+    OperationPipeline? operationPipeline,
+    OperationScheduler? operationScheduler,
   }) : _clock = clock ?? DateTime.now,
-       _freeSpaceChecker = freeSpaceChecker ?? _defaultFreeSpaceChecker,
+       _freeSpaceChecker = freeSpaceChecker,
+       _metadataPreserver = metadataPreserver,
+       _journalRepository =
+           journalRepository ?? InMemoryOperationJournalRepository(),
        _safetyPolicy = safetyPolicy ??
            DefaultSafetyPolicy(
              settingsService: settingsService,
              protectedLocationsRepository: protectedLocationsRepository,
-           ),
-       _metadataPreserver = metadataPreserver ?? PosixMetadataPreserver();
+           ) {
+    final pipeline = operationPipeline ??
+        DefaultOperationPipeline(
+          safetyPolicy: _safetyPolicy,
+          fileSystem: LocalOperationFileSystem(
+            metadataPreserver: metadataPreserver,
+            freeSpaceOverride: freeSpaceChecker,
+          ),
+          journalRepository: _journalRepository,
+          actionLogRepository: actionLogRepository,
+          trashIndexRepository:
+              trashIndexRepository ?? _NoopTrashIndexRepository(),
+          holdingDirectoryPath: Directory.systemTemp.path,
+          clock: _clock,
+        );
+    _operationPipeline = pipeline;
+    _operationScheduler =
+        operationScheduler ??
+        DefaultOperationScheduler(pipeline: pipeline, clock: _clock);
+  }
 
   /// Repository recording file moves for undo.
   final ActionLogRepository actionLogRepository;
   final DateTime Function() _clock;
-  final FreeSpaceChecker _freeSpaceChecker;
+  final FreeSpaceChecker? _freeSpaceChecker;
+  final PosixMetadataPreserver? _metadataPreserver;
+  final OperationJournalRepository _journalRepository;
   final SafetyPolicy _safetyPolicy;
-  final PosixMetadataPreserver _metadataPreserver;
+  late final OperationPipeline _operationPipeline;
+  late final OperationScheduler _operationScheduler;
 
   /// Moves [sourcePath] into [destinationDir], creating [destinationDir] if
   /// needed and logging the move in `action_log` under [actionType].
@@ -120,6 +152,7 @@ class SafeFileMover {
     FileIdentitySnapshot? expectedIdentity,
     SafetyEntryPoint entryPoint = SafetyEntryPoint.ui,
     SafetyApproval approval = SafetyApproval.confirmed,
+    OperationPriority priority = OperationPriority.userImmediate,
   }) async {
     await _safetyPolicy.ensureWritable(
       entryPoint: entryPoint,
@@ -174,54 +207,54 @@ class SafeFileMover {
       destinationPath = await _nextAvailablePath(destinationDir, fileName);
     }
 
-    await _safetyPolicy.validateOperation(
-      SafetyCheckRequest(
+    final plan = await _operationPipeline.preparePlan(
+      OperationRequest(
+        kind: PipelineOperationKind.move,
         entryPoint: entryPoint,
-        operation: SafetyOperationKind.filing,
-        sourcePath: sourcePath,
-        destinationPath: destinationPath,
-        destinationRoot: destinationDir,
-        expectedIdentity: expectedIdentity,
-        approval: approval,
+        items: <OperationRequestItem>[
+          OperationRequestItem(
+            sourcePath: sourcePath,
+            destinationPath: destinationPath,
+            allowedDestinationRoot: destinationDir,
+            actionType: actionType,
+            extraUndoData: extraUndoData,
+          ),
+        ],
       ),
     );
-
-    // Record intent before mutating the filesystem so power loss is detectable.
-    final pendingLog = await actionLogRepository.insert(
-      ActionLogEntry(
-        actionType: actionType,
-        targetPath: sourcePath,
-        destinationPath: destinationPath,
-        status: ActionLogStatus.pending,
-        undoData: jsonEncode(<String, Object?>{
-          'originalPath': sourcePath,
-          'destinationPath': destinationPath,
-          'sizeBytes': stat.size,
-          ...extraUndoData,
-        }),
-        createdAt: _clock().toUtc(),
-      ),
-    );
-    final logId = pendingLog.id ?? 0;
-
-    try {
-      await _executeMove(sourcePath, destinationPath, stat.size);
-    } catch (_) {
-      if (logId > 0) {
-        await actionLogRepository.updateStatus(logId, ActionLogStatus.failed);
-      }
-      rethrow;
+    final checks = await _operationPipeline.runChecks(plan);
+    if (!checks.passed) {
+      final issue = checks.blockingIssues.first;
+      throw _mapFailureToSafeMoveException(issue.code, issue.message);
     }
 
-    if (logId > 0) {
-      await actionLogRepository.updateStatus(logId, ActionLogStatus.applied);
+    final handle = _operationScheduler.submitPlan(
+      plan,
+      approval: OperationApproval(
+        userApproved: approval.explicitUserApproval,
+        acknowledgeSyncFolders: approval.syncFolderAcknowledged,
+      ),
+      priority: priority,
+    );
+    final result = await handle.result;
+    final stepOutcome = result.stepOutcomes.isEmpty
+        ? null
+        : result.stepOutcomes.first;
+    if (stepOutcome == null ||
+        stepOutcome.status != OperationStepStatus.committed) {
+      throw _mapFailureToSafeMoveException(
+        stepOutcome?.failureCode ?? OperationFailureCode.other,
+        stepOutcome?.errorMessage ??
+            result.errorMessage ??
+            'Could not move file.',
+      );
     }
 
     return SafeMoveRecord(
       originalPath: sourcePath,
-      destinationPath: destinationPath,
-      sizeBytes: stat.size,
-      actionLogId: logId,
+      destinationPath: stepOutcome.destinationPath ?? destinationPath,
+      sizeBytes: stepOutcome.bytesProcessed,
+      actionLogId: stepOutcome.actionLogId ?? 0,
     );
   }
 
@@ -230,6 +263,7 @@ class SafeFileMover {
   Future<String> undoMove(
     SafeMoveRecord record, {
     SafetyEntryPoint entryPoint = SafetyEntryPoint.ui,
+    OperationPriority priority = OperationPriority.userImmediate,
   }) async {
     await _safetyPolicy.ensureWritable(
       entryPoint: entryPoint,
@@ -258,7 +292,60 @@ class SafeFileMover {
       );
     }
 
-    await _executeMove(record.destinationPath, restorePath, record.sizeBytes);
+    final undoPipeline = DefaultOperationPipeline(
+      safetyPolicy: _safetyPolicy,
+      fileSystem: LocalOperationFileSystem(
+        metadataPreserver: _metadataPreserver,
+        freeSpaceOverride: _freeSpaceChecker,
+      ),
+      journalRepository: _journalRepository,
+      actionLogRepository: _NoopUndoActionLogRepository(),
+      trashIndexRepository: _NoopTrashIndexRepository(),
+      holdingDirectoryPath: Directory.systemTemp.path,
+      clock: _clock,
+    );
+    final undoScheduler = DefaultOperationScheduler(
+      pipeline: undoPipeline,
+      clock: _clock,
+    );
+    final plan = await undoPipeline.preparePlan(
+      OperationRequest(
+        kind: PipelineOperationKind.move,
+        entryPoint: entryPoint,
+        items: <OperationRequestItem>[
+          OperationRequestItem(
+            sourcePath: record.destinationPath,
+            destinationPath: restorePath,
+            allowedDestinationRoot: originalDir,
+          ),
+        ],
+      ),
+    );
+    final checks = await undoPipeline.runChecks(plan);
+    if (!checks.passed) {
+      final issue = checks.blockingIssues.first;
+      throw _mapFailureToSafeMoveException(issue.code, issue.message);
+    }
+
+    final handle = undoScheduler.submitPlan(
+      plan,
+      approval: const OperationApproval(userApproved: true),
+      priority: priority,
+    );
+    final result = await handle.result;
+    await undoScheduler.dispose();
+    final stepOutcome = result.stepOutcomes.isEmpty
+        ? null
+        : result.stepOutcomes.first;
+    if (stepOutcome == null ||
+        stepOutcome.status != OperationStepStatus.committed) {
+      throw _mapFailureToSafeMoveException(
+        stepOutcome?.failureCode ?? OperationFailureCode.other,
+        stepOutcome?.errorMessage ??
+            result.errorMessage ??
+            'Could not undo move.',
+      );
+    }
 
     if (record.actionLogId > 0) {
       await actionLogRepository.markUndone(
@@ -266,63 +353,7 @@ class SafeFileMover {
         undoneAt: _clock().toUtc(),
       );
     }
-    return restorePath;
-  }
-
-  Future<void> _executeMove(
-    String sourcePath,
-    String destinationPath,
-    int expectedBytes,
-  ) async {
-    try {
-      await File(sourcePath).rename(destinationPath);
-      return;
-    } on FileSystemException catch (error) {
-      if (error.osError?.errorCode != 18) {
-        throw _classifyFsError(error, 'Could not move file');
-      }
-      // EXDEV (cross-device link): copy to staging, verify byte size, then unlink.
-    }
-
-    final destDir = _dirname(destinationPath);
-    final freeBytes = await _freeSpaceChecker(destDir);
-    if (freeBytes != null && freeBytes < expectedBytes) {
-      throw const SafeMoveException(
-        'Not enough free space on the destination drive to move this file.',
-        reason: SafeMoveFailureReason.diskFull,
-      );
-    }
-
-    final preservedMetadata = await _metadataPreserver.capture(sourcePath);
-    final stagingPath = await _nextStagingPath(destDir, _basename(destinationPath));
-    try {
-      await _copyVerified(sourcePath, stagingPath, expectedBytes);
-      await _metadataPreserver.apply(stagingPath, preservedMetadata);
-      if (await FileSystemEntity.type(destinationPath, followLinks: false) !=
-          FileSystemEntityType.notFound) {
-        throw const SafeMoveException(
-          'Destination path appeared concurrently during cross-drive move.',
-        );
-      }
-      await File(stagingPath).rename(destinationPath);
-      try {
-        await File(sourcePath).delete();
-      } on FileSystemException catch (error) {
-        await _deleteIfExists(destinationPath);
-        throw _classifyFsError(
-          error,
-          'Could not remove source after copy; rolled back destination',
-        );
-      }
-    } on SafeMoveException {
-      rethrow;
-    } on FileSystemException catch (error) {
-      await _deleteIfExists(stagingPath);
-      throw _classifyFsError(error, 'Cross-drive move failed');
-    } catch (error) {
-      await _deleteIfExists(stagingPath);
-      throw SafeMoveException('Cross-drive move failed: $error');
-    }
+    return stepOutcome.destinationPath ?? restorePath;
   }
 
   /// Removes any orphaned `.staging.<n>` files in [directoryPath] left behind
@@ -350,15 +381,21 @@ class SafeFileMover {
     return removed;
   }
 
-  static Future<void> _deleteIfExists(String path) async {
-    final file = File(path);
-    try {
-      if (await file.exists()) {
-        await file.delete();
-      }
-    } on FileSystemException {
-      // Best-effort staging cleanup.
-    }
+  static SafeMoveException _mapFailureToSafeMoveException(
+    OperationFailureCode code,
+    String message,
+  ) {
+    final reason = switch (code) {
+      OperationFailureCode.sourceMissing => SafeMoveFailureReason.sourceMissing,
+      OperationFailureCode.identityMismatch => SafeMoveFailureReason.fileChanged,
+      OperationFailureCode.diskFull => SafeMoveFailureReason.diskFull,
+      OperationFailureCode.permissionDenied =>
+        SafeMoveFailureReason.permissionDenied,
+      OperationFailureCode.volumeDisconnected =>
+        SafeMoveFailureReason.destinationUnavailable,
+      _ => SafeMoveFailureReason.other,
+    };
+    return SafeMoveException(message, reason: reason);
   }
 
   static SafeMoveException _classifyFsError(
@@ -393,75 +430,6 @@ class SafeFileMover {
     return SafeMoveException('$prefix: ${error.message}');
   }
 
-  static Future<int?> _defaultFreeSpaceChecker(String directoryPath) async {
-    try {
-      final result =
-          await Process.run('df', <String>['-B1', '-P', '--', directoryPath]);
-      if (result.exitCode != 0) {
-        return null;
-      }
-      final lines = (result.stdout as String)
-          .split('\n')
-          .map((l) => l.trim())
-          .where((l) => l.isNotEmpty)
-          .toList(growable: false);
-      if (lines.length < 2) {
-        return null;
-      }
-      final parts = lines[1].split(RegExp(r'\s+'));
-      if (parts.length < 4) {
-        return null;
-      }
-      return int.tryParse(parts[3]);
-    } catch (_) {
-      return null;
-    }
-  }
-
-  Future<void> _copyVerified(
-    String sourcePath,
-    String stagingPath,
-    int expectedBytes,
-  ) async {
-    final copied = await File(sourcePath).copy(stagingPath);
-    final actualBytes = await copied.length();
-    if (actualBytes != expectedBytes) {
-      throw SafeMoveException(
-        'File verification failed after copy ($actualBytes != $expectedBytes bytes).',
-      );
-    }
-    if (actualBytes == 0) {
-      return;
-    }
-    final firstRaf = await File(sourcePath).open();
-    final secondRaf = await copied.open();
-    try {
-      const chunkSize = 64 * 1024;
-      while (true) {
-        final chunkA = await firstRaf.read(chunkSize);
-        final chunkB = await secondRaf.read(chunkSize);
-        if (chunkA.length != chunkB.length) {
-          throw const SafeMoveException(
-            'File verification failed after copy: byte length mismatch.',
-          );
-        }
-        if (chunkA.isEmpty) {
-          return;
-        }
-        for (var i = 0; i < chunkA.length; i++) {
-          if (chunkA[i] != chunkB[i]) {
-            throw const SafeMoveException(
-              'File verification failed after copy: content mismatch.',
-            );
-          }
-        }
-      }
-    } finally {
-      await firstRaf.close();
-      await secondRaf.close();
-    }
-  }
-
   Future<String> _nextAvailablePath(String directory, String fileName) async {
     final dot = fileName.lastIndexOf('.');
     final hasExt = dot > 0 && dot < fileName.length - 1;
@@ -471,18 +439,6 @@ class SafeFileMover {
     var index = 1;
     while (true) {
       final candidate = _joinPaths(directory, '$stem ($index)$ext');
-      final type = await FileSystemEntity.type(candidate, followLinks: false);
-      if (type == FileSystemEntityType.notFound) {
-        return candidate;
-      }
-      index++;
-    }
-  }
-
-  Future<String> _nextStagingPath(String directory, String fileName) async {
-    var index = 1;
-    while (true) {
-      final candidate = _joinPaths(directory, '.$fileName.staging.$index');
       final type = await FileSystemEntity.type(candidate, followLinks: false);
       if (type == FileSystemEntityType.notFound) {
         return candidate;
@@ -507,4 +463,66 @@ class SafeFileMover {
     final idx = path.lastIndexOf(Platform.pathSeparator);
     return idx <= 0 ? Platform.pathSeparator : path.substring(0, idx);
   }
+}
+
+class _NoopTrashIndexRepository implements TrashIndexRepository {
+  @override
+  Future<void> deleteById(int id) async {}
+
+  @override
+  Future<List<TrashIndexEntry>> getActive() async => const <TrashIndexEntry>[];
+
+  @override
+  Future<TrashIndexEntry?> getByHoldingPath(String holdingPath) async => null;
+
+  @override
+  Future<TrashIndexEntry?> getById(int id) async => null;
+
+  @override
+  Future<List<TrashIndexEntry>> getExpired(DateTime asOf) async =>
+      const <TrashIndexEntry>[];
+
+  @override
+  Future<int> getTotalActiveBytes() async => 0;
+
+  @override
+  Future<TrashIndexEntry> insert(TrashIndexEntry entry) async => entry;
+
+  @override
+  Future<void> markRestored(int id, {DateTime? restoredAt}) async {}
+
+  @override
+  Future<void> updateHoldingPath(int id, String newHoldingPath) async {}
+}
+
+class _NoopUndoActionLogRepository implements ActionLogRepository {
+  int _id = 1;
+
+  @override
+  Future<ActionLogEntry?> getById(int id) async => null;
+
+  @override
+  Future<List<ActionLogEntry>> getByTargetPath(String targetPath) async =>
+      const <ActionLogEntry>[];
+
+  @override
+  Future<List<ActionLogEntry>> getRecent({
+    int limit = 50,
+    ActionLogStatus? status,
+  }) async =>
+      const <ActionLogEntry>[];
+
+  @override
+  Future<ActionLogEntry> insert(ActionLogEntry entry) async =>
+      entry.copyWith(id: _id++);
+
+  @override
+  Future<void> markUndone(int id, {DateTime? undoneAt}) async {}
+
+  @override
+  Future<void> updateStatus(
+    int id,
+    ActionLogStatus status, {
+    DateTime? undoneAt,
+  }) async {}
 }

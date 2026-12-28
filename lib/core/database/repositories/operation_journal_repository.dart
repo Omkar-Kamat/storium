@@ -613,3 +613,69 @@ class SqliteOperationJournalRepository implements OperationJournalRepository {
     );
   }
 }
+
+/// Pure in-memory implementation of [OperationJournalRepository] used when
+/// callers construct pipeline-backed services in isolation without SQLite.
+class InMemoryOperationJournalRepository implements OperationJournalRepository {
+  final Map<String, OperationJournalRecord> _journals =
+      <String, OperationJournalRecord>{};
+  final Map<String, List<OperationJournalStepRecord>> _steps =
+      <String, List<OperationJournalStepRecord>>{};
+
+  @override
+  Future<void> saveJournalWithSteps(
+    OperationJournalRecord journal,
+    List<OperationJournalStepRecord> steps,
+  ) async {
+    _journals[journal.id] = journal;
+    _steps[journal.id] = List<OperationJournalStepRecord>.from(steps)
+      ..sort((a, b) => a.stepIndex.compareTo(b.stepIndex));
+  }
+
+  @override
+  Future<void> updateJournal(OperationJournalRecord journal) async {
+    _journals[journal.id] = journal;
+  }
+
+  @override
+  Future<void> updateStep(OperationJournalStepRecord step) async {
+    final list = _steps.putIfAbsent(
+      step.operationId,
+      () => <OperationJournalStepRecord>[],
+    );
+    final idx = list.indexWhere((s) => s.stepIndex == step.stepIndex);
+    if (idx >= 0) {
+      list[idx] = step;
+    } else {
+      list.add(step);
+      list.sort((a, b) => a.stepIndex.compareTo(b.stepIndex));
+    }
+  }
+
+  @override
+  Future<OperationJournalRecord?> getJournal(String operationId) async =>
+      _journals[operationId];
+
+  @override
+  Future<List<OperationJournalStepRecord>> getSteps(String operationId) async =>
+      List<OperationJournalStepRecord>.unmodifiable(
+        _steps[operationId] ?? const <OperationJournalStepRecord>[],
+      );
+
+  @override
+  Future<List<OperationJournalRecord>> listUnfinishedJournals() async {
+    return _journals.values
+        .where((j) => j.status.isUnfinished)
+        .toList(growable: false)
+      ..sort((a, b) => b.updatedAtUtc.compareTo(a.updatedAtUtc));
+  }
+
+  @override
+  Future<List<OperationJournalRecord>> listRecentJournals({
+    int limit = 50,
+  }) async {
+    final list = _journals.values.toList(growable: false)
+      ..sort((a, b) => b.updatedAtUtc.compareTo(a.updatedAtUtc));
+    return list.take(limit).toList(growable: false);
+  }
+}

@@ -389,7 +389,9 @@ class _FakeMoveFileSystem implements SafeTrashFileSystem {
 
   @override
   Future<void> rename(String sourcePath, String destinationPath) async {
-    if (throwExdevOnRename && !sourcePath.contains('.storium_move_')) {
+    if (throwExdevOnRename &&
+        !sourcePath.contains('.storium_move_') &&
+        !sourcePath.contains('.staging.')) {
       throw FileSystemException(
         'Invalid cross-device link',
         sourcePath,

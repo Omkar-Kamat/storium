@@ -274,6 +274,7 @@ class LocalDeveloperCacheService implements DeveloperCacheService {
         final entry = await _safeTrashService.moveToHolding(
           item.path,
           retentionDays: retentionDays,
+          entryPoint: SafetyEntryPoint.labs,
         );
         trashed.add(entry);
         freedBytes += item.sizeBytes;
@@ -336,6 +337,7 @@ class LocalDeveloperCacheService implements DeveloperCacheService {
         final entry = await _safeTrashService.moveToHolding(
           item.path,
           retentionDays: retentionDays,
+          entryPoint: SafetyEntryPoint.labs,
         );
         trashed.add(entry);
         freedBytes += item.sizeBytes;
@@ -572,6 +574,7 @@ class LocalDeveloperCacheService implements DeveloperCacheService {
           final entry = await _safeTrashService.moveToHolding(
             item.path,
             retentionDays: retentionDays,
+            entryPoint: SafetyEntryPoint.labs,
           );
           trashed.add(entry);
           freedBytes += item.sizeBytes;

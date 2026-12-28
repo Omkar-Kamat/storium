@@ -9,6 +9,7 @@ import 'package:storage_keeper/app/shell/app_shell.dart';
 import 'package:storage_keeper/app/shell/method_channel_system_tray_service.dart';
 import 'package:storage_keeper/app/shell/v2_destination.dart';
 import 'package:storage_keeper/core/database/database.dart';
+import 'package:storage_keeper/core/operations/operations.dart';
 import 'package:storage_keeper/core/safety/safety.dart';
 import 'package:storage_keeper/core/scanner/filesystem_watcher.dart';
 import 'package:storage_keeper/core/scanner/incremental_scan_service.dart';
@@ -165,20 +166,42 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
     settingsService: settingsService,
     protectedLocationsRepository: protectedLocationsRepository,
   );
+  final indexVolumeRepository = SqliteIndexVolumeRepository(database);
+  final indexScanSessionRepository = SqliteIndexScanSessionRepository(database);
+  final unifiedIndexRepository = SqliteUnifiedIndexRepository(database);
+  final operationJournalRepository = SqliteOperationJournalRepository(database);
+  final indexOperationUpdater = SqliteIndexOperationUpdater(
+    database: database,
+    indexRepository: unifiedIndexRepository,
+  );
+  final holdingDirPath =
+      '${const AppDataPathResolver().resolveUserTrashDirectory().path}/files';
+  final operationPipeline = DefaultOperationPipeline(
+    safetyPolicy: safetyPolicy,
+    fileSystem: LocalOperationFileSystem(),
+    journalRepository: operationJournalRepository,
+    actionLogRepository: actionLogRepository,
+    trashIndexRepository: trashIndexRepository,
+    holdingDirectoryPath: holdingDirPath,
+    indexUpdater: indexOperationUpdater,
+  );
+  final operationScheduler = DefaultOperationScheduler(
+    pipeline: operationPipeline,
+  );
   final safeTrashService = DefaultSafeTrashService(
     trashIndexRepository: trashIndexRepository,
     actionLogRepository: actionLogRepository,
     settingsService: settingsService,
     safetyPolicy: safetyPolicy,
     protectedLocationsRepository: protectedLocationsRepository,
+    journalRepository: operationJournalRepository,
+    indexUpdater: indexOperationUpdater,
+    operationPipeline: operationPipeline,
+    operationScheduler: operationScheduler,
   );
 
   final inboxItemsRepository = SqliteInboxItemsRepository(database);
   final reviewedMarkersRepository = SqliteReviewedMarkersRepository(database);
-
-  final indexVolumeRepository = SqliteIndexVolumeRepository(database);
-  final indexScanSessionRepository = SqliteIndexScanSessionRepository(database);
-  final unifiedIndexRepository = SqliteUnifiedIndexRepository(database);
   final persistentScanService = DefaultPersistentScanService(
     database: database,
     volumeRepository: indexVolumeRepository,
@@ -289,7 +312,16 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
   );
 
   final rulesRepository = SqliteRulesRepository(database);
-  final fileMover = SafeFileMover(actionLogRepository: actionLogRepository);
+  final fileMover = SafeFileMover(
+    actionLogRepository: actionLogRepository,
+    safetyPolicy: safetyPolicy,
+    settingsService: settingsService,
+    protectedLocationsRepository: protectedLocationsRepository,
+    journalRepository: operationJournalRepository,
+    trashIndexRepository: trashIndexRepository,
+    operationPipeline: operationPipeline,
+    operationScheduler: operationScheduler,
+  );
 
   final sortingRuleService = LocalSortingRuleService(
     rulesRepository: rulesRepository,
@@ -431,7 +463,11 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
     folderPicker: fileInboxService.pickFolder,
   );
   final favouriteFoldersRepository = SqliteFavouriteFoldersRepository(database);
-  final fileManagerIntegrationService = LocalFileManagerIntegrationService();
+  final fileManagerIntegrationService = LocalFileManagerIntegrationService(
+    operationPipeline: operationPipeline,
+    operationScheduler: operationScheduler,
+    safetyPolicy: safetyPolicy,
+  );
   final settingsBundleService = LocalSettingsBundleService(
     protectedLocationsRepository: protectedLocationsRepository,
     favouriteFoldersRepository: favouriteFoldersRepository,

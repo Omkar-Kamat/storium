@@ -50,12 +50,55 @@ class OperationTransferResult {
   final String? verifiedSha256;
 }
 
+/// Checks whether the storage volume hosting a path is still mounted and
+/// matches its expected device identity (`SAF-10`).
+abstract interface class VolumePresenceChecker {
+  /// Returns `true` if the volume for [path] is still online and (when
+  /// [expectedDeviceId] is provided) still resolves to that `st_dev`.
+  Future<bool> isVolumeAvailable(String path, {int? expectedDeviceId});
+}
+
+/// Linux implementation of [VolumePresenceChecker] using `PosixLstat` on the
+/// nearest existing ancestor directory.
+class LinuxVolumePresenceChecker implements VolumePresenceChecker {
+  /// Creates a [LinuxVolumePresenceChecker].
+  const LinuxVolumePresenceChecker();
+
+  @override
+  Future<bool> isVolumeAvailable(String path, {int? expectedDeviceId}) async {
+    if (expectedDeviceId == null) {
+      return true;
+    }
+    final lstat = PosixLstat();
+    try {
+      var current = path;
+      while (current.isNotEmpty) {
+        final stat = lstat.lstat(current);
+        if (stat != null) {
+          return stat.deviceId == expectedDeviceId;
+        }
+        final parent = File(current).parent.path;
+        if (parent == current) {
+          break;
+        }
+        current = parent;
+      }
+      return false;
+    } finally {
+      lstat.dispose();
+    }
+  }
+}
+
 /// Pure-Dart filesystem abstraction for [OperationPipeline] supporting atomic
 /// rename, verified cross-drive copy (`SAF-06`), metadata preservation (`SAF-05`),
 /// staging cleanup (`OPS-08`), and deterministic fault injection.
 abstract interface class OperationFileSystem {
   /// Returns the [FileSystemEntityType] at [path] without following symlinks.
   Future<FileSystemEntityType> entityType(String path);
+
+  /// Returns `true` if the volume hosting [path] is still connected (`SAF-10`).
+  Future<bool> isVolumeAvailable(String path, {int? expectedDeviceId});
 
   /// Returns `true` if [sourcePath] and [destinationParentDir] reside on
   /// different filesystem devices (`st_dev`).
@@ -119,11 +162,15 @@ class LocalOperationFileSystem implements OperationFileSystem {
   /// Creates a [LocalOperationFileSystem].
   LocalOperationFileSystem({
     PosixMetadataPreserver? metadataPreserver,
+    VolumePresenceChecker? volumePresenceChecker,
     this.writeFaultHook,
     this.freeSpaceOverride,
-  }) : _metadataPreserver = metadataPreserver ?? PosixMetadataPreserver();
+  }) : _metadataPreserver = metadataPreserver ?? PosixMetadataPreserver(),
+       _volumePresenceChecker =
+           volumePresenceChecker ?? const LinuxVolumePresenceChecker();
 
   final PosixMetadataPreserver _metadataPreserver;
+  final VolumePresenceChecker _volumePresenceChecker;
 
   /// Optional fault-injection hook invoked at write boundaries.
   final OperationWriteFaultHook? writeFaultHook;
@@ -134,6 +181,14 @@ class LocalOperationFileSystem implements OperationFileSystem {
   @override
   Future<FileSystemEntityType> entityType(String path) {
     return FileSystemEntity.type(path, followLinks: false);
+  }
+
+  @override
+  Future<bool> isVolumeAvailable(String path, {int? expectedDeviceId}) {
+    return _volumePresenceChecker.isVolumeAvailable(
+      path,
+      expectedDeviceId: expectedDeviceId,
+    );
   }
 
   @override

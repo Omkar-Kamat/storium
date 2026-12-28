@@ -862,3 +862,20 @@ lib/
   - `flutter analyze --no-pub`: 0 issues.
   - `flutter test -j 2 --no-pub`: all 387 tests passing (including 26 new operation pipeline & fault-injection tests).
 - **Next:** Prompt 13 (scheduler and migrating mutators).
+
+## V3 Entry 13 — 2026-12-29 (Global Operation Scheduler & Mutator Pipeline Consolidation)
+
+- **Status:** Implemented the global operation scheduler, mid-operation drive disconnection detection, unified progress/logging/errors, three-number space accounting widget, and routed all file mutators through `OperationPipeline` (`OPS-02`, `OPS-03`, `SAF-09`, `SAF-10`, `CON-03`, `CON-08`) on `v3/develop`:
+  - **Global Operation Scheduler ([`lib/core/operations/operation_scheduler.dart`](../lib/core/operations/operation_scheduler.dart), [`lib/core/operations/operation_models.dart`](../lib/core/operations/operation_models.dart)):** Added `OperationScheduler` / `DefaultOperationScheduler` with `OperationPriority` (`userImmediate`, `userBatch`, `background`), path-overlap conflict queuing (`SAF-09`, `OPS-03`), cooperative pause/resume where supported (`OPS-02`), cancellation at safe step boundaries only, and broadcast `progressStream` + structured `logStream` / `recentLogs` (`CON-08`).
+  - **Mid-Operation Drive Disconnect Detection ([`lib/core/operations/operation_file_system.dart`](../lib/core/operations/operation_file_system.dart), [`lib/core/operations/operation_pipeline.dart`](../lib/core/operations/operation_pipeline.dart)):** Added `VolumePresenceChecker` (`LinuxVolumePresenceChecker`) and `OperationExecutionControl` to `OperationPipeline.executePlan` / `resumeInterruptedOperation`, stopping remaining steps cleanly on volume disconnect (`SAF-10`) without deleting offline index records (`IDX-10`).
+  - **Mutator Consolidation & Retirement (`CON-03`):**
+    - Wired `SqliteOperationJournalRepository`, `SqliteIndexOperationUpdater`, `DefaultOperationPipeline`, and `DefaultOperationScheduler` in [`lib/main.dart`](../lib/main.dart) and [`lib/features/automation/data/headless_task_runner.dart`](../lib/features/automation/data/headless_task_runner.dart).
+    - Routed [`DefaultSafeTrashService`](../lib/core/services/safe_trash_service.dart), [`SafeFileMover`](../lib/core/services/safe_file_mover.dart), [`LocalFileManagerIntegrationService`](../lib/core/services/file_manager_integration_service.dart), and [`LocalFolderTargetService`](../lib/features/media_review/data/local_folder_target_service.dart) through `OperationPipeline` + `OperationScheduler`, retiring their independent `_moveFileSafely` / `_executeMove` / direct `File.delete()` mutators after parity verification.
+    - Propagated `SafetyEntryPoint.labs` from [`LocalDeveloperCacheService`](../lib/features/developer/data/local_developer_cache_service.dart) into `SafeTrashService.moveToHolding`.
+  - **Three-Number Space Accounting (`SAF-13`):** Added [`SpaceAccountingStrip`](../lib/core/widgets/space_accounting_strip.dart) and clarified Recovery-held accounting in [`InboxSwipeReviewPage`](../lib/features/file_inbox/ui/inbox_swipe_review_page.dart).
+  - **Tests ([`test/core/operations/operation_scheduler_test.dart`](../test/core/operations/operation_scheduler_test.dart), [`test/core/operations/mutator_pipeline_parity_test.dart`](../test/core/operations/mutator_pipeline_parity_test.dart)):** Added 9 tests covering priority scheduling, ancestor/descendant path conflict queuing, cooperative pause/resume, safe-boundary cancellation, mid-operation drive disconnect, and parity across `DefaultSafeTrashService`, `SafeFileMover`, `LocalFileManagerIntegrationService`, Labs, and Automation.
+  - **Updated [`docs/V3_PROGRESS.md`](V3_PROGRESS.md):** Checked off `Add global operation scheduling, priorities and conflict prevention`.
+- **Verification:**
+  - `flutter analyze --no-pub`: 0 issues.
+  - `flutter test -j 2 --no-pub`: all 396 tests passing.
+- **Next:** Prompt 14 (authentication design).

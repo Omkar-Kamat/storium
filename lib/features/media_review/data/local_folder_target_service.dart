@@ -3,11 +3,20 @@ import 'dart:io';
 
 import '../../../core/database/models/action_log_entry.dart';
 import '../../../core/database/models/media_index_entry.dart';
+import '../../../core/database/models/trash_index_entry.dart';
 import '../../../core/database/repositories/action_log_repository.dart';
 import '../../../core/database/repositories/media_index_repository.dart';
+import '../../../core/database/repositories/operation_journal_repository.dart';
 import '../../../core/database/repositories/protected_locations_repository.dart';
+import '../../../core/database/repositories/trash_index_repository.dart';
+import '../../../core/operations/operation_models.dart';
+import '../../../core/operations/operation_pipeline.dart';
+import '../../../core/operations/operation_scheduler.dart';
+import '../../../core/safety/safety_models.dart';
+import '../../../core/safety/safety_policy.dart';
 import '../../../core/services/protected_location_checker.dart';
 import '../../../core/services/safe_trash_file_system.dart';
+import '../../../core/services/safe_trash_service.dart';
 import '../../../core/services/settings_service.dart';
 import '../domain/folder_target_models.dart';
 import '../domain/folder_target_service.dart';
@@ -28,10 +37,30 @@ class LocalFolderTargetService implements FolderTargetService {
     this.folderPicker,
     SafeTrashFileSystem? fileSystem,
     DateTime Function()? clock,
+    OperationPipeline? operationPipeline,
+    OperationScheduler? operationScheduler,
   })  : _fileSystem = fileSystem ?? const LocalSafeTrashFileSystem(),
-        _clock = clock ?? _defaultUtcClock;
+        _clock = clock ?? _defaultUtcClock {
+    final safetyPolicy = DefaultSafetyPolicy(
+      settingsService: settingsService,
+      protectedLocationsRepository: protectedLocationsRepository,
+    );
+    final pipeline = operationPipeline ??
+        DefaultOperationPipeline(
+          safetyPolicy: safetyPolicy,
+          fileSystem: SafeTrashOperationFileSystem(fileSystem: _fileSystem),
+          journalRepository: InMemoryOperationJournalRepository(),
+          actionLogRepository: _NoopFolderActionLogRepository(),
+          trashIndexRepository: _NoopFolderTrashIndexRepository(),
+          holdingDirectoryPath: Directory.systemTemp.path,
+          clock: _clock,
+        );
+    _operationPipeline = pipeline;
+    _operationScheduler =
+        operationScheduler ??
+        DefaultOperationScheduler(pipeline: pipeline, clock: _clock);
+  }
 
-  static const int _exdevErrno = 18;
   static const int _eaccesErrno = 13;
   static const int _epermErrno = 1;
   static const int _enospcErrno = 28;
@@ -56,7 +85,8 @@ class LocalFolderTargetService implements FolderTargetService {
   final Future<String?> Function({String? initialPath})? folderPicker;
   final SafeTrashFileSystem _fileSystem;
   final DateTime Function() _clock;
-  int _stagingCounter = 0;
+  late final OperationPipeline _operationPipeline;
+  late final OperationScheduler _operationScheduler;
 
   static DateTime _defaultUtcClock() => DateTime.now().toUtc();
 
@@ -358,13 +388,43 @@ class LocalFolderTargetService implements FolderTargetService {
     required String destinationDir,
   }) async {
     try {
-      await _fileSystem.rename(sourcePath, destinationPath);
-      return null;
-    } on FileSystemException catch (error) {
-      final errno = error.osError?.errorCode;
-      if (errno != _exdevErrno) {
-        return _mapFileSystemFailure(item, destinationDir, error);
+      final plan = await _operationPipeline.preparePlan(
+        OperationRequest(
+          kind: PipelineOperationKind.move,
+          entryPoint: SafetyEntryPoint.ui,
+          items: <OperationRequestItem>[
+            OperationRequestItem(
+              sourcePath: sourcePath,
+              destinationPath: destinationPath,
+              allowedDestinationRoot: destinationDir,
+            ),
+          ],
+        ),
+      );
+      final checks = await _operationPipeline.runChecks(plan);
+      if (!checks.passed) {
+        final issue = checks.blockingIssues.first;
+        return _mapOperationFailure(item, issue.code, issue.message);
       }
+      final handle = _operationScheduler.submitPlan(
+        plan,
+        approval: const OperationApproval(userApproved: true),
+        priority: OperationPriority.userImmediate,
+      );
+      final result = await handle.result;
+      final outcome = result.stepOutcomes.isEmpty
+          ? null
+          : result.stepOutcomes.first;
+      if (outcome != null && outcome.status == OperationStepStatus.committed) {
+        return null;
+      }
+      return _mapOperationFailure(
+        item,
+        outcome?.failureCode ?? OperationFailureCode.other,
+        outcome?.errorMessage ??
+            result.errorMessage ??
+            'Could not move ${item.name}.',
+      );
     } catch (error) {
       return FolderMoveFailure(
         item: item,
@@ -372,63 +432,22 @@ class LocalFolderTargetService implements FolderTargetService {
         message: 'Could not move ${item.name}: $error',
       );
     }
-
-    // Cross-device fallback (EXDEV): pre-flight space check -> copy to staging
-    // -> byte-for-byte verify -> rename staging -> delete source.
-    final sourceSize = await _fileSystem.fileSize(sourcePath);
-    final availableBytes = await _fileSystem.availableSpaceBytes(destinationDir);
-    if (availableBytes != null && availableBytes < sourceSize) {
-      return FolderMoveFailure(
-        item: item,
-        reason: FolderMoveFailureReason.insufficientSpace,
-        message:
-            'Not enough free space on the destination drive to move ${item.name}.',
-      );
-    }
-
-    final stagingPath = _joinPaths(
-      destinationDir,
-      '.storium_move_${_stagingCounter++}_${item.name}',
-    );
-    try {
-      await _fileSystem.copyFile(sourcePath, stagingPath);
-      final verified = await _fileSystem.verifyIdentical(
-        sourcePath,
-        stagingPath,
-      );
-      if (!verified) {
-        await _bestEffortDelete(stagingPath);
-        return FolderMoveFailure(
-          item: item,
-          reason: FolderMoveFailureReason.crossDeviceFailed,
-          message:
-              'Cross-drive verification failed for ${item.name}. The original file was kept untouched.',
-        );
-      }
-      await _fileSystem.rename(stagingPath, destinationPath);
-      await _fileSystem.deleteFile(sourcePath);
-      return null;
-    } on FileSystemException catch (error) {
-      await _bestEffortDelete(stagingPath);
-      return _mapFileSystemFailure(item, destinationDir, error);
-    } catch (error) {
-      await _bestEffortDelete(stagingPath);
-      return FolderMoveFailure(
-        item: item,
-        reason: FolderMoveFailureReason.crossDeviceFailed,
-        message: 'Cross-drive move failed for ${item.name}: $error',
-      );
-    }
   }
 
-  Future<void> _bestEffortDelete(String path) async {
-    try {
-      if (await _fileSystem.exists(path)) {
-        await _fileSystem.deleteFile(path);
-      }
-    } catch (_) {
-      // Ignore cleanup errors on failed staging files.
-    }
+  FolderMoveFailure _mapOperationFailure(
+    MediaItem item,
+    OperationFailureCode code,
+    String message,
+  ) {
+    final reason = switch (code) {
+      OperationFailureCode.diskFull => FolderMoveFailureReason.insufficientSpace,
+      OperationFailureCode.permissionDenied =>
+        FolderMoveFailureReason.readOnlyDestination,
+      OperationFailureCode.verificationFailed =>
+        FolderMoveFailureReason.crossDeviceFailed,
+      _ => FolderMoveFailureReason.failed,
+    };
+    return FolderMoveFailure(item: item, reason: reason, message: message);
   }
 
   Future<void> _updateMediaIndexAfterMove({
@@ -567,4 +586,66 @@ class LocalFolderTargetService implements FolderTargetService {
     }
     return path.substring(index + 1);
   }
+}
+
+class _NoopFolderTrashIndexRepository implements TrashIndexRepository {
+  @override
+  Future<void> deleteById(int id) async {}
+
+  @override
+  Future<List<TrashIndexEntry>> getActive() async => const <TrashIndexEntry>[];
+
+  @override
+  Future<TrashIndexEntry?> getByHoldingPath(String holdingPath) async => null;
+
+  @override
+  Future<TrashIndexEntry?> getById(int id) async => null;
+
+  @override
+  Future<List<TrashIndexEntry>> getExpired(DateTime asOf) async =>
+      const <TrashIndexEntry>[];
+
+  @override
+  Future<int> getTotalActiveBytes() async => 0;
+
+  @override
+  Future<TrashIndexEntry> insert(TrashIndexEntry entry) async => entry;
+
+  @override
+  Future<void> markRestored(int id, {DateTime? restoredAt}) async {}
+
+  @override
+  Future<void> updateHoldingPath(int id, String newHoldingPath) async {}
+}
+
+class _NoopFolderActionLogRepository implements ActionLogRepository {
+  int _nextId = 1;
+
+  @override
+  Future<ActionLogEntry?> getById(int id) async => null;
+
+  @override
+  Future<List<ActionLogEntry>> getByTargetPath(String targetPath) async =>
+      const <ActionLogEntry>[];
+
+  @override
+  Future<List<ActionLogEntry>> getRecent({
+    int limit = 50,
+    ActionLogStatus? status,
+  }) async =>
+      const <ActionLogEntry>[];
+
+  @override
+  Future<ActionLogEntry> insert(ActionLogEntry entry) async =>
+      entry.copyWith(id: _nextId++);
+
+  @override
+  Future<void> markUndone(int id, {DateTime? undoneAt}) async {}
+
+  @override
+  Future<void> updateStatus(
+    int id,
+    ActionLogStatus status, {
+    DateTime? undoneAt,
+  }) async {}
 }

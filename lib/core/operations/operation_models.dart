@@ -38,6 +38,17 @@ enum PipelineOperationKind {
     PipelineOperationKind.packageMaintenance => false,
   };
 
+  /// Whether this operation kind supports cooperative pause at safe step
+  /// boundaries (`OPS-02`).
+  bool get supportsPause => switch (this) {
+    PipelineOperationKind.move ||
+    PipelineOperationKind.rename ||
+    PipelineOperationKind.trash ||
+    PipelineOperationKind.restore => true,
+    PipelineOperationKind.purge ||
+    PipelineOperationKind.packageMaintenance => false,
+  };
+
   /// Whether this operation kind is destructive or removes items from their
   /// current location.
   bool get isDestructive =>
@@ -200,6 +211,8 @@ class OperationStepPlan {
     this.isReversible = true,
     this.trashIndexId,
     this.retentionDays,
+    this.actionType,
+    this.extraUndoData,
   });
 
   /// Zero-based index within the parent [OperationPlan].
@@ -235,6 +248,12 @@ class OperationStepPlan {
   /// Optional retention override in days for `trash` steps.
   final int? retentionDays;
 
+  /// Optional caller-supplied `action_log.action_type` override.
+  final String? actionType;
+
+  /// Optional extra metadata merged into `action_log.undo_data`.
+  final Map<String, Object?>? extraUndoData;
+
   /// Returns a copy with updated fields.
   OperationStepPlan copyWith({
     String? destinationPath,
@@ -255,6 +274,8 @@ class OperationStepPlan {
       isReversible: isReversible ?? this.isReversible,
       trashIndexId: trashIndexId,
       retentionDays: retentionDays,
+      actionType: actionType,
+      extraUndoData: extraUndoData,
     );
   }
 }
@@ -331,6 +352,8 @@ class OperationRequestItem {
     this.allowedDestinationRoot,
     this.trashIndexId,
     this.retentionDays,
+    this.actionType,
+    this.extraUndoData,
   });
 
   /// Source file or directory path.
@@ -347,6 +370,12 @@ class OperationRequestItem {
 
   /// Optional retention days override for `trash`.
   final int? retentionDays;
+
+  /// Optional caller-supplied `action_log.action_type` override.
+  final String? actionType;
+
+  /// Optional extra metadata merged into `action_log.undo_data`.
+  final Map<String, Object?>? extraUndoData;
 }
 
 /// High-level request submitted to [OperationPipeline.preparePlan].
@@ -747,4 +776,240 @@ class InterruptedOperationReport {
 
   /// Last journal update timestamp.
   final DateTime? updatedAtUtc;
+}
+
+/// Scheduling priority for operations managed by `OperationScheduler`
+/// (`OPS-02`, `OPS-03`).
+enum OperationPriority {
+  /// Immediate user-triggered action (e.g. single swipe, rename, restore).
+  userImmediate(3, 'Immediate'),
+
+  /// User-initiated batch operation (e.g. cleanup, duplicate removal, bulk move).
+  userBatch(2, 'User batch'),
+
+  /// Background or scheduled maintenance (e.g. Auto Care, automation rules).
+  background(1, 'Background');
+
+  const OperationPriority(this.rank, this.label);
+
+  /// Numeric rank where higher values run before lower values.
+  final int rank;
+
+  /// Plain-language priority label.
+  final String label;
+}
+
+/// Live lifecycle state of a scheduled operation (`OPS-02`, `CON-08`).
+enum OperationLifecycleState {
+  /// Waiting in the global queue (due to concurrency limit or path conflict).
+  queued,
+
+  /// Running pre-execution safety and identity revalidation.
+  validating,
+
+  /// Actively executing steps.
+  running,
+
+  /// Paused cleanly at a safe step boundary.
+  paused,
+
+  /// Completed all steps successfully.
+  completed,
+
+  /// Completed with some failed or skipped steps.
+  partiallyCompleted,
+
+  /// Cancelled cleanly at a safe step boundary.
+  cancelled,
+
+  /// Aborted or failed without completing steps.
+  failed;
+
+  /// Whether the operation has reached a terminal state.
+  bool get isTerminal => switch (this) {
+    OperationLifecycleState.completed ||
+    OperationLifecycleState.partiallyCompleted ||
+    OperationLifecycleState.cancelled ||
+    OperationLifecycleState.failed => true,
+    OperationLifecycleState.queued ||
+    OperationLifecycleState.validating ||
+    OperationLifecycleState.running ||
+    OperationLifecycleState.paused => false,
+  };
+}
+
+/// Unified progress snapshot emitted by `OperationPipeline` and
+/// `OperationScheduler` (`OPS-02`, `CON-08`).
+class OperationProgress {
+  /// Creates an [OperationProgress].
+  const OperationProgress({
+    required this.operationId,
+    required this.kind,
+    required this.entryPoint,
+    required this.priority,
+    required this.state,
+    required this.completedSteps,
+    required this.totalSteps,
+    required this.failedSteps,
+    required this.skippedSteps,
+    required this.bytesProcessed,
+    required this.totalBytes,
+    required this.potentialSavingsBytes,
+    required this.heldInRecoveryBytes,
+    required this.actuallyReclaimedBytes,
+    required this.supportsPause,
+    required this.timestampUtc,
+    this.currentSourcePath,
+    this.currentDestinationPath,
+    this.message,
+    this.failureCode,
+    this.errorMessage,
+  });
+
+  /// Operation identifier.
+  final String operationId;
+
+  /// Operation kind.
+  final PipelineOperationKind kind;
+
+  /// Requesting entry point (`SAF-15`).
+  final SafetyEntryPoint entryPoint;
+
+  /// Assigned scheduling priority.
+  final OperationPriority priority;
+
+  /// Current lifecycle state.
+  final OperationLifecycleState state;
+
+  /// Completed steps so far.
+  final int completedSteps;
+
+  /// Total steps in the operation.
+  final int totalSteps;
+
+  /// Failed steps so far.
+  final int failedSteps;
+
+  /// Skipped steps so far.
+  final int skippedSteps;
+
+  /// Bytes processed so far.
+  final int bytesProcessed;
+
+  /// Total logical bytes across all steps.
+  final int totalBytes;
+
+  /// Potential savings tracked separately (`SAF-13`).
+  final int potentialSavingsBytes;
+
+  /// Space held in Recovery tracked separately (`SAF-13`).
+  final int heldInRecoveryBytes;
+
+  /// Actual space reclaimed on disk tracked separately (`SAF-13`).
+  final int actuallyReclaimedBytes;
+
+  /// Whether cooperative pause is supported for this operation.
+  final bool supportsPause;
+
+  /// UTC timestamp of this progress event.
+  final DateTime timestampUtc;
+
+  /// Source path of the step currently being processed, if any.
+  final String? currentSourcePath;
+
+  /// Destination path of the step currently being processed, if any.
+  final String? currentDestinationPath;
+
+  /// Plain-language status message.
+  final String? message;
+
+  /// Structured failure code if an error occurred.
+  final OperationFailureCode? failureCode;
+
+  /// Plain-language error description if an error occurred.
+  final String? errorMessage;
+
+  /// Completion ratio in `[0.0, 1.0]`.
+  double get fraction =>
+      totalSteps <= 0 ? 0.0 : (completedSteps + failedSteps + skippedSteps) / totalSteps;
+}
+
+/// Severity level for structured pipeline/scheduler log events (`CON-08`).
+enum OperationLogSeverity {
+  /// Informational lifecycle or progress event.
+  info,
+
+  /// Non-fatal warning (e.g. skipped item, sync folder notice, queued conflict).
+  warning,
+
+  /// Error or failure event.
+  error,
+}
+
+/// Structured log event emitted by `OperationScheduler` (`CON-08`).
+class OperationLogEvent {
+  /// Creates an [OperationLogEvent].
+  const OperationLogEvent({
+    required this.operationId,
+    required this.kind,
+    required this.entryPoint,
+    required this.severity,
+    required this.state,
+    required this.message,
+    required this.timestampUtc,
+    this.failureCode,
+    this.path,
+  });
+
+  /// Operation identifier.
+  final String operationId;
+
+  /// Operation kind.
+  final PipelineOperationKind kind;
+
+  /// Requesting entry point.
+  final SafetyEntryPoint entryPoint;
+
+  /// Event severity.
+  final OperationLogSeverity severity;
+
+  /// Lifecycle state when the event occurred.
+  final OperationLifecycleState state;
+
+  /// Plain-language log message.
+  final String message;
+
+  /// UTC timestamp.
+  final DateTime timestampUtc;
+
+  /// Optional structured failure code.
+  final OperationFailureCode? failureCode;
+
+  /// Optional affected path.
+  final String? path;
+}
+
+/// Cooperative execution control passed into `OperationPipeline.executePlan`
+/// for pause, safe-boundary cancellation, and live progress (`OPS-02`, `CON-08`).
+class OperationExecutionControl {
+  /// Creates an [OperationExecutionControl].
+  const OperationExecutionControl({
+    this.isCancellationRequested,
+    this.waitIfPaused,
+    this.onProgress,
+    this.priority = OperationPriority.userBatch,
+  });
+
+  /// Returns `true` when cancellation has been requested at the next safe
+  /// boundary.
+  final bool Function()? isCancellationRequested;
+
+  /// Waits while the operation is paused; completes when resumed or cancelled.
+  final Future<void> Function()? waitIfPaused;
+
+  /// Callback invoked with live [OperationProgress] snapshots.
+  final void Function(OperationProgress progress)? onProgress;
+
+  /// Scheduling priority for progress metadata.
+  final OperationPriority priority;
 }

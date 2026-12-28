@@ -8,5 +8,6 @@ export 'file_row.dart';
 export 'primary_button.dart';
 export 'recommendation_card.dart';
 export 'selectable_list_view.dart';
+export 'space_accounting_strip.dart';
 export 'stat_row.dart';
 export 'stat_tile.dart';

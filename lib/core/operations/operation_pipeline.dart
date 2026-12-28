@@ -86,6 +86,7 @@ abstract interface class OperationPipeline {
     OperationPlan plan, {
     required OperationApproval approval,
     bool forceCrossDeviceForTest = false,
+    OperationExecutionControl? control,
   });
 
   /// Reverses supported moves, renames, and recoverable removals in reverse
@@ -101,8 +102,9 @@ abstract interface class OperationPipeline {
 
   /// Resumes an interrupted operation's remaining `pending` steps.
   Future<OperationExecutionResult> resumeInterruptedOperation(
-    String operationId,
-  );
+    String operationId, {
+    OperationExecutionControl? control,
+  });
 
   /// Marks an interrupted operation as `cancelled` without rolling back
   /// already-committed steps.
@@ -203,6 +205,8 @@ class DefaultOperationPipeline implements OperationPipeline {
           isReversible: request.kind.supportsBatchUndo,
           trashIndexId: item.trashIndexId,
           retentionDays: item.retentionDays,
+          actionType: item.actionType,
+          extraUndoData: item.extraUndoData,
         ),
       );
     }
@@ -460,6 +464,7 @@ class DefaultOperationPipeline implements OperationPipeline {
     OperationPlan plan, {
     required OperationApproval approval,
     bool forceCrossDeviceForTest = false,
+    OperationExecutionControl? control,
   }) async {
     // Stage 4: Approval enforcement.
     if (plan.requiresExplicitApproval && !approval.userApproved) {
@@ -540,6 +545,7 @@ class DefaultOperationPipeline implements OperationPipeline {
       steps: stepRecords,
       approval: approval,
       forceCrossDeviceForTest: forceCrossDeviceForTest,
+      control: control,
     );
   }
 
@@ -549,13 +555,68 @@ class DefaultOperationPipeline implements OperationPipeline {
     required List<OperationJournalStepRecord> steps,
     required OperationApproval approval,
     bool forceCrossDeviceForTest = false,
+    OperationExecutionControl? control,
   }) async {
+    final totalBytes = plan.steps.fold<int>(0, (sum, s) => sum + s.sizeBytes);
+    final priority = control?.priority ?? OperationPriority.userBatch;
+
+    void emitProgress(
+      OperationLifecycleState state, {
+      required int completed,
+      required int failed,
+      required int skipped,
+      required int bytesProcessed,
+      required int heldBytes,
+      required int reclaimedBytes,
+      String? currentSourcePath,
+      String? currentDestinationPath,
+      String? message,
+      OperationFailureCode? failureCode,
+      String? errorMessage,
+    }) {
+      control?.onProgress?.call(
+        OperationProgress(
+          operationId: journal.id,
+          kind: journal.kind,
+          entryPoint: journal.entryPoint,
+          priority: priority,
+          state: state,
+          completedSteps: completed,
+          totalSteps: steps.length,
+          failedSteps: failed,
+          skippedSteps: skipped,
+          bytesProcessed: bytesProcessed,
+          totalBytes: totalBytes,
+          potentialSavingsBytes: journal.potentialSavingsBytes,
+          heldInRecoveryBytes: heldBytes,
+          actuallyReclaimedBytes: reclaimedBytes,
+          supportsPause: journal.kind.supportsPause,
+          timestampUtc: _clock().toUtc(),
+          currentSourcePath: currentSourcePath,
+          currentDestinationPath: currentDestinationPath,
+          message: message,
+          failureCode: failureCode,
+          errorMessage: errorMessage,
+        ),
+      );
+    }
+
     // Stage 5: Revalidation.
     journal = journal.copyWith(
       status: OperationJournalStatus.validating,
       updatedAtUtc: _clock().toUtc(),
     );
     await journalRepository.updateJournal(journal);
+    emitProgress(
+      OperationLifecycleState.validating,
+      completed: 0,
+      failed: 0,
+      skipped: 0,
+      bytesProcessed: 0,
+      heldBytes: 0,
+      reclaimedBytes: 0,
+      message: 'Validating ${journal.kind.label.toLowerCase()}...',
+    );
     await journalFaultHook?.call(
       OperationJournalBoundary.afterMarkValidating,
       journal.id,
@@ -568,6 +629,16 @@ class DefaultOperationPipeline implements OperationPipeline {
       updatedAtUtc: _clock().toUtc(),
     );
     await journalRepository.updateJournal(journal);
+    emitProgress(
+      OperationLifecycleState.running,
+      completed: 0,
+      failed: 0,
+      skipped: 0,
+      bytesProcessed: 0,
+      heldBytes: 0,
+      reclaimedBytes: 0,
+      message: 'Starting ${journal.kind.label.toLowerCase()}...',
+    );
     await journalFaultHook?.call(
       OperationJournalBoundary.afterMarkRunning,
       journal.id,
@@ -578,9 +649,13 @@ class DefaultOperationPipeline implements OperationPipeline {
     var completedCount = 0;
     var failedCount = 0;
     var skippedCount = 0;
+    var bytesProcessed = 0;
     var heldBytes = 0;
     var reclaimedBytes = 0;
     var indexUpdatedAny = false;
+    var cancelledAtBoundary = false;
+    var disconnectedMidOp = false;
+    String? topLevelError;
 
     for (var i = 0; i < steps.length; i++) {
       var stepRecord = steps[i];
@@ -588,6 +663,7 @@ class DefaultOperationPipeline implements OperationPipeline {
 
       if (stepRecord.status == OperationStepStatus.committed) {
         completedCount++;
+        bytesProcessed += stepRecord.bytesProcessed;
         if (stepRecord.stepKind == PipelineOperationKind.trash) {
           heldBytes += stepRecord.bytesProcessed;
         } else if (stepRecord.stepKind == PipelineOperationKind.purge) {
@@ -607,6 +683,88 @@ class DefaultOperationPipeline implements OperationPipeline {
         );
         continue;
       }
+
+      // Safe-boundary pause check (OPS-02).
+      if (control?.waitIfPaused != null) {
+        await control!.waitIfPaused!();
+      }
+
+      // Safe-boundary cancellation check (OPS-02).
+      if (control?.isCancellationRequested?.call() ?? false) {
+        cancelledAtBoundary = true;
+        for (var j = i; j < steps.length; j++) {
+          final remaining = steps[j];
+          if (remaining.status == OperationStepStatus.committed) {
+            continue;
+          }
+          final skippedRecord = remaining.copyWith(
+            status: OperationStepStatus.skipped,
+            failureCode: OperationFailureCode.cancelled.name,
+            errorMessage: 'Cancelled at safe boundary.',
+            updatedAtUtc: _clock().toUtc(),
+          );
+          await journalRepository.updateStep(skippedRecord);
+          skippedCount++;
+          outcomes.add(
+            OperationStepOutcome(
+              stepIndex: remaining.stepIndex,
+              sourcePath: remaining.sourcePath,
+              status: OperationStepStatus.skipped,
+              failureCode: OperationFailureCode.cancelled,
+              errorMessage: 'Cancelled at safe boundary.',
+            ),
+          );
+        }
+        break;
+      }
+
+      // Mid-operation drive disconnect check (SAF-10).
+      final srcOnline = await fileSystem.isVolumeAvailable(
+        stepPlan.sourcePath,
+        expectedDeviceId: stepRecord.expectedDeviceId,
+      );
+      if (!srcOnline) {
+        disconnectedMidOp = true;
+        topLevelError =
+            'Drive disconnected mid-operation. Remaining steps were stopped safely.';
+        for (var j = i; j < steps.length; j++) {
+          final remaining = steps[j];
+          if (remaining.status == OperationStepStatus.committed) {
+            continue;
+          }
+          final failedRecord = remaining.copyWith(
+            status: OperationStepStatus.failed,
+            failureCode: OperationFailureCode.volumeDisconnected.name,
+            errorMessage: topLevelError,
+            updatedAtUtc: _clock().toUtc(),
+          );
+          await journalRepository.updateStep(failedRecord);
+          failedCount++;
+          outcomes.add(
+            OperationStepOutcome(
+              stepIndex: remaining.stepIndex,
+              sourcePath: remaining.sourcePath,
+              status: OperationStepStatus.failed,
+              failureCode: OperationFailureCode.volumeDisconnected,
+              errorMessage: topLevelError,
+            ),
+          );
+        }
+        break;
+      }
+
+      emitProgress(
+        OperationLifecycleState.running,
+        completed: completedCount,
+        failed: failedCount,
+        skipped: skippedCount,
+        bytesProcessed: bytesProcessed,
+        heldBytes: heldBytes,
+        reclaimedBytes: reclaimedBytes,
+        currentSourcePath: stepPlan.sourcePath,
+        currentDestinationPath: stepPlan.destinationPath,
+        message: 'Processing ${i + 1} of ${steps.length}...',
+      );
 
       await journalFaultHook?.call(
         OperationJournalBoundary.beforeStepExecute,
@@ -638,7 +796,8 @@ class DefaultOperationPipeline implements OperationPipeline {
               explicitUserApproval: approval.userApproved,
               syncFolderAcknowledged: approval.acknowledgeSyncFolders,
             ),
-            expectedIdentity: stepRecord.expectedIdentity,
+            expectedIdentity:
+                stepPlan.expectedIdentity ?? stepRecord.expectedIdentity,
           ),
         );
       } on SafetyPolicyException catch (error) {
@@ -681,6 +840,7 @@ class DefaultOperationPipeline implements OperationPipeline {
         stepRecord = outcome.updatedStep;
         if (stepRecord.status == OperationStepStatus.committed) {
           completedCount++;
+          bytesProcessed += stepRecord.bytesProcessed;
           if (stepRecord.stepKind == PipelineOperationKind.trash) {
             heldBytes += stepRecord.bytesProcessed;
           } else if (stepRecord.stepKind == PipelineOperationKind.purge) {
@@ -726,15 +886,49 @@ class DefaultOperationPipeline implements OperationPipeline {
             errorMessage: error.message,
           ),
         );
+        if (error.code == OperationFailureCode.volumeDisconnected) {
+          disconnectedMidOp = true;
+          topLevelError =
+              'Drive disconnected mid-operation. Remaining steps were stopped safely.';
+          for (var j = i + 1; j < steps.length; j++) {
+            final remaining = steps[j];
+            if (remaining.status == OperationStepStatus.committed) {
+              continue;
+            }
+            final failedRecord = remaining.copyWith(
+              status: OperationStepStatus.failed,
+              failureCode: OperationFailureCode.volumeDisconnected.name,
+              errorMessage: topLevelError,
+              updatedAtUtc: _clock().toUtc(),
+            );
+            await journalRepository.updateStep(failedRecord);
+            failedCount++;
+            outcomes.add(
+              OperationStepOutcome(
+                stepIndex: remaining.stepIndex,
+                sourcePath: remaining.sourcePath,
+                status: OperationStepStatus.failed,
+                failureCode: OperationFailureCode.volumeDisconnected,
+                errorMessage: topLevelError,
+              ),
+            );
+          }
+          break;
+        }
       }
     }
 
-    final finalStatus = _computeFinalStatus(
-      total: steps.length,
-      completed: completedCount,
-      failed: failedCount,
-      skipped: skippedCount,
-    );
+    final OperationJournalStatus finalStatus;
+    if (cancelledAtBoundary) {
+      finalStatus = OperationJournalStatus.cancelled;
+    } else {
+      finalStatus = _computeFinalStatus(
+        total: steps.length,
+        completed: completedCount,
+        failed: failedCount,
+        skipped: skippedCount,
+      );
+    }
 
     final finishedAt = _clock().toUtc();
     journal = journal.copyWith(
@@ -744,6 +938,10 @@ class DefaultOperationPipeline implements OperationPipeline {
       skippedSteps: skippedCount,
       heldInRecoveryBytes: heldBytes,
       actuallyReclaimedBytes: reclaimedBytes,
+      errorMessage: topLevelError ??
+          (disconnectedMidOp
+              ? 'Drive disconnected mid-operation.'
+              : null),
       updatedAtUtc: finishedAt,
       completedAtUtc: finishedAt,
     );
@@ -752,6 +950,31 @@ class DefaultOperationPipeline implements OperationPipeline {
       OperationJournalBoundary.afterMarkCompleted,
       journal.id,
       null,
+    );
+
+    final terminalLifecycle = switch (finalStatus) {
+      OperationJournalStatus.completed => OperationLifecycleState.completed,
+      OperationJournalStatus.partiallyCompleted =>
+        OperationLifecycleState.partiallyCompleted,
+      OperationJournalStatus.cancelled => OperationLifecycleState.cancelled,
+      _ => OperationLifecycleState.failed,
+    };
+    emitProgress(
+      terminalLifecycle,
+      completed: completedCount,
+      failed: failedCount,
+      skipped: skippedCount,
+      bytesProcessed: bytesProcessed,
+      heldBytes: heldBytes,
+      reclaimedBytes: reclaimedBytes,
+      message: topLevelError ??
+          (cancelledAtBoundary
+              ? 'Cancelled safely ($completedCount completed, $skippedCount skipped).'
+              : '${journal.kind.label} finished.'),
+      failureCode: disconnectedMidOp
+          ? OperationFailureCode.volumeDisconnected
+          : null,
+      errorMessage: topLevelError,
     );
 
     return OperationExecutionResult(
@@ -768,6 +991,7 @@ class DefaultOperationPipeline implements OperationPipeline {
       heldInRecoveryBytes: heldBytes,
       actuallyReclaimedBytes: reclaimedBytes,
       indexUpdated: indexUpdatedAny,
+      errorMessage: topLevelError,
     );
   }
 
@@ -783,7 +1007,8 @@ class DefaultOperationPipeline implements OperationPipeline {
     final now = _clock().toUtc();
 
     if (stepPlan.kind == PipelineOperationKind.purge) {
-      final sizeBytes = stepPlan.sizeBytes;
+      final sizeBytes =
+          (stepPlan.extraUndoData?['sizeBytes'] as int?) ?? stepPlan.sizeBytes;
       await fileSystem.deleteEntity(stepPlan.sourcePath);
       if (stepPlan.trashIndexId != null) {
         await trashIndexRepository.deleteById(stepPlan.trashIndexId!);
@@ -795,8 +1020,11 @@ class DefaultOperationPipeline implements OperationPipeline {
           undoData: jsonEncode(<String, Object?>{
             'operationId': journal.id,
             'stepIndex': stepPlan.stepIndex,
+            'trashIndexId': stepPlan.trashIndexId,
+            'sizeBytes': sizeBytes,
             'bytesReclaimed': sizeBytes,
             'reversible': false,
+            ...?stepPlan.extraUndoData,
           }),
           createdAt: now,
         ),
@@ -890,84 +1118,119 @@ class DefaultOperationPipeline implements OperationPipeline {
       stepIndex: stepPlan.stepIndex,
     );
 
-    final transfer = await fileSystem.moveEntity(
-      sourcePath: stepPlan.sourcePath,
-      destinationPath: destinationPath,
-      stagingPath: stagingPath,
-      forceCrossDevice: forceCrossDevice || stepPlan.isCrossDevice,
-      onStagingStarted: (path) async {
-        current = current.copyWith(
-          stagingPath: path,
-          status: OperationStepStatus.staging,
-          updatedAtUtc: _clock().toUtc(),
-        );
-        await journalRepository.updateStep(current);
-        await journalFaultHook?.call(
-          OperationJournalBoundary.afterStepStaging,
-          journal.id,
-          stepPlan.stepIndex,
-        );
-      },
-      onCopyVerified: (sha256) async {
-        current = current.copyWith(
-          verifiedSha256: sha256,
-          status: OperationStepStatus.copiedVerified,
-          updatedAtUtc: _clock().toUtc(),
-        );
-        await journalRepository.updateStep(current);
-        await journalFaultHook?.call(
-          OperationJournalBoundary.afterStepCopiedVerified,
-          journal.id,
-          stepPlan.stepIndex,
-        );
-      },
-    );
+    final actionType =
+        stepPlan.actionType ??
+        switch (stepPlan.kind) {
+          PipelineOperationKind.move => 'move_file',
+          PipelineOperationKind.rename => 'rename_file',
+          PipelineOperationKind.trash => 'trash',
+          PipelineOperationKind.restore => 'restore',
+          PipelineOperationKind.purge => 'purge',
+          PipelineOperationKind.packageMaintenance => 'package_maintenance',
+        };
 
-    // Stage 9: Record in action_log and trash_index.
-    var trashIndexId = stepPlan.trashIndexId;
-    if (stepPlan.kind == PipelineOperationKind.trash) {
-      final retentionDays = stepPlan.retentionDays ?? defaultRetentionDays;
-      final trashRow = await trashIndexRepository.insert(
-        TrashIndexEntry(
-          originalPath: stepPlan.sourcePath,
-          holdingPath: destinationPath,
-          sizeBytes: transfer.bytesTransferred,
-          deletedAt: now,
-          expiresAt: now.add(Duration(days: retentionDays)),
-        ),
-      );
-      trashIndexId = trashRow.id;
-    } else if (stepPlan.kind == PipelineOperationKind.restore &&
-        trashIndexId != null) {
-      await trashIndexRepository.markRestored(trashIndexId, restoredAt: now);
-    }
-
-    final actionType = switch (stepPlan.kind) {
-      PipelineOperationKind.move => 'move_file',
-      PipelineOperationKind.rename => 'rename_file',
-      PipelineOperationKind.trash => 'trash',
-      PipelineOperationKind.restore => 'restore',
-      PipelineOperationKind.purge => 'purge',
-      PipelineOperationKind.packageMaintenance => 'package_maintenance',
-    };
-
-    final logEntry = await actionLogRepository.insert(
+    final pendingLog = await actionLogRepository.insert(
       ActionLogEntry(
         actionType: actionType,
         targetPath: stepPlan.sourcePath,
         destinationPath: destinationPath,
+        status: ActionLogStatus.pending,
         undoData: jsonEncode(<String, Object?>{
           'operationId': journal.id,
           'stepIndex': stepPlan.stepIndex,
           'originalPath': stepPlan.sourcePath,
           'destinationPath': destinationPath,
-          'sizeBytes': transfer.bytesTransferred,
-          'trashIndexId': trashIndexId,
-          'verifiedSha256': transfer.verifiedSha256,
+          'sizeBytes': stepPlan.sizeBytes,
+          'trashIndexId': stepPlan.trashIndexId,
+          ...?stepPlan.extraUndoData,
         }),
         createdAt: now,
       ),
     );
+    final logId = pendingLog.id;
+
+    final OperationTransferResult transfer;
+    try {
+      transfer = await fileSystem.moveEntity(
+        sourcePath: stepPlan.sourcePath,
+        destinationPath: destinationPath,
+        stagingPath: stagingPath,
+        forceCrossDevice: forceCrossDevice || stepPlan.isCrossDevice,
+        onStagingStarted: (path) async {
+          current = current.copyWith(
+            stagingPath: path,
+            status: OperationStepStatus.staging,
+            updatedAtUtc: _clock().toUtc(),
+          );
+          await journalRepository.updateStep(current);
+          await journalFaultHook?.call(
+            OperationJournalBoundary.afterStepStaging,
+            journal.id,
+            stepPlan.stepIndex,
+          );
+        },
+        onCopyVerified: (sha256) async {
+          current = current.copyWith(
+            verifiedSha256: sha256,
+            status: OperationStepStatus.copiedVerified,
+            updatedAtUtc: _clock().toUtc(),
+          );
+          await journalRepository.updateStep(current);
+          await journalFaultHook?.call(
+            OperationJournalBoundary.afterStepCopiedVerified,
+            journal.id,
+            stepPlan.stepIndex,
+          );
+        },
+      );
+    } catch (_) {
+      if (logId != null) {
+        await actionLogRepository.updateStatus(logId, ActionLogStatus.failed);
+      }
+      rethrow;
+    }
+
+    // Stage 9: Record in trash_index and finalize action_log.
+    var trashIndexId = stepPlan.trashIndexId;
+    try {
+      if (stepPlan.kind == PipelineOperationKind.trash) {
+        final retentionDays = stepPlan.retentionDays ?? defaultRetentionDays;
+        final trashRow = await trashIndexRepository.insert(
+          TrashIndexEntry(
+            originalPath: stepPlan.sourcePath,
+            holdingPath: destinationPath,
+            sizeBytes: transfer.bytesTransferred,
+            deletedAt: now,
+            expiresAt: now.add(Duration(days: retentionDays)),
+            actionLogId: logId,
+          ),
+        );
+        trashIndexId = trashRow.id;
+      } else if (stepPlan.kind == PipelineOperationKind.restore &&
+          trashIndexId != null) {
+        await trashIndexRepository.markRestored(trashIndexId, restoredAt: now);
+      }
+    } catch (_) {
+      // Roll back the file move if DB persistence fails.
+      try {
+        await fileSystem.moveEntity(
+          sourcePath: destinationPath,
+          destinationPath: stepPlan.sourcePath,
+          stagingPath: '${stepPlan.sourcePath}.rollback.${journal.id}',
+          forceCrossDevice: forceCrossDevice || stepPlan.isCrossDevice,
+        );
+      } catch (_) {
+        // Best-effort rollback; original DB error takes precedence.
+      }
+      if (logId != null) {
+        await actionLogRepository.updateStatus(logId, ActionLogStatus.failed);
+      }
+      rethrow;
+    }
+
+    if (logId != null) {
+      await actionLogRepository.updateStatus(logId, ActionLogStatus.applied);
+    }
 
     await journalFaultHook?.call(
       OperationJournalBoundary.beforeStepCommit,
@@ -982,7 +1245,7 @@ class DefaultOperationPipeline implements OperationPipeline {
       bytesProcessed: transfer.bytesTransferred,
       isCrossDevice: transfer.usedCrossDeviceCopy,
       status: OperationStepStatus.committed,
-      actionLogId: logEntry.id,
+      actionLogId: logId,
       trashIndexId: trashIndexId,
       updatedAtUtc: _clock().toUtc(),
     );
@@ -1002,7 +1265,7 @@ class DefaultOperationPipeline implements OperationPipeline {
         destinationPath: destinationPath,
         status: OperationStepStatus.committed,
         bytesProcessed: transfer.bytesTransferred,
-        actionLogId: logEntry.id,
+        actionLogId: logId,
         trashIndexId: trashIndexId,
         verifiedSha256: transfer.verifiedSha256,
       ),
@@ -1285,8 +1548,9 @@ class DefaultOperationPipeline implements OperationPipeline {
 
   @override
   Future<OperationExecutionResult> resumeInterruptedOperation(
-    String operationId,
-  ) async {
+    String operationId, {
+    OperationExecutionControl? control,
+  }) async {
     final journal = await journalRepository.getJournal(operationId);
     if (journal == null) {
       throw OperationIoException(
@@ -1330,6 +1594,7 @@ class DefaultOperationPipeline implements OperationPipeline {
         userApproved: journal.approvalGranted,
         summary: journal.approvalSummary,
       ),
+      control: control,
     );
   }
 
