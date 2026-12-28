@@ -754,3 +754,17 @@ lib/
   - `flutter analyze --no-pub`: 0 issues.
   - `flutter test -j 2 --no-pub`: all 313 tests passing.
 - **Next:** Prompt 6 (enumeration core).
+
+## V3 Entry 6 — 2026-12-28 (Bounded Parallel Directory Enumeration Core)
+
+- **Status:** Implemented the V3 directory enumeration core (`SCN-03` to `SCN-06`, `SCN-19`, `SCN-20`, `SCN-23`, `SCN-26`) on `v3/develop`:
+  - **Contracts & Models ([`lib/core/scanner/directory_enumerator.dart`](../lib/core/scanner/directory_enumerator.dart), [`lib/core/scanner/enumeration_models.dart`](../lib/core/scanner/enumeration_models.dart)):** Pure-Dart `DirectoryEnumerator` / `DirectoryEnumerationSession` interfaces, staged `EnumerationMetadataStage` (`discoveryOnly` vs `basicMetadata`), `StorageMediaClass`, `ScanPerformanceProfile`, `SkippedLocationReason`, `EnumerationCoverageStatus`, and bounded `EnumerationBatch` / `EnumerationProgress` / `EnumerationResult`.
+  - **Linux Storage & Mount Inspector ([`lib/core/scanner/linux_storage_inspector.dart`](../lib/core/scanner/linux_storage_inspector.dart)):** Pure-Dart `/proc/self/mountinfo` and `/sys/dev/block` reader (zero shell processes) for virtual filesystem detection (`proc`, `sysfs`, `devtmpfs`, `devpts`, `cgroup*`, `fuse.gvfsd-fuse`, etc.) and `AdaptiveConcurrencyPolicy` (`1` for HDD, `2` for external, up to `4` for SSD, up to `6–8` for NVMe).
+  - **Reusable-Buffer POSIX `lstat` ([`lib/core/scanner/posix_lstat.dart`](../lib/core/scanner/posix_lstat.dart)):** `dart:ffi` `lstat` on Linux `x86_64` with per-worker pre-allocated native buffers (zero per-file `FileStat`/`DateTime` heap allocations) collecting `st_dev`, `st_ino`, `st_nlink`, `st_mode`, `st_size`, `st_blocks`, and `st_mtime` in one syscall, with pure `dart:io` fallback.
+  - **Bounded Parallel Enumerator ([`lib/core/scanner/parallel_directory_enumerator.dart`](../lib/core/scanner/parallel_directory_enumerator.dart)):** Coordinator + bounded worker isolate pool running off the UI isolate, enforcing `ProtectedLocationChecker`, virtual mount skipping, `followLinks: false` + `(st_dev, st_ino)` directory deduplication, `st_dev` mount-boundary guard, hard-link-aware physical byte deduplication, cooperative pause/resume/cancel, and accurate skipped/error/coverage reporting.
+  - **Ground-Truth Tests & Release Benchmarks ([`test/core/scanner/parallel_directory_enumerator_test.dart`](../test/core/scanner/parallel_directory_enumerator_test.dart), [`benchmarks/enumeration_benchmark.dart`](../benchmarks/enumeration_benchmark.dart), [`docs/V3_ENUMERATION_BENCHMARK.md`](V3_ENUMERATION_BENCHMARK.md)):** Verified exact fixture ground truth at 10K, 100K, and 1M (`correctnessVerified: true` on all runs). 1M release-mode medians: Discovery-only **5.79 s** (4.49× faster than V2), Basic Metadata **8.53 s** (4.00× faster than V2), Peak `VmHWM` **225.15 MiB**.
+  - **Updated [`docs/V3_PROGRESS.md`](V3_PROGRESS.md):** Checked off `Optimise directory enumeration and metadata collection`.
+- **Verification:**
+  - `flutter analyze --no-pub`: 0 issues.
+  - `flutter test -j 2 --no-pub`: all 323 tests passing (including 10 new scanner & ground-truth tests).
+- **Next:** Prompt 7 (batched writer).

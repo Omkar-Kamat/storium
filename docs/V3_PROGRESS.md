@@ -15,7 +15,7 @@ Copied from [V3_ROADMAP.md](V3_ROADMAP.md). All checkboxes start unchecked and m
 ## Phase 1 — Scanner 3.0 and shared index (4 weeks)
 
 - [x] Implement unified persistent index, volume identities and directory aggregates.
-- [ ] Optimise directory enumeration and metadata collection.
+- [x] Optimise directory enumeration and metadata collection.
 - [ ] Implement batched database writing and incremental aggregate updates.
 - [ ] Implement incremental scanning and watcher reconciliation.
 - [ ] Add checkpoints, resource profiles and background scheduling.
