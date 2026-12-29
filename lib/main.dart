@@ -32,6 +32,8 @@ import 'package:storage_keeper/core/services/settings_service.dart';
 import 'package:storage_keeper/core/services/workspace_preferences_service.dart';
 import 'package:storage_keeper/features/activity/data/local_activity_service.dart';
 import 'package:storage_keeper/features/activity/ui/activity_controller.dart';
+import 'package:storage_keeper/features/applications/data/local_application_service.dart';
+import 'package:storage_keeper/features/applications/ui/applications_controller.dart';
 import 'package:storage_keeper/features/auto_care/data/local_auto_care_service.dart';
 import 'package:storage_keeper/features/auto_care/ui/auto_care_controller.dart';
 import 'package:storage_keeper/features/automation/data/headless_cli_parser.dart';
@@ -63,6 +65,7 @@ import 'package:storage_keeper/features/developer/ui/developer_cache_controller.
 import 'package:storage_keeper/features/developer/ui/developer_controller.dart';
 import 'package:storage_keeper/features/external_drives/data/linux_external_drive_service.dart';
 import 'package:storage_keeper/features/external_drives/ui/external_drives_controller.dart';
+import 'package:storage_keeper/features/fast_navigation/data/installed_apps_catalog.dart';
 import 'package:storage_keeper/features/fast_navigation/data/local_fast_navigation_service.dart';
 import 'package:storage_keeper/features/file_inbox/data/local_file_inbox_service.dart';
 import 'package:storage_keeper/features/file_inbox/data/local_inbox_batch_service.dart';
@@ -290,6 +293,19 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
     service: updateService,
     notificationService: notificationService,
     adminSessionService: adminSessionService,
+  );
+  final applicationService = LocalApplicationService(
+    settingsService: settingsService,
+    adminSessionService: adminSessionService,
+    unifiedIndexRepository: unifiedIndexRepository,
+    safeTrashService: safeTrashService,
+    actionLogRepository: actionLogRepository,
+    safetyPolicy: safetyPolicy,
+  );
+  final applicationsController = ApplicationsController(
+    service: applicationService,
+    adminSessionService: adminSessionService,
+    onRebootDetected: () => unawaited(updatesController.checkNow()),
   );
 
   final developerService = LocalDeveloperRepoService(
@@ -629,11 +645,17 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
   final fastNavigationService = LocalFastNavigationService(
     scanCacheRepository: scanCacheRepository,
     unifiedIndexRepository: unifiedIndexRepository,
+    indexVolumeRepository: indexVolumeRepository,
     favouriteFoldersRepository: favouriteFoldersRepository,
+    protectedLocationsRepository: protectedLocationsRepository,
+    settingsService: settingsService,
     attentionFeedEngine: attentionFeedEngine,
     recommendationsLoader: () async => homeController.feedItems.isNotEmpty
         ? homeController.feedItems
         : await attentionFeedEngine.getActiveFeed(),
+    developerRepoService: developerService,
+    projectsLoader: () async => developerController.allRepositories,
+    installedAppsCatalog: LinuxInstalledAppsCatalog(),
   );
 
   final operationJournalService = SettingsOperationJournalService(
@@ -666,6 +688,7 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
       autoCareController: autoCareController,
       automationController: automationController,
       updatesController: updatesController,
+      applicationsController: applicationsController,
       activityController: activityController,
       developerController: developerController,
       developerCacheController: developerCacheController,

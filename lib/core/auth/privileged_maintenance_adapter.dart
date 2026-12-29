@@ -437,6 +437,27 @@ class PkexecFallbackAdapter {
           ],
           true,
         );
+      case PrivilegedOperationId.aptRemove:
+        final raw = (request.payload['packages'] as List<Object?>? ?? const [])
+            .whereType<String>()
+            .toList(growable: false);
+        final pkgs = UpdateCommandValidator.validateAptPackages(raw);
+        if (pkgs.isEmpty) {
+          throw const FormatException('No APT packages specified.');
+        }
+        return (
+          'pkexec',
+          <String>[
+            'env',
+            'DEBIAN_FRONTEND=noninteractive',
+            'apt-get',
+            'remove',
+            '-y',
+            '--',
+            ...pkgs,
+          ],
+          true,
+        );
       case PrivilegedOperationId.snapRefresh:
         final raw = (request.payload['snaps'] as List<Object?>? ?? const [])
             .whereType<String>()
@@ -448,6 +469,19 @@ class PkexecFallbackAdapter {
         return (
           'pkexec',
           <String>['snap', 'refresh', '--', ...snaps],
+          true,
+        );
+      case PrivilegedOperationId.snapRemove:
+        final raw = (request.payload['snaps'] as List<Object?>? ?? const [])
+            .whereType<String>()
+            .toList(growable: false);
+        final snaps = UpdateCommandValidator.validateSnapNames(raw);
+        if (snaps.isEmpty) {
+          throw const FormatException('No Snap packages specified.');
+        }
+        return (
+          'pkexec',
+          <String>['snap', 'remove', '--', ...snaps],
           true,
         );
       case PrivilegedOperationId.snapRemoveRevision:
@@ -482,6 +516,19 @@ class PkexecFallbackAdapter {
         return (
           'pkexec',
           <String>['flatpak', 'update', '--system', '-y', '--noninteractive', '--', ...ids],
+          true,
+        );
+      case PrivilegedOperationId.flatpakUninstall:
+        final raw = (request.payload['packages'] as List<Object?>? ?? const [])
+            .whereType<String>()
+            .toList(growable: false);
+        final ids = UpdateCommandValidator.validateFlatpakIds(raw);
+        if (ids.isEmpty) {
+          throw const FormatException('No Flatpak IDs specified.');
+        }
+        return (
+          'pkexec',
+          <String>['flatpak', 'uninstall', '--system', '-y', '--noninteractive', '--', ...ids],
           true,
         );
       case PrivilegedOperationId.flatpakUninstallUnused:

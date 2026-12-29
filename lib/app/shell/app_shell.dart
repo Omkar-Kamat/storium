@@ -19,6 +19,7 @@ import 'package:storage_keeper/core/widgets/widgets.dart';
 import 'package:storage_keeper/features/activity/domain/activity_models.dart';
 import 'package:storage_keeper/features/activity/ui/activity_controller.dart';
 import 'package:storage_keeper/features/activity/ui/activity_page.dart';
+import 'package:storage_keeper/features/applications/ui/applications_controller.dart';
 import 'package:storage_keeper/features/auto_care/ui/auto_care_controller.dart';
 import 'package:storage_keeper/features/automation/ui/automation_controller.dart';
 import 'package:storage_keeper/features/bulk_rename/domain/bulk_rename_service.dart';
@@ -54,6 +55,7 @@ import 'package:storage_keeper/features/storage/ui/smart_cleanup_controller.dart
 import 'package:storage_keeper/features/storage/ui/storage_explorer_controller.dart';
 import 'package:storage_keeper/features/storage/ui/storage_explorer_page.dart';
 import 'package:storage_keeper/features/storage/ui/storage_timeline_controller.dart';
+import 'package:storage_keeper/features/updates/ui/maintain_page.dart';
 import 'package:storage_keeper/features/updates/ui/updates_controller.dart';
 import 'package:storage_keeper/features/updates/ui/updates_page.dart';
 
@@ -78,6 +80,7 @@ class AppShell extends StatefulWidget {
     this.autoCareController,
     this.automationController,
     this.updatesController,
+    this.applicationsController,
     this.activityController,
     this.developerController,
     this.developerCacheController,
@@ -148,6 +151,9 @@ class AppShell extends StatefulWidget {
 
   /// Optional controller managing read-only update checks in [UpdatesPage].
   final UpdatesController? updatesController;
+
+  /// Optional controller managing installed application inventory and removal.
+  final ApplicationsController? applicationsController;
 
   /// Optional controller managing read-only Git repository discovery.
   final DeveloperController? developerController;
@@ -509,10 +515,10 @@ class _AppShellState extends State<AppShell> {
               smartSessionService: widget.smartSessionService,
               bulkRenameService: widget.bulkRenameService,
             ),
-      V2Destination.maintain => UpdatesPage(
+      V2Destination.maintain => MaintainPage(
         key: const ValueKey(V2Destination.maintain),
-        controller: widget.updatesController,
-        isMaintainMode: true,
+        updatesController: widget.updatesController,
+        applicationsController: widget.applicationsController,
       ),
       V2Destination.activity => ActivityPage(
         key: const ValueKey(V2Destination.activity),
@@ -629,6 +635,18 @@ class _AppShellState extends State<AppShell> {
         if (item.path != null && widget.storageExplorerController != null) {
           await widget.storageExplorerController!.navigateTo(item.path!);
         }
+      case FastNavigationCategory.project:
+        if (widget.developerController != null) {
+          _selectV2Destination(V2Destination.maintain);
+        } else {
+          _pendingStorageViewMode = StorageViewMode.explorer;
+          _selectV2Destination(V2Destination.storage);
+          if (item.path != null && widget.storageExplorerController != null) {
+            await widget.storageExplorerController!.navigateTo(item.path!);
+          }
+        }
+      case FastNavigationCategory.app:
+        _selectV2Destination(V2Destination.maintain);
       case FastNavigationCategory.file:
         _pendingStorageViewMode = StorageViewMode.explorer;
         _selectV2Destination(V2Destination.storage);

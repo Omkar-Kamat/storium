@@ -12,6 +12,7 @@ import 'package:storage_keeper/core/services/window_geometry_bridge.dart';
 import 'package:storage_keeper/core/services/workspace_preferences_service.dart';
 import 'package:storage_keeper/core/theme/app_theme.dart';
 import 'package:storage_keeper/features/activity/ui/activity_controller.dart';
+import 'package:storage_keeper/features/applications/ui/applications_controller.dart';
 import 'package:storage_keeper/features/auto_care/ui/auto_care_controller.dart';
 import 'package:storage_keeper/features/automation/ui/automation_controller.dart';
 import 'package:storage_keeper/features/bulk_rename/domain/bulk_rename_service.dart';
@@ -55,6 +56,7 @@ class StorageKeeperApp extends StatelessWidget {
     this.autoCareController,
     this.automationController,
     this.updatesController,
+    this.applicationsController,
     this.activityController,
     this.developerController,
     this.developerCacheController,
@@ -127,6 +129,9 @@ class StorageKeeperApp extends StatelessWidget {
   /// Optional controller wired to the Updates screen.
   final UpdatesController? updatesController;
 
+  /// Optional controller wired to the Applications area in Maintain.
+  final ApplicationsController? applicationsController;
+
   /// Optional controller wired to the Activity screen.
   final ActivityController? activityController;
 
@@ -198,6 +203,7 @@ class StorageKeeperApp extends StatelessWidget {
         autoCareController: autoCareController,
         automationController: automationController,
         updatesController: updatesController,
+        applicationsController: applicationsController,
         activityController: activityController,
         developerController: developerController,
         developerCacheController: developerCacheController,

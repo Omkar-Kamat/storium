@@ -65,9 +65,12 @@ ALLOWED_OPERATIONS = frozenset(
         "apt.upgrade",
         "apt.autoremove",
         "apt.clean",
+        "apt.remove",
         "snap.refresh",
+        "snap.remove",
         "snap.remove_revision",
         "flatpak.update",
+        "flatpak.uninstall",
         "flatpak.uninstall_unused",
         "logs.prune_rotated",
         "crash.prune_reports",
@@ -659,9 +662,15 @@ class MaintenanceService:
             return ["/usr/bin/apt-get", "autoremove", "--purge", "-y"]
         if operation_id == "apt.clean":
             return ["/usr/bin/apt-get", "clean"]
+        if operation_id == "apt.remove":
+            pkgs = validate_apt_packages(payload.get("packages"))
+            return ["/usr/bin/apt-get", "remove", "-y", "--", *pkgs]
         if operation_id == "snap.refresh":
             snaps = validate_snap_names(payload.get("snaps"))
             return ["/usr/bin/snap", "refresh", "--", *snaps]
+        if operation_id == "snap.remove":
+            snaps = validate_snap_names(payload.get("snaps"))
+            return ["/usr/bin/snap", "remove", "--", *snaps]
         if operation_id == "snap.remove_revision":
             targets = validate_snap_revisions(payload.get("targets"))
             # Verify each target is disabled before removing.
@@ -681,6 +690,17 @@ class MaintenanceService:
             return [
                 "/usr/bin/flatpak",
                 "update",
+                "--system",
+                "-y",
+                "--noninteractive",
+                "--",
+                *ids,
+            ]
+        if operation_id == "flatpak.uninstall":
+            ids = validate_flatpak_ids(payload.get("packages"))
+            return [
+                "/usr/bin/flatpak",
+                "uninstall",
                 "--system",
                 "-y",
                 "--noninteractive",

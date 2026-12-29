@@ -104,14 +104,23 @@ enum PrivilegedOperationId {
   /// `apt-get clean`
   aptClean('apt.clean'),
 
+  /// `apt-get remove -y -- <packages>`
+  aptRemove('apt.remove'),
+
   /// `snap refresh -- <snaps>`
   snapRefresh('snap.refresh'),
+
+  /// `snap remove -- <snaps>`
+  snapRemove('snap.remove'),
 
   /// `snap remove <name> --revision=<rev>` (disabled revisions only)
   snapRemoveRevision('snap.remove_revision'),
 
   /// `flatpak update --system -y --noninteractive -- <packages>`
   flatpakUpdate('flatpak.update'),
+
+  /// `flatpak uninstall --system -y --noninteractive -- <packages>`
+  flatpakUninstall('flatpak.uninstall'),
 
   /// `flatpak uninstall --system --unused -y --noninteractive`
   flatpakUninstallUnused('flatpak.uninstall_unused'),

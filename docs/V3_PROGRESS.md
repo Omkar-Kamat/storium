@@ -62,15 +62,15 @@ Copied from [V3_ROADMAP.md](V3_ROADMAP.md). All checkboxes start unchecked and m
 - [x] Unify swipe, grid and filmstrip review.
 - [x] Implement Bulk Rename (collisions, cycles, preview, undo).
 - [x] Implement Universal Quick Look (safe, lazy, existing formats).
-- [ ] Implement advanced search and deterministic natural-language filters.
+- [x] Implement advanced search and deterministic natural-language filters.
 - [ ] Integrate all organisation actions with operation engine.
 
 **Exit gate:** Search, preview, review, rename and organise work through consistent, safe workflows with resumability and supported batch undo.
 
 ## Phase 6 — Maintenance and external drives (3 weeks)
 
-- [ ] Application inventory, removal preview and maintenance improvements.
-- [ ] Integrate administrator session into supported maintenance workflows.
+- [x] Application inventory, removal preview and maintenance improvements.
+- [x] Integrate administrator session into supported maintenance workflows.
 - [ ] Upgrade Project Hibernation and implement Wake Project.
 - [ ] Consolidate Auto Care and legacy automation.
 - [ ] Persistent external-drive profiles and offline catalogue.

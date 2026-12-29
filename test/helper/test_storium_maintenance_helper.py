@@ -355,6 +355,55 @@ class MaintenanceHelperTests(unittest.TestCase):
                     payload_json=json.dumps({"packages": [bad_id]}),
                 )
 
+    def test_app_removal_operations_validated(self) -> None:
+        sid, _ = self.svc.open_session(
+            sender=":1.10",
+            mode="per_session",
+            inactivity_timeout_minutes=15,
+            allowed_operations=["apt.remove", "snap.remove", "flatpak.uninstall"],
+            plan_digest="remove-plan",
+            lock_on_screen_lock=True,
+        )
+        c1, _, _ = self.svc.execute_operation(
+            sender=":1.10",
+            session_id=sid,
+            operation_id="apt.remove",
+            payload_json=json.dumps({"packages": ["vlc"]}),
+        )
+        c2, _, _ = self.svc.execute_operation(
+            sender=":1.10",
+            session_id=sid,
+            operation_id="snap.remove",
+            payload_json=json.dumps({"snaps": ["firefox"]}),
+        )
+        c3, _, _ = self.svc.execute_operation(
+            sender=":1.10",
+            session_id=sid,
+            operation_id="flatpak.uninstall",
+            payload_json=json.dumps({"packages": ["org.gimp.GIMP"]}),
+        )
+        self.assertEqual((c1, c2, c3), (0, 0, 0))
+        self.assertIn(
+            ["/usr/bin/apt-get", "remove", "-y", "--", "vlc"],
+            self.calls,
+        )
+        self.assertIn(
+            ["/usr/bin/snap", "remove", "--", "firefox"],
+            self.calls,
+        )
+        self.assertIn(
+            [
+                "/usr/bin/flatpak",
+                "uninstall",
+                "--system",
+                "-y",
+                "--noninteractive",
+                "--",
+                "org.gimp.GIMP",
+            ],
+            self.calls,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
