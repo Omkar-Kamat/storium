@@ -989,3 +989,19 @@ lib/
   - `flutter test -j 2 --no-pub`: all 430 tests passing.
   - `flutter build linux --debug --no-pub`: built `build/linux/x64/debug/bundle/storage_keeper` cleanly.
 - **Next:** Prompt 21 (application-aware cleanup).
+
+## V3 Entry 20 — 2026-12-29 (Application-Aware Smart Cleanup)
+
+- **Status:** Upgraded Smart Cleanup (`CLN-01` to `CLN-10`) on `v3/develop` using the shared index, shared operation pipeline, and unified administrator session:
+  - **Application-Aware Cache & State Separation (`CLN-01`, `CLN-02`, `CLN-05`):** Added [`AppAwareCleanupCatalog`](../lib/features/storage/data/app_aware_cleanup_catalog.dart) and [`LinuxInstalledAppDetector`](../lib/features/storage/data/app_aware_cleanup_catalog.dart) to recognise supported application caches (browsers, VS Code/VSCodium, JetBrains, Flatpak, Snap, desktop thumbnails, dev caches) as `Regenerable`, separate important application state (profiles, bookmarks, logins, settings, Flatpak `data`/`config`) into `Protected`, and surface potentially abandoned app data in `Needs review` for manual review.
+  - **Installers, Incomplete Downloads, Temp Files & Native Package Artifacts (`CLN-03`, `CLN-04`, `CLN-10`):** Extended [`LocalSmartCleanupService`](../lib/features/storage/data/local_smart_cleanup_service.dart) and [`smart_cleanup_models.dart`](../lib/features/storage/domain/smart_cleanup_models.dart) to surface old installers, incomplete downloads (`.part`, `.crdownload`, `.download`, `.partial`, `.aria2`, `.opdownload`), and temporary files under `Installers & temp`, plus native package manager artifacts via `UpdateService.scanPostUpdateCleanup()` and `UpdateService.runPostUpdateCleanup()` (routed through `AdminSessionService` when administrator authorisation is required).
+  - **Active Process & File Protection (`CLN-06`):** Added [`ActiveRuntimeDetector`](../lib/features/storage/data/active_runtime_detector.dart) (`LinuxActiveRuntimeDetector`) inspecting `/proc` processes, active dev working directories, and app lock files (`SingletonLock`) so caches, build outputs, and files belonging to running apps or active dev processes are classified as `Protected` (`isProtectedByActiveProcess: true`).
+  - **Consequences, Deduplicated Plan & Measured Reclaimed Space (`CLN-07`, `CLN-08`, `CLN-09`):** Added `buildCleanupPlan` and `executeCleanupPlan` on [`SmartCleanupService`](../lib/features/storage/domain/smart_cleanup_service.dart) with path + parent-child subsumption deduplication, plain-language consequence/regeneration notes, explicit approval enforcement, shared [`OperationPipeline`](../lib/core/operations/operation_pipeline.dart) / [`OperationScheduler`](../lib/core/operations/operation_scheduler.dart) execution for recoverable items, and pre/post `DiskSpaceProvider` measurement separating `heldInRecoveryBytes` from `actuallyReclaimedBytes`.
+  - **Controller, View & Wiring ([`smart_cleanup_controller.dart`](../lib/features/storage/ui/smart_cleanup_controller.dart), [`smart_cleanup_view.dart`](../lib/features/storage/ui/smart_cleanup_view.dart), [`lib/main.dart`](../lib/main.dart)):** Unified preview/approval into `_CleanupPlanApprovalDialog` and added `_ExecutionResultBanner` reporting Recovery vs actual reclaimed disk space.
+  - **Tests:** Extended [`test/features/storage/local_smart_cleanup_service_test.dart`](../test/features/storage/local_smart_cleanup_service_test.dart) and [`test/features/storage/smart_cleanup_view_test.dart`](../test/features/storage/smart_cleanup_view_test.dart) covering `CLN-01` to `CLN-10`.
+  - **Updated [`docs/V3_PROGRESS.md`](V3_PROGRESS.md):** Checked off `Application-aware Smart Cleanup and deduplicated previews`.
+- **Verification:**
+  - `flutter analyze --no-pub`: 0 issues.
+  - `flutter test -j 2 --no-pub`: all 431 tests passing.
+  - `flutter build linux --debug --no-pub`: built `build/linux/x64/debug/bundle/storage_keeper` cleanly.
+- **Next:** Prompt 22 (duplicate engine).

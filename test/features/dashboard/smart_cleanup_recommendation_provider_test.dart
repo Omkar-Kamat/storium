@@ -20,6 +20,19 @@ class _FakeSmartCleanupService implements SmartCleanupService {
   }
 
   @override
+  SmartCleanupPlan buildCleanupPlan(List<SmartCleanupItem> items) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<SmartCleanupExecutionResult> executeCleanupPlan(
+    SmartCleanupPlan plan, {
+    required bool userApproved,
+  }) {
+    throw UnimplementedError();
+  }
+
+  @override
   Future<SmartCleanupMoveResult> moveToRecovery(List<SmartCleanupItem> items) {
     throw UnimplementedError();
   }

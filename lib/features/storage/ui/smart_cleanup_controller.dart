@@ -28,6 +28,7 @@ class SmartCleanupController extends ChangeNotifier {
   bool _isCleaning = false;
   String? _errorMessage;
   SmartCleanupMoveResult? _lastMoveResult;
+  SmartCleanupExecutionResult? _lastExecutionResult;
   final Set<String> _selectedPaths = <String>{};
   final Map<String, String> _keepPathByGroupId = <String, String>{};
   final Map<String, Uint8List?> _thumbnailCache = <String, Uint8List?>{};
@@ -63,6 +64,9 @@ class SmartCleanupController extends ChangeNotifier {
 
   /// Result of the most recent move to Recovery (for Undo).
   SmartCleanupMoveResult? get lastMoveResult => _lastMoveResult;
+
+  /// Result of the most recent deduplicated cleanup plan execution (`CLN-09`).
+  SmartCleanupExecutionResult? get lastExecutionResult => _lastExecutionResult;
 
   /// Currently selected item paths.
   Set<String> get selectedPaths => Set<String>.unmodifiable(_selectedPaths);
@@ -384,6 +388,85 @@ class SmartCleanupController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Builds one deduplicated cleanup plan for currently selected items (`CLN-08`).
+  SmartCleanupPlan? buildPlanForSelection() {
+    final items = selectedItems;
+    if (items.isEmpty) {
+      return null;
+    }
+    return service.buildCleanupPlan(items);
+  }
+
+  /// Builds one deduplicated cleanup plan for all regenerable items (`CLN-08`).
+  SmartCleanupPlan? buildPlanForRegenerable() {
+    final result = _scanResult;
+    if (result == null) {
+      return null;
+    }
+    final items = result.itemsForGroup(SmartCleanupGroup.regenerable);
+    if (items.isEmpty) {
+      return null;
+    }
+    return service.buildCleanupPlan(items);
+  }
+
+  /// Executes an approved [plan] and records measured space savings (`CLN-08`, `CLN-09`).
+  Future<SmartCleanupExecutionResult?> executeApprovedPlan(
+    SmartCleanupPlan plan,
+  ) async {
+    if (plan.isEmpty || _isCleaning) {
+      return null;
+    }
+    _isCleaning = true;
+    _errorMessage = null;
+    notifyListeners();
+
+    try {
+      final execResult = await service.executeCleanupPlan(
+        plan,
+        userApproved: true,
+      );
+      _lastExecutionResult = execResult;
+      if (execResult.movedPaths.isNotEmpty ||
+          execResult.trashEntryIds.isNotEmpty) {
+        _lastMoveResult = SmartCleanupMoveResult(
+          movedCount: execResult.movedCount,
+          movedBytes: execResult.heldInRecoveryBytes,
+          movedPaths: execResult.movedPaths,
+          trashEntryIds: execResult.trashEntryIds,
+          failedPaths: execResult.failedPaths,
+        );
+      }
+
+      final completedPaths = <String>{
+        ...execResult.movedPaths,
+        if (execResult.packageCleanupsCompleted > 0)
+          for (final entry in plan.packageArtifactEntries)
+            if (!execResult.failedPaths.contains(entry.item.path))
+              entry.item.path,
+      };
+      _removePathsFromCurrentScan(completedPaths);
+
+      if (execResult.adminAuthCancelled) {
+        _errorMessage =
+            'Administrator authentication was cancelled before package cleanup finished.';
+      } else if (execResult.failedPaths.isNotEmpty) {
+        _errorMessage =
+            '${execResult.failedPaths.length} item(s) could not be cleaned.';
+      } else if (execResult.errorMessage != null &&
+          execResult.errorMessage!.isNotEmpty) {
+        _errorMessage = execResult.errorMessage;
+      }
+      return execResult;
+    } catch (error) {
+      _errorMessage = 'Could not complete cleanup: $error';
+      return null;
+    } finally {
+      _isCleaning = false;
+      notifyListeners();
+    }
+  }
+
   /// Moves all [SmartCleanupGroup.regenerable] items to Recovery after preview.
   Future<SmartCleanupMoveResult?> cleanRegenerable() async {
     final result = _scanResult;
@@ -413,40 +496,7 @@ class SmartCleanupController extends ChangeNotifier {
       final moveResult = await service.moveToRecovery(items);
       _lastMoveResult = moveResult;
       final movedSet = moveResult.movedPaths.toSet();
-      _selectedPaths.removeAll(movedSet);
-      if (_scanResult != null) {
-        final remaining = _scanResult!.items
-            .where((item) => !movedSet.contains(item.path))
-            .toList(growable: false);
-        final remainingGroups = <DuplicateGroup>[];
-        for (final group in _scanResult!.duplicateGroups) {
-          final keptItems = group.items
-              .where((item) => !movedSet.contains(item.path))
-              .toList(growable: false);
-          if (keptItems.length >= 2) {
-            final keep = keptItems.any((i) => i.path == keepPathForGroup(group))
-                ? keepPathForGroup(group)
-                : keptItems.first.path;
-            _keepPathByGroupId[group.id] = keep;
-            remainingGroups.add(
-              DuplicateGroup(
-                id: group.id,
-                kind: group.kind,
-                items: keptItems,
-                suggestedKeepPath: keep,
-                similarityPercent: group.similarityPercent,
-                keepExplanation: group.keepExplanation,
-              ),
-            );
-          }
-        }
-        _scanResult = SmartCleanupScanResult(
-          items: remaining,
-          scannedAt: _scanResult!.scannedAt,
-          rootPath: _scanResult!.rootPath,
-          duplicateGroups: remainingGroups,
-        );
-      }
+      _removePathsFromCurrentScan(movedSet);
       if (moveResult.failedPaths.isNotEmpty) {
         _errorMessage =
             '${moveResult.failedPaths.length} item(s) could not be moved to Recovery.';
@@ -504,5 +554,46 @@ class SmartCleanupController extends ChangeNotifier {
   static int _effectiveTimestamp(SmartCleanupItem item) {
     final ts = item.lastOpenedAt ?? item.modifiedAt;
     return ts?.millisecondsSinceEpoch ?? 0;
+  }
+
+  void _removePathsFromCurrentScan(Set<String> removedPaths) {
+    if (removedPaths.isEmpty) {
+      return;
+    }
+    _selectedPaths.removeAll(removedPaths);
+    if (_scanResult == null) {
+      return;
+    }
+    final remaining = _scanResult!.items
+        .where((item) => !removedPaths.contains(item.path))
+        .toList(growable: false);
+    final remainingGroups = <DuplicateGroup>[];
+    for (final group in _scanResult!.duplicateGroups) {
+      final keptItems = group.items
+          .where((item) => !removedPaths.contains(item.path))
+          .toList(growable: false);
+      if (keptItems.length >= 2) {
+        final keep = keptItems.any((i) => i.path == keepPathForGroup(group))
+            ? keepPathForGroup(group)
+            : keptItems.first.path;
+        _keepPathByGroupId[group.id] = keep;
+        remainingGroups.add(
+          DuplicateGroup(
+            id: group.id,
+            kind: group.kind,
+            items: keptItems,
+            suggestedKeepPath: keep,
+            similarityPercent: group.similarityPercent,
+            keepExplanation: group.keepExplanation,
+          ),
+        );
+      }
+    }
+    _scanResult = SmartCleanupScanResult(
+      items: remaining,
+      scannedAt: _scanResult!.scannedAt,
+      rootPath: _scanResult!.rootPath,
+      duplicateGroups: remainingGroups,
+    );
   }
 }

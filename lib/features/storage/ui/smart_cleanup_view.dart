@@ -5,7 +5,6 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/utils/byte_formatter.dart';
 import '../../../core/widgets/app_card.dart';
-import '../../../core/widgets/app_confirm_dialog.dart';
 import '../../../core/widgets/app_toast.dart';
 import '../../../core/widgets/empty_state.dart';
 import '../../cleanup/ui/best_copy_group_card.dart';
@@ -47,78 +46,55 @@ class _SmartCleanupViewState extends State<SmartCleanupView> {
   Future<void> _previewAndCleanRegenerable(
     SmartCleanupController controller,
   ) async {
-    final result = controller.scanResult;
-    if (result == null) {
+    final plan = controller.buildPlanForRegenerable();
+    if (plan == null || plan.isEmpty) {
       return;
     }
-    final regenerableItems = result.itemsForGroup(SmartCleanupGroup.regenerable);
-    if (regenerableItems.isEmpty) {
-      return;
-    }
-    final totalBytes = regenerableItems.fold<int>(
-      0,
-      (sum, item) => sum + item.sizeBytes,
-    );
-
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => _RegenerablePreviewDialog(
-        items: regenerableItems,
-        totalBytes: totalBytes,
-      ),
-    );
-    if (confirmed != true || !mounted) {
-      return;
-    }
-
-    final moveResult = await controller.cleanRegenerable();
-    if (!mounted || moveResult == null || moveResult.movedCount == 0) {
-      return;
-    }
-    _showRecoveryToast(controller, moveResult);
+    await _reviewAndExecutePlan(controller, plan);
   }
 
   Future<void> _confirmMoveSelected(
     SmartCleanupController controller,
   ) async {
-    final selected = controller.selectedItems;
-    if (selected.isEmpty) {
+    final plan = controller.buildPlanForSelection();
+    if (plan == null || plan.isEmpty) {
       return;
     }
-    final sizeLabel = ByteFormatter.format(controller.selectedBytes);
-    final confirmed = await showAppConfirmDialog(
-      context: context,
-      title: 'Move ${selected.length} items to Recovery?',
-      message:
-          'Move ${selected.length} selected items ($sizeLabel) to Recovery?',
-      detailNote:
-          'Moved to Recovery (still on disk). Nothing is permanently deleted '
-          'and you can restore items anytime.',
-      confirmLabel: 'Move to Recovery',
-      isDestructive: true,
-    );
-    if (!confirmed || !mounted) {
-      return;
-    }
-
-    final moveResult = await controller.moveSelectedToRecovery();
-    if (!mounted || moveResult == null || moveResult.movedCount == 0) {
-      return;
-    }
-    _showRecoveryToast(controller, moveResult);
+    await _reviewAndExecutePlan(controller, plan);
   }
 
-  void _showRecoveryToast(
+  Future<void> _reviewAndExecutePlan(
     SmartCleanupController controller,
-    SmartCleanupMoveResult moveResult,
+    SmartCleanupPlan plan,
+  ) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => _CleanupPlanApprovalDialog(plan: plan),
+    );
+    if (confirmed != true || !mounted) {
+      return;
+    }
+
+    final execResult = await controller.executeApprovedPlan(plan);
+    if (!mounted || execResult == null || execResult.totalCompletedCount == 0) {
+      return;
+    }
+    _showExecutionToast(controller, execResult);
+  }
+
+  void _showExecutionToast(
+    SmartCleanupController controller,
+    SmartCleanupExecutionResult result,
   ) {
-    final sizeLabel = ByteFormatter.format(moveResult.movedBytes);
     showAppToast(
       context: context,
-      message:
-          'Moved ${moveResult.movedCount} ${moveResult.movedCount == 1 ? 'item' : 'items'} ($sizeLabel) to Recovery (still on disk).',
-      icon: Icons.restore_from_trash_outlined,
-      onUndo: () => unawaited(controller.undoLastMove()),
+      message: result.reconciliationNote,
+      icon: result.heldInRecoveryBytes > 0
+          ? Icons.restore_from_trash_outlined
+          : Icons.check_circle_outline,
+      onUndo: result.trashEntryIds.isNotEmpty
+          ? () => unawaited(controller.undoLastMove())
+          : null,
     );
   }
 
@@ -161,6 +137,15 @@ class _SmartCleanupViewState extends State<SmartCleanupView> {
             if (controller.errorMessage != null) ...[
               const SizedBox(height: AppSpacing.sm),
               _ErrorNotice(message: controller.errorMessage!),
+            ],
+            if (controller.lastExecutionResult != null) ...[
+              const SizedBox(height: AppSpacing.sm),
+              _ExecutionResultBanner(
+                result: controller.lastExecutionResult!,
+                onUndo: controller.lastExecutionResult!.trashEntryIds.isNotEmpty
+                    ? () => unawaited(controller.undoLastMove())
+                    : null,
+              ),
             ],
             if (controller.selectedPaths.isNotEmpty ||
                 controller.activeFilter == SmartCleanupFilter.duplicates) ...[
@@ -415,8 +400,8 @@ class _SmartCleanupViewState extends State<SmartCleanupView> {
               onPressed: controller.isCleaning
                   ? null
                   : () => unawaited(_confirmMoveSelected(controller)),
-              icon: const Icon(Icons.delete_outline, size: 16),
-              label: const Text('Move to Recovery'),
+              icon: const Icon(Icons.fact_check_outlined, size: 16),
+              label: const Text('Review Cleanup Plan'),
             ),
           ],
         ],
@@ -552,6 +537,14 @@ class _SmartCleanupRow extends StatelessWidget {
                       ),
                       const SizedBox(width: AppSpacing.xs),
                       _InlineBadge(label: item.group.label),
+                      if (item.isProtectedByActiveProcess) ...[
+                        const SizedBox(width: AppSpacing.xs),
+                        const _InlineBadge(label: 'Active process'),
+                      ],
+                      if (item.requiresAdmin) ...[
+                        const SizedBox(width: AppSpacing.xs),
+                        const _InlineBadge(label: 'Admin required'),
+                      ],
                       if (item.isSuggestedKeep) ...[
                         const SizedBox(width: AppSpacing.xs),
                         const _InlineBadge(label: 'Suggested keep'),
@@ -571,9 +564,9 @@ class _SmartCleanupRow extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
-                  if (item.detailNote != null)
+                  if (item.consequence != null || item.detailNote != null)
                     Text(
-                      item.detailNote!,
+                      item.consequence ?? item.detailNote!,
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: colorScheme.onSurfaceVariant,
                       ),
@@ -638,56 +631,94 @@ class _InlineBadge extends StatelessWidget {
   }
 }
 
-class _RegenerablePreviewDialog extends StatelessWidget {
-  const _RegenerablePreviewDialog({
-    required this.items,
-    required this.totalBytes,
-  });
+class _CleanupPlanApprovalDialog extends StatelessWidget {
+  const _CleanupPlanApprovalDialog({required this.plan});
 
-  final List<SmartCleanupItem> items;
-  final int totalBytes;
+  final SmartCleanupPlan plan;
 
   @override
   Widget build(BuildContext context) {
-    final previewItems = items.take(12).toList(growable: false);
+    final theme = Theme.of(context);
+    final previewEntries = plan.entries.take(12).toList(growable: false);
     return AlertDialog(
-      title: const Text('Preview regenerable cleanup'),
+      title: const Text('Review deduplicated cleanup plan'),
       content: SizedBox(
-        width: 520,
+        width: 560,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              '${items.length} verified cache and build items '
-              '(${ByteFormatter.format(totalBytes)}) will be moved to Recovery. '
-              'Apps and projects can rebuild them anytime.',
+              '${plan.entries.length} unique item(s) · '
+              'Potential saving: ${ByteFormatter.format(plan.potentialSavingsBytes)}',
+              style: theme.textTheme.titleSmall,
             ),
+            const SizedBox(height: AppSpacing.xs),
+            if (plan.recoverableBytes > 0)
+              Text(
+                '• Moving to Recovery: ${ByteFormatter.format(plan.recoverableBytes)} '
+                '(still on disk until Recovery is emptied)',
+                style: theme.textTheme.bodySmall,
+              ),
+            if (plan.immediateReclaimCandidateBytes > 0)
+              Text(
+                '• Native package cleanup: ${ByteFormatter.format(plan.immediateReclaimCandidateBytes)} '
+                '(freed immediately; bypasses Recovery)',
+                style: theme.textTheme.bodySmall,
+              ),
+            if (plan.requiresAdminAuth)
+              Padding(
+                padding: const EdgeInsets.only(top: AppSpacing.xs),
+                child: Text(
+                  'Requires administrator authorisation once for this privileged batch.',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            if (plan.deduplicatedOverlapCount > 0)
+              Padding(
+                padding: const EdgeInsets.only(top: AppSpacing.xs),
+                child: Text(
+                  'Collapsed ${plan.deduplicatedOverlapCount} overlapping selection(s).',
+                  style: theme.textTheme.bodySmall,
+                ),
+              ),
             const SizedBox(height: AppSpacing.md),
             ConstrainedBox(
               constraints: const BoxConstraints(maxHeight: 260),
               child: ListView.separated(
                 shrinkWrap: true,
-                itemCount: previewItems.length,
+                itemCount: previewEntries.length,
                 separatorBuilder: (_, _) => const Divider(height: 1),
                 itemBuilder: (context, index) {
-                  final item = previewItems[index];
+                  final entry = previewEntries[index];
                   return ListTile(
                     dense: true,
                     contentPadding: EdgeInsets.zero,
-                    title: Text(item.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-                    subtitle: Text(item.reason, maxLines: 1, overflow: TextOverflow.ellipsis),
-                    trailing: Text(ByteFormatter.format(item.sizeBytes)),
+                    title: Text(
+                      entry.item.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    subtitle: Text(
+                      '${entry.consequence} · ${entry.regenerationRequirement}',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    trailing: Text(
+                      ByteFormatter.format(entry.potentialSavingsBytes),
+                    ),
                   );
                 },
               ),
             ),
-            if (items.length > previewItems.length)
+            if (plan.entries.length > previewEntries.length)
               Padding(
                 padding: const EdgeInsets.only(top: AppSpacing.xs),
                 child: Text(
-                  '...and ${items.length - previewItems.length} more items.',
-                  style: Theme.of(context).textTheme.bodySmall,
+                  '...and ${plan.entries.length - previewEntries.length} more items.',
+                  style: theme.textTheme.bodySmall,
                 ),
               ),
           ],
@@ -700,9 +731,60 @@ class _RegenerablePreviewDialog extends StatelessWidget {
         ),
         FilledButton(
           onPressed: () => Navigator.of(context).pop(true),
-          child: const Text('Move all to Recovery'),
+          child: Text(
+            plan.hasIrreversibleItems
+                ? 'Approve & Run Cleanup'
+                : 'Approve & Move to Recovery',
+          ),
         ),
       ],
+    );
+  }
+}
+
+class _ExecutionResultBanner extends StatelessWidget {
+  const _ExecutionResultBanner({
+    required this.result,
+    this.onUndo,
+  });
+
+  final SmartCleanupExecutionResult result;
+  final VoidCallback? onUndo;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return AppCard(
+      padding: const EdgeInsets.all(AppSpacing.sm),
+      child: Row(
+        children: [
+          const Icon(Icons.space_dashboard_outlined, size: 18),
+          const SizedBox(width: AppSpacing.sm),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Held in Recovery: ${ByteFormatter.format(result.heldInRecoveryBytes)} · '
+                  'Actually reclaimed on disk: ${ByteFormatter.format(result.actuallyReclaimedBytes)}',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                Text(
+                  result.reconciliationNote,
+                  style: theme.textTheme.bodySmall,
+                ),
+              ],
+            ),
+          ),
+          if (onUndo != null)
+            TextButton(
+              onPressed: onUndo,
+              child: const Text('Undo'),
+            ),
+        ],
+      ),
     );
   }
 }

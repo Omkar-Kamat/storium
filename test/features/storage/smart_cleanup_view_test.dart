@@ -34,6 +34,56 @@ class _FakeSmartCleanupService implements SmartCleanupService {
   }
 
   @override
+  SmartCleanupPlan buildCleanupPlan(List<SmartCleanupItem> planItems) {
+    final entries = planItems
+        .where((i) => i.isSelectable)
+        .map(
+          (i) => SmartCleanupPlanEntry(
+            item: i,
+            potentialSavingsBytes: i.sizeBytes,
+            consequence: i.consequence ?? 'Moves item to Recovery.',
+            regenerationRequirement:
+                i.regenerationRequirement ?? 'Restore from Recovery if needed.',
+            isPackageArtifact: false,
+          ),
+        )
+        .toList(growable: false);
+    final total = entries.fold<int>(0, (s, e) => s + e.potentialSavingsBytes);
+    return SmartCleanupPlan(
+      planId: 'fake_plan',
+      createdAt: DateTime.now().toUtc(),
+      entries: entries,
+      potentialSavingsBytes: total,
+      recoverableBytes: total,
+      immediateReclaimCandidateBytes: 0,
+      requiresAdminAuth: false,
+      hasIrreversibleItems: false,
+    );
+  }
+
+  @override
+  Future<SmartCleanupExecutionResult> executeCleanupPlan(
+    SmartCleanupPlan plan, {
+    required bool userApproved,
+  }) async {
+    final moveResult = await moveToRecovery(
+      plan.entries.map((e) => e.item).toList(growable: false),
+    );
+    return SmartCleanupExecutionResult(
+      planId: plan.planId,
+      movedCount: moveResult.movedCount,
+      packageCleanupsCompleted: 0,
+      potentialSavingsBytes: plan.potentialSavingsBytes,
+      heldInRecoveryBytes: moveResult.movedBytes,
+      actuallyReclaimedBytes: 0,
+      reconciliationNote:
+          'Moved ${moveResult.movedCount} items to Recovery (still on disk).',
+      movedPaths: moveResult.movedPaths,
+      trashEntryIds: moveResult.trashEntryIds,
+    );
+  }
+
+  @override
   Future<SmartCleanupMoveResult> moveToRecovery(
     List<SmartCleanupItem> toMove,
   ) async {
@@ -145,12 +195,13 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Preview & Clean'));
     await tester.pumpAndSettle();
-    expect(find.text('Preview regenerable cleanup'), findsOneWidget);
-    await tester.tap(find.text('Move all to Recovery'));
+    expect(find.text('Review deduplicated cleanup plan'), findsOneWidget);
+    await tester.tap(find.text('Approve & Move to Recovery'));
     await tester.pumpAndSettle();
 
     expect(service.movedPaths, ['/home/user/.cache/app']);
-    expect(find.textContaining('Moved 1 item'), findsOneWidget);
+    expect(find.textContaining('Moved 1 items to Recovery'), findsWidgets);
+    expect(find.textContaining('Actually reclaimed on disk:'), findsOneWidget);
   });
 
   testWidgets(
