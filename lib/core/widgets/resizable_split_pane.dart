@@ -151,7 +151,9 @@ class _ResizableSplitPaneState extends State<ResizableSplitPane> {
                     width: AppSpacing.dividerHitWidth,
                     child: Center(
                       child: AnimatedContainer(
-                        duration: AppSpacing.animDuration,
+                        duration: MediaQuery.disableAnimationsOf(context)
+                            ? Duration.zero
+                            : AppSpacing.animDuration,
                         width: _dragging || _hovered ? 3 : 1,
                         decoration: BoxDecoration(
                           color: dividerColor,

@@ -83,9 +83,12 @@ class _SettingsPageState extends State<SettingsPage> {
       }
       final targetContext = _sectionKeys[section]?.currentContext;
       if (targetContext != null) {
+        final disableAnimations = MediaQuery.disableAnimationsOf(context);
         Scrollable.ensureVisible(
           targetContext,
-          duration: const Duration(milliseconds: 220),
+          duration: disableAnimations
+              ? Duration.zero
+              : const Duration(milliseconds: 220),
           curve: Curves.easeOutCubic,
           alignment: 0.1,
         );
@@ -114,7 +117,7 @@ class _SettingsPageState extends State<SettingsPage> {
             const AppCard(
               title: 'Settings unavailable',
               subtitle: 'No settings controller is connected.',
-              child: EmptyState(
+              child: EmptyState.disconnected(
                 icon: Icons.settings_outlined,
                 title: 'Preferences unavailable',
                 description: 'Connect a SettingsController to manage preferences.',

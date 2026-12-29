@@ -305,6 +305,18 @@ class _UpdatesPageState extends State<UpdatesPage> {
       );
     }
 
+    if (snapshot == null && controller.errorMessage != null) {
+      return SliverToBoxAdapter(
+        child: AppCard(
+          child: EmptyState.error(
+            title: 'Could not check for updates',
+            description: controller.errorMessage!,
+            onAction: () => unawaited(controller.checkNow()),
+          ),
+        ),
+      );
+    }
+
     if (snapshot == null) {
       return SliverToBoxAdapter(
         child: AppCard(

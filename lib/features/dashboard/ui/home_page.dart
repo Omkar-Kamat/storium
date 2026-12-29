@@ -270,12 +270,27 @@ class _HomePageState extends State<HomePage> {
   Widget _buildFeedBody(List<RecommendationItem> items) {
     if (_controller.isInitialLoading && items.isEmpty) {
       return const AppCard(
-        child: Padding(
-          padding: EdgeInsets.symmetric(vertical: AppSpacing.lg),
-          child: Center(
-            child: CircularProgressIndicator(strokeWidth: 2),
-          ),
+        child: EmptyState.loading(
+          title: 'Checking your storage…',
+          description:
+              'Gathering local storage, recovery, and update status.',
         ),
+      );
+    }
+
+    if (_controller.errorMessage != null && items.isEmpty) {
+      return EmptyState.error(
+        title: 'Could not refresh suggestions',
+        description: _controller.errorMessage!,
+        onAction: () => unawaited(_controller.refreshInBackground()),
+      );
+    }
+
+    if (!_controller.hasConnectedSources && items.isEmpty) {
+      return const EmptyState.disconnected(
+        title: 'Storage services disconnected',
+        description:
+            'Connect storage scanning or update services to see live recommendations here.',
       );
     }
 

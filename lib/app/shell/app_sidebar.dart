@@ -385,6 +385,7 @@ class _SidebarItem extends StatelessWidget {
           borderRadius: BorderRadius.circular(AppSpacing.controlRadius),
           child: InkWell(
             onTap: onTap,
+            focusColor: colorScheme.primary.withValues(alpha: 0.18),
             borderRadius: BorderRadius.circular(AppSpacing.controlRadius),
             child: AnimatedContainer(
               duration: disableAnimations

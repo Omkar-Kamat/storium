@@ -427,7 +427,7 @@ class _AppShellState extends State<AppShell> {
       V2Destination.storage => widget.storageExplorerController == null
           ? const Center(
               key: ValueKey(V2Destination.storage),
-              child: EmptyState(
+              child: EmptyState.disconnected(
                 icon: Icons.folder_open_outlined,
                 title: 'Storage Explorer unavailable',
                 description: 'Storage explorer service is not connected.',
@@ -467,7 +467,7 @@ class _AppShellState extends State<AppShell> {
       V2Destination.organise => widget.fileInboxController == null
           ? const Center(
               key: ValueKey(V2Destination.organise),
-              child: EmptyState(
+              child: EmptyState.disconnected(
                 icon: Icons.inbox_outlined,
                 title: 'File Inbox unavailable',
                 description: 'File inbox service is not connected.',
@@ -511,12 +511,42 @@ class _AppShellState extends State<AppShell> {
           _openCommandPalette,
       const SingleActivator(LogicalKeyboardKey.keyB, control: true):
           _toggleSidebarCollapsed,
+      const SingleActivator(LogicalKeyboardKey.comma, control: true): () =>
+          _selectV2Destination(V2Destination.settings),
+      const SingleActivator(LogicalKeyboardKey.f5): _refreshCurrentDestination,
+      const SingleActivator(LogicalKeyboardKey.keyR, control: true):
+          _refreshCurrentDestination,
       for (var i = 0; i < ordered.length && i < _numberKeys.length; i++)
         SingleActivator(_numberKeys[i], alt: true): () =>
             _selectV2Destination(ordered[i]),
       const SingleActivator(LogicalKeyboardKey.keyL, alt: true, shift: true):
           _openLabsScreen,
     };
+  }
+
+  void _refreshCurrentDestination() {
+    switch (_selectedV2Destination) {
+      case V2Destination.home:
+        unawaited(widget.homeController?.refreshInBackground());
+      case V2Destination.storage:
+        unawaited(widget.storageExplorerController?.load(forceReloadIndex: true));
+      case V2Destination.organise:
+        unawaited(widget.fileInboxController?.refresh());
+      case V2Destination.maintain:
+        unawaited(widget.updatesController?.checkNow());
+      case V2Destination.activity:
+        unawaited(widget.activityController?.refresh());
+      case V2Destination.settings:
+        unawaited(widget.settingsController?.initialize());
+    }
+    if (mounted) {
+      showAppToast(
+        context: context,
+        message: 'Refreshing ${_selectedV2Destination.label}…',
+        icon: Icons.refresh,
+        duration: const Duration(seconds: 2),
+      );
+    }
   }
 
   FastNavigationService get _resolvedFastNavigationService =>
@@ -646,6 +676,18 @@ class _AppShellState extends State<AppShell> {
       case FastNavigationActionKind.openAutoCare:
         _pendingSettingsSection = SettingsSection.autoCare;
         _selectV2Destination(V2Destination.settings);
+      case FastNavigationActionKind.toggleSidebar:
+        _toggleSidebarCollapsed();
+      case FastNavigationActionKind.refreshCurrent:
+        _refreshCurrentDestination();
+      case FastNavigationActionKind.openActivity:
+        _pendingActivityTab = ActivityTab.operationsAndHistory;
+        _selectV2Destination(V2Destination.activity);
+      case FastNavigationActionKind.openSettings:
+        _pendingSettingsSection = null;
+        _selectV2Destination(V2Destination.settings);
+      case FastNavigationActionKind.openPlaces:
+        _openPlacesScreen();
       case null:
         break;
     }

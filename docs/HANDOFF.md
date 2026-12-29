@@ -933,3 +933,29 @@ lib/
   - `flutter test -j 2 --no-pub`: all 414 tests passing.
   - `flutter build linux --debug --no-pub`: built `build/linux/x64/debug/bundle/storage_keeper` cleanly.
 - **Next:** Prompt 18 (keyboard, themes and states).
+
+## V3 Entry 17 — 2026-12-29 (Desktop Polish: Keyboard, Accessibility, Themes & Destination States)
+
+- **Status:** Completed Phase 3 desktop polish (`UI-04`, `UI-06`, `UI-09`) on `v3/develop`:
+  - **Keyboard Navigation & `Ctrl+K` Shared Actions (`UI-04`):**
+    - Extended `FastNavigationActionKind` and [`LocalFastNavigationService`](../lib/features/fast_navigation/data/local_fast_navigation_service.dart) with shared shell actions (`toggleSidebar`, `refreshCurrent`, `openActivity`, `openSettings`, `openPlaces`) and wired them in [`AppShell`](../lib/app/shell/app_shell.dart).
+    - Added `F5` / `Ctrl+R` (refresh current destination with non-blocking `showAppToast` feedback) and `Ctrl+,` (jump to Settings) alongside `Ctrl+K`, `Ctrl+B`, `Alt+1..6`, and `Alt+Shift+L`.
+    - Added `Semantics` labels for the search input and result rows in [`CommandPaletteDialog`](../lib/features/fast_navigation/ui/command_palette_dialog.dart), plus `focusColor` on sidebar items in [`V2Sidebar`](../lib/app/shell/app_sidebar.dart).
+  - **Light/Dark Themes, Contrast, Scalable Text & Reduced Motion (`UI-06`):**
+    - Enhanced [`AppTheme`](../lib/core/theme/app_theme.dart) with explicit `focusColor`, `hoverColor`, `SegmentedButtonThemeData`, `ChipThemeData`, and `ListTileThemeData` for clear keyboard focus rings and consistent contrast in both light and dark modes.
+    - Propagated `MediaQuery.disableAnimationsOf(context)` to [`FileRow`](../lib/core/widgets/file_row.dart), [`ResizableSplitPane`](../lib/core/widgets/resizable_split_pane.dart), [`RecommendationCard`](../lib/core/widgets/recommendation_card.dart), [`StorageCategoryOverviewBar`](../lib/features/storage/ui/storage_category_overview_bar.dart), [`FileInboxRow`](../lib/features/file_inbox/ui/file_inbox_row.dart), and [`SettingsPage`](../lib/features/settings/ui/settings_page.dart) (`Scrollable.ensureVisible`).
+  - **Empty, Loading, Disconnected & Error States (`UI-09`):**
+    - Added `EmptyState.loading`, `EmptyState.error`, and `EmptyState.disconnected` variants with accessible `Semantics` (`liveRegion: isLoading || isError`) in [`EmptyState`](../lib/core/widgets/empty_state.dart).
+    - Wired `errorMessage` + `hasConnectedSources` in [`HomeController`](../lib/features/dashboard/ui/home_controller.dart) and consistent loading/disconnected/error+retry states across [`HomePage`](../lib/features/dashboard/ui/home_page.dart), [`StorageExplorerPage`](../lib/features/storage/ui/storage_explorer_page.dart), [`FileInboxPage`](../lib/features/file_inbox/ui/file_inbox_page.dart), [`UpdatesPage`](../lib/features/updates/ui/updates_page.dart), [`ActivityPage`](../lib/features/activity/ui/activity_page.dart), and [`SettingsPage`](../lib/features/settings/ui/settings_page.dart).
+  - **Harmless vs Destructive Confirmations:** Verified harmless actions (refresh, snooze/dismiss, keep in place, sidebar toggle) use non-blocking `showAppToast` feedback while destructive operations (Move to Recovery, Empty Recovery, Delete permanently, Restart) retain explicit confirmation dialogs.
+  - **Visual & Accessibility Suite:** Added [`test/core/widgets/visual_accessibility_suite_test.dart`](../test/core/widgets/visual_accessibility_suite_test.dart) covering light/dark themes at compact `960x640`, `2.0x` text scaling, keyboard-only navigation, `Ctrl+K` shared actions, screen reader `Semantics`, reduced motion, and destination states.
+  - **Updated [`docs/V3_PROGRESS.md`](V3_PROGRESS.md):** Checked off `Improve keyboard navigation, accessibility and workspace persistence`.
+- **Phase 3 Exit Gate:**
+  - Existing V2 workflows accessible via redesigned 6-destination navigation (`Home`, `Storage`, `Organise`, `Maintain`, `Activity`, `Settings`, plus `Places` and `Labs` via Settings/palette).
+  - Active tasks visible and non-blocking via `_NonBlockingOperationsStrip` and Activity's `Operations & History`.
+  - Consistent controls, keyboard shortcuts, reduced-motion, contrast/semantics, and safe confirmation semantics verified.
+- **Verification:**
+  - `flutter analyze --no-pub`: 0 issues.
+  - `flutter test -j 2 --no-pub`: all 422 tests passing.
+  - `flutter build linux --debug --no-pub`: built `build/linux/x64/debug/bundle/storage_keeper` cleanly.
+- **Next:** STOP at Phase 3 exit gate for user approval before Phase 4 (Storage intelligence).

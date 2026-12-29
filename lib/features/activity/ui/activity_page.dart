@@ -88,7 +88,7 @@ class _ActivityPageState extends State<ActivityPage> {
     if (controller == null) {
       return const Padding(
         padding: EdgeInsets.all(AppSpacing.xl),
-        child: EmptyState(
+        child: EmptyState.disconnected(
           icon: Icons.history,
           title: 'Activity log unavailable',
           description: 'No activity service is connected.',
@@ -288,9 +288,18 @@ class _ActivityPageState extends State<ActivityPage> {
     List<ActivityHistoryGroup> groups,
   ) {
     if (controller.isLoading && !controller.hasLoaded) {
-      return const Padding(
-        padding: EdgeInsets.all(AppSpacing.xl),
-        child: Center(child: CircularProgressIndicator()),
+      return const EmptyState.loading(
+        title: 'Loading activity…',
+        description:
+            'Gathering active operations, history, and Recovery records.',
+      );
+    }
+
+    if (!controller.hasLoaded && controller.errorMessage != null) {
+      return EmptyState.error(
+        title: 'Could not load activity',
+        description: controller.errorMessage!,
+        onAction: controller.refresh,
       );
     }
 

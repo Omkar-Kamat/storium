@@ -87,7 +87,9 @@ class _FileRowState extends State<FileRow> {
                 : null),
         borderRadius: BorderRadius.circular(AppSpacing.controlRadius),
         child: AnimatedContainer(
-          duration: AppSpacing.animDuration,
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : AppSpacing.animDuration,
           curve: AppSpacing.animCurve,
           constraints: const BoxConstraints(
             minHeight: AppSpacing.listRowHeight,

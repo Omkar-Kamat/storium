@@ -51,6 +51,21 @@ enum FastNavigationActionKind {
 
   /// Jump to Auto Care settings.
   openAutoCare,
+
+  /// Toggle navigation sidebar collapsed/expanded.
+  toggleSidebar,
+
+  /// Refresh the current destination.
+  refreshCurrent,
+
+  /// Open Activity & Operation Centre.
+  openActivity,
+
+  /// Open Settings.
+  openSettings,
+
+  /// Open Favourite & Protected Folders.
+  openPlaces,
 }
 
 /// Destination screen targets addressable by fast navigation.

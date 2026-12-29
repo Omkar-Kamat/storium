@@ -91,7 +91,9 @@ class _RecommendationCardState extends State<RecommendationCard> {
         onEnter: (_) => setState(() => _hovered = true),
         onExit: (_) => setState(() => _hovered = false),
         child: AnimatedContainer(
-          duration: AppSpacing.animDuration,
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : AppSpacing.animDuration,
           curve: AppSpacing.animCurve,
           decoration: BoxDecoration(
             color: colorScheme.surface,

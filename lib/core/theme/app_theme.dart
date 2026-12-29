@@ -183,6 +183,9 @@ abstract final class AppTheme {
       brightness: colorScheme.brightness,
       colorScheme: colorScheme,
       scaffoldBackgroundColor: scaffoldBackgroundColor,
+      visualDensity: VisualDensity.standard,
+      focusColor: colorScheme.primary.withValues(alpha: 0.18),
+      hoverColor: colorScheme.primary.withValues(alpha: 0.08),
       textTheme: textTheme,
       dividerColor: colorScheme.outlineVariant,
       dividerTheme: DividerThemeData(
@@ -307,6 +310,44 @@ abstract final class AppTheme {
         thumbColor: WidgetStatePropertyAll<Color>(
           colorScheme.onSurfaceVariant.withValues(alpha: 0.3),
         ),
+      ),
+      segmentedButtonTheme: SegmentedButtonThemeData(
+        style: ButtonStyle(
+          shape: WidgetStatePropertyAll<OutlinedBorder>(controlShape),
+          side: WidgetStatePropertyAll<BorderSide>(
+            BorderSide(color: colorScheme.outline),
+          ),
+          foregroundColor: WidgetStateProperty.resolveWith<Color>((states) {
+            if (states.contains(WidgetState.selected)) {
+              return colorScheme.onPrimaryContainer;
+            }
+            return colorScheme.onSurface;
+          }),
+          backgroundColor: WidgetStateProperty.resolveWith<Color>((states) {
+            if (states.contains(WidgetState.selected)) {
+              return colorScheme.primaryContainer;
+            }
+            return colorScheme.surface;
+          }),
+        ),
+      ),
+      chipTheme: ChipThemeData(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppSpacing.badgeRadius),
+        ),
+        side: BorderSide(color: colorScheme.outlineVariant),
+        selectedColor: colorScheme.primaryContainer,
+        labelStyle: textTheme.labelMedium?.copyWith(
+          color: colorScheme.onSurface,
+        ),
+      ),
+      listTileTheme: ListTileThemeData(
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.md,
+          vertical: AppSpacing.xs,
+        ),
+        iconColor: colorScheme.onSurfaceVariant,
+        textColor: colorScheme.onSurface,
       ),
     );
   }

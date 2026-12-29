@@ -63,6 +63,7 @@ class HomeController extends ChangeNotifier {
   bool _isRefreshingInBackground = false;
   bool _initialized = false;
   bool _disposed = false;
+  String? _errorMessage;
   Future<void>? _activeRefresh;
 
   /// Time-appropriate calm greeting for the Home screen header.
@@ -224,6 +225,23 @@ class HomeController extends ChangeNotifier {
   /// Whether a background refresh is currently running.
   bool get isRefreshingInBackground => _isRefreshingInBackground;
 
+  /// Plain-language error message if the last refresh failed.
+  String? get errorMessage => _errorMessage;
+
+  /// Whether at least one local data source (feed, scanner, or updates) is connected.
+  bool get hasConnectedSources =>
+      attentionFeedEngine != null ||
+      storageScanner != null ||
+      updateService != null;
+
+  /// Clears any transient error message.
+  void clearError() {
+    if (_errorMessage != null) {
+      _errorMessage = null;
+      _notify();
+    }
+  }
+
   /// Hydrates cached data immediately and triggers a quiet background refresh.
   Future<void> initialize() async {
     if (_initialized || _disposed) {
@@ -320,6 +338,7 @@ class HomeController extends ChangeNotifier {
 
   Future<void> _performBackgroundRefresh() async {
     _isRefreshingInBackground = true;
+    _errorMessage = null;
     _notify();
 
     try {
@@ -417,7 +436,8 @@ class HomeController extends ChangeNotifier {
   Future<T?> _safeLoad<T>(Future<T?>? Function() loader) async {
     try {
       return await loader();
-    } catch (_) {
+    } catch (error) {
+      _errorMessage ??= 'Some local data could not be loaded: $error';
       return null;
     }
   }

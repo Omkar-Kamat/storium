@@ -226,10 +226,13 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
                   AppSpacing.md,
                   AppSpacing.sm,
                 ),
-                child: TextField(
-                  controller: _queryController,
-                  focusNode: _searchFocusNode,
-                  autofocus: true,
+                child: Semantics(
+                  textField: true,
+                  label: 'Command palette and universal search',
+                  child: TextField(
+                    controller: _queryController,
+                    focusNode: _searchFocusNode,
+                    autofocus: true,
                   textInputAction: TextInputAction.go,
                   onChanged: (_) {
                     _selectedIndex = 0;
@@ -253,6 +256,7 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
                           ),
                     border: InputBorder.none,
                   ),
+                ),
                 ),
               ),
               Padding(
@@ -347,13 +351,17 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
                 ),
                 child: Row(
                   children: [
-                    Text(
-                      '↑↓ Navigate · Enter Open · Esc Close',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: colorScheme.onSurfaceVariant,
+                    Flexible(
+                      child: Text(
+                        '↑↓ Navigate · Enter Open · Esc Close',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: colorScheme.onSurfaceVariant,
+                        ),
                       ),
                     ),
-                    const Spacer(),
+                    const SizedBox(width: AppSpacing.md),
                     Icon(
                       Icons.lock_outline,
                       size: 14,
@@ -417,10 +425,14 @@ class _CommandPaletteRow extends StatelessWidget {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
 
-    return MouseRegion(
-      onEnter: (_) => onHover(),
-      child: InkWell(
-        onTap: onTap,
+    return Semantics(
+      selected: selected,
+      button: true,
+      label: '${item.title}, ${item.category.label}. ${item.subtitle}',
+      child: MouseRegion(
+        onEnter: (_) => onHover(),
+        child: InkWell(
+          onTap: onTap,
         child: Container(
           color: selected
               ? colorScheme.primaryContainer.withValues(alpha: 0.45)
@@ -503,6 +515,7 @@ class _CommandPaletteRow extends StatelessWidget {
           ),
         ),
       ),
+    ),
     );
   }
 

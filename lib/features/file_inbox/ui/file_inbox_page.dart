@@ -360,7 +360,18 @@ class _FileInboxPageState extends State<FileInboxPage> {
     List<FileInboxItem> items,
   ) {
     if (ctrl.isLoading && ctrl.allItems.isEmpty) {
-      return const Center(child: CircularProgressIndicator());
+      return const EmptyState.loading(
+        title: 'Scanning watched folders…',
+        description: 'Checking for files waiting to be organised.',
+      );
+    }
+
+    if (ctrl.allItems.isEmpty && ctrl.errorMessage != null) {
+      return EmptyState.error(
+        title: 'Could not scan watched folders',
+        description: ctrl.errorMessage!,
+        onAction: ctrl.refresh,
+      );
     }
 
     if (ctrl.watchedFolders.isEmpty) {

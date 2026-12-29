@@ -885,7 +885,18 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
     ExplorerViewSnapshot? snapshot,
   ) {
     if (controller.isLoading && snapshot == null) {
-      return const Center(child: CircularProgressIndicator());
+      return const EmptyState.loading(
+        title: 'Loading storage index…',
+        description: 'Reading folder sizes and indexed files.',
+      );
+    }
+
+    if (snapshot == null && controller.errorMessage != null) {
+      return EmptyState.error(
+        title: 'Could not load folder',
+        description: controller.errorMessage!,
+        onAction: () => unawaited(_handleRefresh()),
+      );
     }
 
     if (snapshot == null || snapshot.entries.isEmpty) {
