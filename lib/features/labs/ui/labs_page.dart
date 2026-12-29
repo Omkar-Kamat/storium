@@ -236,14 +236,14 @@ class _LabsPageState extends State<LabsPage> {
 
   String _flagTitle(V2FeatureFlag flag) {
     return switch (flag) {
-      V2FeatureFlag.labs => 'Show Labs in Sidebar',
+      V2FeatureFlag.labs => 'Enable Labs in Search & Shortcuts',
     };
   }
 
   String _flagDescription(V2FeatureFlag flag) {
     return switch (flag) {
       V2FeatureFlag.labs =>
-        'Pin the Labs entry to the sidebar footer for quick access.',
+        'Include Labs tools in Settings, Ctrl+K quick jump, and Alt+Shift+L.',
     };
   }
 }

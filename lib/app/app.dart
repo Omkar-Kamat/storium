@@ -6,6 +6,8 @@ import 'package:storage_keeper/core/services/operation_journal_service.dart';
 import 'package:storage_keeper/core/services/resumable_batch_move_runner.dart';
 import 'package:storage_keeper/core/services/settings_service.dart';
 import 'package:storage_keeper/core/services/system_tray_service.dart';
+import 'package:storage_keeper/core/services/window_geometry_bridge.dart';
+import 'package:storage_keeper/core/services/workspace_preferences_service.dart';
 import 'package:storage_keeper/core/theme/app_theme.dart';
 import 'package:storage_keeper/features/activity/ui/activity_controller.dart';
 import 'package:storage_keeper/features/auto_care/ui/auto_care_controller.dart';
@@ -59,6 +61,8 @@ class StorageKeeperApp extends StatelessWidget {
     this.fastNavigationService,
     this.operationJournalService,
     this.batchMoveRunner,
+    this.workspacePreferencesService,
+    this.windowGeometryBridge,
     super.key,
   });
 
@@ -146,6 +150,12 @@ class StorageKeeperApp extends StatelessWidget {
   /// Optional runner for resuming interrupted batch file moves.
   final ResumableBatchMoveRunner? batchMoveRunner;
 
+  /// Optional service persisting sidebar, window, panel, and view preferences.
+  final WorkspacePreferencesService? workspacePreferencesService;
+
+  /// Optional bridge restoring and observing native desktop window geometry.
+  final WindowGeometryBridge? windowGeometryBridge;
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
@@ -182,6 +192,8 @@ class StorageKeeperApp extends StatelessWidget {
         fastNavigationService: fastNavigationService,
         operationJournalService: operationJournalService,
         batchMoveRunner: batchMoveRunner,
+        workspacePreferencesService: workspacePreferencesService,
+        windowGeometryBridge: windowGeometryBridge,
       ),
     );
   }

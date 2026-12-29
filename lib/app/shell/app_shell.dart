@@ -11,6 +11,8 @@ import 'package:storage_keeper/core/services/operation_recovery_models.dart';
 import 'package:storage_keeper/core/services/resumable_batch_move_runner.dart';
 import 'package:storage_keeper/core/services/settings_service.dart';
 import 'package:storage_keeper/core/services/system_tray_service.dart';
+import 'package:storage_keeper/core/services/window_geometry_bridge.dart';
+import 'package:storage_keeper/core/services/workspace_preferences_service.dart';
 import 'package:storage_keeper/core/widgets/widgets.dart';
 import 'package:storage_keeper/features/activity/ui/activity_controller.dart';
 import 'package:storage_keeper/features/activity/ui/activity_page.dart';
@@ -78,6 +80,8 @@ class AppShell extends StatefulWidget {
     this.fastNavigationService,
     this.operationJournalService,
     this.batchMoveRunner,
+    this.workspacePreferencesService,
+    this.windowGeometryBridge,
     super.key,
   });
 
@@ -165,6 +169,12 @@ class AppShell extends StatefulWidget {
   /// Optional runner for resuming interrupted batch file moves.
   final ResumableBatchMoveRunner? batchMoveRunner;
 
+  /// Optional service persisting sidebar, window, panel, and view preferences.
+  final WorkspacePreferencesService? workspacePreferencesService;
+
+  /// Optional bridge restoring and observing native desktop window geometry.
+  final WindowGeometryBridge? windowGeometryBridge;
+
   @override
   State<AppShell> createState() => _AppShellState();
 }
@@ -183,6 +193,9 @@ class _AppShellState extends State<AppShell> {
 
   late V2Destination _selectedV2Destination;
   late bool _isLabsEnabled;
+  bool _isSidebarCollapsed = false;
+  WorkspaceLayoutPreferences _layoutPreferences =
+      const WorkspaceLayoutPreferences();
   StorageViewMode? _pendingStorageViewMode;
   SettingsSection? _pendingSettingsSection;
   bool _isCommandPaletteOpen = false;
@@ -228,9 +241,21 @@ class _AppShellState extends State<AppShell> {
     }
   }
 
+  WorkspacePreferencesService? get _resolvedWorkspacePreferencesService {
+    if (widget.workspacePreferencesService != null) {
+      return widget.workspacePreferencesService;
+    }
+    final settings = widget.settingsService;
+    if (settings == null) {
+      return null;
+    }
+    return DefaultWorkspacePreferencesService(settings);
+  }
+
   Future<void> _loadShellPreferences() async {
     final flagService = widget.featureFlagService;
     final settingsService = widget.settingsService;
+    final prefsService = _resolvedWorkspacePreferencesService;
 
     var nextLabs = _isLabsEnabled;
     if (flagService != null) {
@@ -245,8 +270,21 @@ class _AppShellState extends State<AppShell> {
         AppShell.lastVisitedV2DestinationKey,
       );
       restoredDestination = V2Destination.fromName(savedName);
-      if (restoredDestination == V2Destination.labs && !nextLabs) {
-        restoredDestination = V2Destination.home;
+    }
+
+    WorkspaceLayoutPreferences? loadedLayout;
+    if (prefsService != null) {
+      loadedLayout = await prefsService.load();
+      final geometryBridge = widget.windowGeometryBridge;
+      if (geometryBridge != null) {
+        unawaited(
+          geometryBridge.initialize(
+            initialGeometry: loadedLayout.windowGeometry,
+            onGeometryChanged: (geometry) {
+              unawaited(prefsService.setWindowGeometry(geometry));
+            },
+          ),
+        );
       }
     }
 
@@ -256,10 +294,26 @@ class _AppShellState extends State<AppShell> {
 
     setState(() {
       _isLabsEnabled = nextLabs;
+      if (loadedLayout != null) {
+        _layoutPreferences = loadedLayout;
+        _isSidebarCollapsed = loadedLayout.sidebarCollapsed;
+      }
       if (restoredDestination != null && !_hasUserNavigated) {
         _selectedV2Destination = restoredDestination;
       }
     });
+  }
+
+  void _toggleSidebarCollapsed() {
+    final next = !_isSidebarCollapsed;
+    setState(() {
+      _isSidebarCollapsed = next;
+    });
+    unawaited(
+      _resolvedWorkspacePreferencesService?.setSidebarCollapsed(
+        collapsed: next,
+      ),
+    );
   }
 
   Future<void> _refreshFeatureFlags() async {
@@ -353,7 +407,7 @@ class _AppShellState extends State<AppShell> {
         );
         _selectV2Destination(V2Destination.maintain);
       case 'labs':
-        _selectV2Destination(V2Destination.labs);
+        _openLabsScreen();
       default:
         _selectV2Destination(V2Destination.home);
     }
@@ -396,6 +450,10 @@ class _AppShellState extends State<AppShell> {
                   _selectV2Destination(V2Destination.settings),
               initialViewMode:
                   _pendingStorageViewMode ?? StorageViewMode.explorer,
+              workspacePreferencesService: _resolvedWorkspacePreferencesService,
+              initialDetailPanelRatio: _layoutPreferences.panelRatioFor(
+                'storage_preview',
+              ),
               onRefreshStorage: widget.dashboardController == null
                   ? null
                   : () => widget.dashboardController!.startScan(
@@ -431,18 +489,8 @@ class _AppShellState extends State<AppShell> {
         autoCareController: widget.autoCareController,
         developerController: widget.developerController,
         onOpenPlaces: widget.placesController == null ? null : _openPlacesScreen,
-        onOpenLabs: () => _selectV2Destination(V2Destination.labs),
+        onOpenLabs: _openLabsScreen,
         initialSection: _pendingSettingsSection,
-      ),
-      V2Destination.labs => LabsPage(
-        key: const ValueKey(V2Destination.labs),
-        developerController: widget.developerController,
-        developerCacheController: widget.developerCacheController,
-        dependencyManagerController: widget.dependencyManagerController,
-        automationController: widget.automationController,
-        updatesController: widget.updatesController,
-        featureFlagService: widget.featureFlagService,
-        onFlagsChanged: () => unawaited(_refreshFeatureFlags()),
       ),
     };
   }
@@ -451,16 +499,17 @@ class _AppShellState extends State<AppShell> {
     final ordered = <V2Destination>[
       ...V2Destination.primaryValues,
       ...V2Destination.footerValues,
-      if (_isLabsEnabled) V2Destination.labs,
     ];
     return <ShortcutActivator, VoidCallback>{
       const SingleActivator(LogicalKeyboardKey.keyK, control: true):
           _openCommandPalette,
+      const SingleActivator(LogicalKeyboardKey.keyB, control: true):
+          _toggleSidebarCollapsed,
       for (var i = 0; i < ordered.length && i < _numberKeys.length; i++)
         SingleActivator(_numberKeys[i], alt: true): () =>
             _selectV2Destination(ordered[i]),
       const SingleActivator(LogicalKeyboardKey.keyL, alt: true, shift: true):
-          () => _selectV2Destination(V2Destination.labs),
+          _openLabsScreen,
     };
   }
 
@@ -634,16 +683,18 @@ class _AppShellState extends State<AppShell> {
         _pendingSettingsSection = SettingsSection.autoCare;
         _selectV2Destination(V2Destination.settings);
       case FastNavigationScreenTarget.labs:
-        _selectV2Destination(V2Destination.labs);
+        _openLabsScreen();
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
     final sidebar = V2Sidebar(
       selectedDestination: _selectedV2Destination,
       onDestinationSelected: _selectV2Destination,
-      showLabs: _isLabsEnabled,
+      isCollapsed: _isSidebarCollapsed,
+      onToggleCollapsed: _toggleSidebarCollapsed,
       onOpenSearch: _openCommandPalette,
     );
 
@@ -656,60 +707,65 @@ class _AppShellState extends State<AppShell> {
         child: FocusTraversalGroup(
           policy: ReadingOrderTraversalPolicy(),
           child: Scaffold(
-          body: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              FocusTraversalGroup(child: sidebar),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    UnfinishedOperationBanner(
-                      operations: _unfinishedOperations,
-                      isBusy: _isRecoveringOperation,
-                      statusMessage: _recoveryStatusMessage,
-                      onResume: _resumeUnfinishedOperation,
-                      onRollback: _rollbackUnfinishedOperation,
-                      onDiscard: _discardUnfinishedOperation,
-                      onDismiss: () {
-                        setState(() {
-                          _unfinishedOperations =
-                              const <UnfinishedOperationSummary>[];
-                          _recoveryStatusMessage = null;
-                        });
-                      },
-                    ),
-                    Expanded(
-                      child: FocusTraversalGroup(
-                        child: AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 220),
-                          switchInCurve: Curves.easeOutCubic,
-                          switchOutCurve: Curves.easeInCubic,
-                          transitionBuilder: (child, animation) {
-                            final slideAnimation = Tween<Offset>(
-                              begin: const Offset(0, 0.015),
-                              end: Offset.zero,
-                            ).animate(animation);
+            body: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                FocusTraversalGroup(child: sidebar),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      UnfinishedOperationBanner(
+                        operations: _unfinishedOperations,
+                        isBusy: _isRecoveringOperation,
+                        statusMessage: _recoveryStatusMessage,
+                        onResume: _resumeUnfinishedOperation,
+                        onRollback: _rollbackUnfinishedOperation,
+                        onDiscard: _discardUnfinishedOperation,
+                        onDismiss: () {
+                          setState(() {
+                            _unfinishedOperations =
+                                const <UnfinishedOperationSummary>[];
+                            _recoveryStatusMessage = null;
+                          });
+                        },
+                      ),
+                      Expanded(
+                        child: FocusTraversalGroup(
+                          child: AnimatedSwitcher(
+                            duration: disableAnimations
+                                ? Duration.zero
+                                : const Duration(milliseconds: 220),
+                            switchInCurve: Curves.easeOutCubic,
+                            switchOutCurve: Curves.easeInCubic,
+                            transitionBuilder: (child, animation) {
+                              if (disableAnimations) {
+                                return child;
+                              }
+                              final slideAnimation = Tween<Offset>(
+                                begin: const Offset(0, 0.015),
+                                end: Offset.zero,
+                              ).animate(animation);
 
-                            return FadeTransition(
-                              opacity: animation,
-                              child: SlideTransition(
-                                position: slideAnimation,
-                                child: child,
-                              ),
-                            );
-                          },
-                          child: activePage,
+                              return FadeTransition(
+                                opacity: animation,
+                                child: SlideTransition(
+                                  position: slideAnimation,
+                                  child: child,
+                                ),
+                              );
+                            },
+                            child: activePage,
+                          ),
                         ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
-      ),
       ),
     );
   }
@@ -893,6 +949,30 @@ class _AppShellState extends State<AppShell> {
       Navigator.of(context).push<void>(
         MaterialPageRoute<void>(
           builder: (_) => PlacesPage(controller: controller),
+        ),
+      ),
+    );
+  }
+
+  void _openLabsScreen() {
+    if (!mounted) {
+      return;
+    }
+    unawaited(
+      Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => Scaffold(
+            appBar: AppBar(title: const Text('Labs & Experimental Tools')),
+            body: LabsPage(
+              developerController: widget.developerController,
+              developerCacheController: widget.developerCacheController,
+              dependencyManagerController: widget.dependencyManagerController,
+              automationController: widget.automationController,
+              updatesController: widget.updatesController,
+              featureFlagService: widget.featureFlagService,
+              onFlagsChanged: () => unawaited(_refreshFeatureFlags()),
+            ),
+          ),
         ),
       ),
     );

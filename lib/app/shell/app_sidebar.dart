@@ -2,29 +2,33 @@ import 'package:material_ui/material_ui.dart';
 import 'package:storage_keeper/app/shell/v2_destination.dart';
 import 'package:storage_keeper/core/theme/app_spacing.dart';
 
-/// Persistent desktop side navigation for the Version 2 shell.
+/// Persistent, collapsible desktop side navigation for the Storium shell.
 ///
-/// Displays the four primary destinations (`Home`, `Storage`, `Organise`,
-/// `Maintain`) in the main list and pins `Activity` and `Settings` (plus
-/// optional `Labs` when enabled) to the footer.
+/// Displays strictly the six top-level destinations (`Home`, `Storage`,
+/// `Organise`, `Maintain` in the primary list; `Activity`, `Settings` pinned
+/// to the footer) and supports collapsing to a compact icon rail.
 class V2Sidebar extends StatelessWidget {
   /// Creates a [V2Sidebar].
   const V2Sidebar({
     required this.selectedDestination,
     required this.onDestinationSelected,
-    this.showLabs = false,
+    this.isCollapsed = false,
+    this.onToggleCollapsed,
     this.onOpenSearch,
     super.key,
   });
 
-  /// Currently active V2 destination.
+  /// Currently active destination.
   final V2Destination selectedDestination;
 
   /// Callback invoked when the user selects a destination.
   final ValueChanged<V2Destination> onDestinationSelected;
 
-  /// Whether the hidden `Labs` destination is pinned to the footer.
-  final bool showLabs;
+  /// Whether the sidebar is collapsed to compact icon-rail mode.
+  final bool isCollapsed;
+
+  /// Optional callback invoked when the user toggles collapse/expand.
+  final VoidCallback? onToggleCollapsed;
 
   /// Optional callback to open the universal search & command palette.
   final VoidCallback? onOpenSearch;
@@ -32,50 +36,68 @@ class V2Sidebar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final primary = V2Destination.primaryValues;
-    final footer = <V2Destination>[
-      ...V2Destination.footerValues,
-      if (showLabs) V2Destination.labs,
-    ];
+    final footer = V2Destination.footerValues;
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    final targetWidth = isCollapsed
+        ? AppSpacing.sidebarCollapsedWidth
+        : AppSpacing.sidebarWidth;
 
-    return _SidebarContainer(
-      onOpenSearch: onOpenSearch,
-      primaryList: ListView.separated(
-        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
-        itemCount: primary.length,
-        separatorBuilder: (_, _) => const SizedBox(height: AppSpacing.xs),
-        itemBuilder: (context, index) {
-          final destination = primary[index];
-          return _SidebarItem(
-            label: destination.label,
-            icon: destination.icon,
-            selectedIcon: destination.selectedIcon,
-            shortcutHint: 'Alt+${index + 1}',
-            isSelected: destination == selectedDestination,
-            onTap: () => onDestinationSelected(destination),
+    return AnimatedContainer(
+      duration: disableAnimations ? Duration.zero : AppSpacing.animDuration,
+      curve: AppSpacing.animCurve,
+      width: targetWidth,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final showExpanded = !isCollapsed && constraints.maxWidth >= 160;
+          return _SidebarContainer(
+            isExpanded: showExpanded,
+            isCollapsedState: isCollapsed,
+            onToggleCollapsed: onToggleCollapsed,
+            onOpenSearch: onOpenSearch,
+            primaryList: ListView.separated(
+              padding: EdgeInsets.symmetric(
+                horizontal: showExpanded ? AppSpacing.md : AppSpacing.sm,
+              ),
+              itemCount: primary.length,
+              separatorBuilder: (_, _) => const SizedBox(height: AppSpacing.xs),
+              itemBuilder: (context, index) {
+                final destination = primary[index];
+                return _SidebarItem(
+                  label: destination.label,
+                  icon: destination.icon,
+                  selectedIcon: destination.selectedIcon,
+                  shortcutHint: 'Alt+${index + 1}',
+                  isSelected: destination == selectedDestination,
+                  isExpanded: showExpanded,
+                  onTap: () => onDestinationSelected(destination),
+                );
+              },
+            ),
+            footerSection: Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: showExpanded ? AppSpacing.md : AppSpacing.sm,
+                vertical: AppSpacing.sm,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (var i = 0; i < footer.length; i++) ...[
+                    if (i > 0) const SizedBox(height: AppSpacing.xs),
+                    _SidebarItem(
+                      label: footer[i].label,
+                      icon: footer[i].icon,
+                      selectedIcon: footer[i].selectedIcon,
+                      shortcutHint: 'Alt+${primary.length + i + 1}',
+                      isSelected: footer[i] == selectedDestination,
+                      isExpanded: showExpanded,
+                      onTap: () => onDestinationSelected(footer[i]),
+                    ),
+                  ],
+                ],
+              ),
+            ),
           );
         },
-      ),
-      footerSection: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.md,
-          vertical: AppSpacing.sm,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (var i = 0; i < footer.length; i++) ...[
-              if (i > 0) const SizedBox(height: AppSpacing.xs),
-              _SidebarItem(
-                label: footer[i].label,
-                icon: footer[i].icon,
-                selectedIcon: footer[i].selectedIcon,
-                shortcutHint: 'Alt+${primary.length + i + 1}',
-                isSelected: footer[i] == selectedDestination,
-                onTap: () => onDestinationSelected(footer[i]),
-              ),
-            ],
-          ],
-        ),
       ),
     );
   }
@@ -83,13 +105,19 @@ class V2Sidebar extends StatelessWidget {
 
 class _SidebarContainer extends StatelessWidget {
   const _SidebarContainer({
+    required this.isExpanded,
+    required this.isCollapsedState,
     required this.primaryList,
     this.footerSection,
+    this.onToggleCollapsed,
     this.onOpenSearch,
   });
 
+  final bool isExpanded;
+  final bool isCollapsedState;
   final Widget primaryList;
   final Widget? footerSection;
+  final VoidCallback? onToggleCollapsed;
   final VoidCallback? onOpenSearch;
 
   @override
@@ -97,157 +125,224 @@ class _SidebarContainer extends StatelessWidget {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
 
-    return SizedBox(
-      width: AppSpacing.sidebarWidth,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: colorScheme.surface,
-          border: Border(
-            right: BorderSide(color: colorScheme.outlineVariant),
-          ),
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: colorScheme.surface,
+        border: Border(
+          right: BorderSide(color: colorScheme.outlineVariant),
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                AppSpacing.lg,
-                AppSpacing.lg,
-                AppSpacing.lg,
-                AppSpacing.md,
-              ),
-              child: Row(
-                children: [
-                  DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: colorScheme.primary,
-                      borderRadius: BorderRadius.circular(
-                        AppSpacing.controlRadius,
-                      ),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.all(AppSpacing.sm),
-                      child: Icon(
-                        Icons.inventory_2_outlined,
-                        size: 20,
-                        color: colorScheme.onPrimary,
-                      ),
-                    ),
+      ),
+      child: Column(
+        crossAxisAlignment:
+            isExpanded ? CrossAxisAlignment.start : CrossAxisAlignment.center,
+        children: [
+          Padding(
+            padding: isExpanded
+                ? const EdgeInsets.fromLTRB(
+                    AppSpacing.md,
+                    AppSpacing.md,
+                    AppSpacing.sm,
+                    AppSpacing.md,
+                  )
+                : const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.sm,
+                    vertical: AppSpacing.md,
                   ),
-                  const SizedBox(width: AppSpacing.md),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Storium',
-                          style: theme.textTheme.titleMedium,
-                        ),
-                        Text(
-                          'Storage Keeper',
-                          style: theme.textTheme.bodySmall,
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            if (onOpenSearch != null)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  AppSpacing.md,
-                  0,
-                  AppSpacing.md,
-                  AppSpacing.sm,
-                ),
-                child: Semantics(
-                  button: true,
-                  excludeSemantics: true,
-                  label: 'Open command palette and universal search',
-                  child: Tooltip(
-                    message: 'Open command palette & universal search (Ctrl+K)',
-                    child: InkWell(
-                    onTap: onOpenSearch,
-                    borderRadius: BorderRadius.circular(
-                      AppSpacing.controlRadius,
-                    ),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: AppSpacing.md,
-                        vertical: AppSpacing.sm,
-                      ),
-                      decoration: BoxDecoration(
-                        color: colorScheme.surfaceContainerHighest.withValues(
-                          alpha: 0.6,
-                        ),
-                        borderRadius: BorderRadius.circular(
-                          AppSpacing.controlRadius,
-                        ),
-                        border: Border.all(
-                          color: colorScheme.outlineVariant,
-                        ),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            Icons.search,
-                            size: 16,
-                            color: colorScheme.onSurfaceVariant,
+            child: isExpanded
+                ? Row(
+                    children: [
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: colorScheme.primary,
+                          borderRadius: BorderRadius.circular(
+                            AppSpacing.controlRadius,
                           ),
-                          const SizedBox(width: AppSpacing.sm),
-                          Expanded(
-                            child: Text(
-                              'Search or jump…',
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.all(AppSpacing.sm),
+                          child: Icon(
+                            Icons.inventory_2_outlined,
+                            size: 20,
+                            color: colorScheme.onPrimary,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: AppSpacing.sm),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Storium',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: colorScheme.onSurfaceVariant,
+                              style: theme.textTheme.titleMedium,
+                            ),
+                            Text(
+                              'Storage Keeper',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodySmall,
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (onToggleCollapsed != null)
+                        IconButton(
+                          tooltip: 'Collapse navigation (Ctrl+B)',
+                          visualDensity: VisualDensity.compact,
+                          onPressed: onToggleCollapsed,
+                          icon: const Icon(Icons.chevron_left, size: 20),
+                        ),
+                    ],
+                  )
+                : Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: colorScheme.primary,
+                          borderRadius: BorderRadius.circular(
+                            AppSpacing.controlRadius,
+                          ),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.all(AppSpacing.sm),
+                          child: Icon(
+                            Icons.inventory_2_outlined,
+                            size: 20,
+                            color: colorScheme.onPrimary,
+                          ),
+                        ),
+                      ),
+                      if (onToggleCollapsed != null) ...[
+                        const SizedBox(height: AppSpacing.xs),
+                        IconButton(
+                          tooltip: isCollapsedState
+                              ? 'Expand navigation (Ctrl+B)'
+                              : 'Collapse navigation (Ctrl+B)',
+                          visualDensity: VisualDensity.compact,
+                          onPressed: onToggleCollapsed,
+                          icon: Icon(
+                            isCollapsedState
+                                ? Icons.chevron_right
+                                : Icons.chevron_left,
+                            size: 20,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+          ),
+          if (onOpenSearch != null)
+            Padding(
+              padding: EdgeInsets.fromLTRB(
+                isExpanded ? AppSpacing.md : AppSpacing.sm,
+                0,
+                isExpanded ? AppSpacing.md : AppSpacing.sm,
+                AppSpacing.sm,
+              ),
+              child: Semantics(
+                button: true,
+                excludeSemantics: true,
+                label: 'Open command palette and universal search',
+                child: Tooltip(
+                  message: 'Open command palette & universal search (Ctrl+K)',
+                  child: isExpanded
+                      ? InkWell(
+                          onTap: onOpenSearch,
+                          borderRadius: BorderRadius.circular(
+                            AppSpacing.controlRadius,
+                          ),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: AppSpacing.md,
+                              vertical: AppSpacing.sm,
+                            ),
+                            decoration: BoxDecoration(
+                              color: colorScheme.surfaceContainerHighest
+                                  .withValues(alpha: 0.6),
+                              borderRadius: BorderRadius.circular(
+                                AppSpacing.controlRadius,
+                              ),
+                              border: Border.all(
+                                color: colorScheme.outlineVariant,
                               ),
                             ),
-                          ),
-                          Text(
-                            'Ctrl+K',
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: colorScheme.onSurfaceVariant,
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.search,
+                                  size: 16,
+                                  color: colorScheme.onSurfaceVariant,
+                                ),
+                                const SizedBox(width: AppSpacing.sm),
+                                Expanded(
+                                  child: Text(
+                                    'Search or jump…',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: colorScheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ),
+                                Text(
+                                  'Ctrl+K',
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: colorScheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
-                        ],
-                      ),
-                    ),
-                  ),
+                        )
+                      : IconButton(
+                          onPressed: onOpenSearch,
+                          icon: const Icon(Icons.search, size: 20),
+                        ),
                 ),
-                ),
-              ),
-            const Divider(height: 1),
-            const SizedBox(height: AppSpacing.md),
-            Expanded(child: primaryList),
-            if (footerSection != null) ...[
-              const Divider(height: 1),
-              footerSection!,
-            ],
-            const Divider(height: 1),
-            Padding(
-              padding: const EdgeInsets.all(AppSpacing.md),
-              child: Row(
-                children: [
-                  Icon(
-                    Icons.shield_outlined,
-                    size: 16,
-                    color: colorScheme.onSurfaceVariant,
-                  ),
-                  const SizedBox(width: AppSpacing.sm),
-                  Expanded(
-                    child: Text(
-                      'Local-only & recoverable',
-                      style: theme.textTheme.bodySmall,
-                    ),
-                  ),
-                ],
               ),
             ),
+          const Divider(height: 1),
+          const SizedBox(height: AppSpacing.md),
+          Expanded(child: primaryList),
+          if (footerSection != null) ...[
+            const Divider(height: 1),
+            footerSection!,
           ],
-        ),
+          const Divider(height: 1),
+          Padding(
+            padding: const EdgeInsets.all(AppSpacing.md),
+            child: isExpanded
+                ? Row(
+                    children: [
+                      Icon(
+                        Icons.shield_outlined,
+                        size: 16,
+                        color: colorScheme.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: AppSpacing.sm),
+                      Expanded(
+                        child: Text(
+                          'Local-only & recoverable',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      ),
+                    ],
+                  )
+                : Tooltip(
+                    message: 'Local-only & recoverable',
+                    child: Icon(
+                      Icons.shield_outlined,
+                      size: 16,
+                      color: colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+          ),
+        ],
       ),
     );
   }
@@ -260,6 +355,7 @@ class _SidebarItem extends StatelessWidget {
     required this.selectedIcon,
     required this.shortcutHint,
     required this.isSelected,
+    required this.isExpanded,
     required this.onTap,
   });
 
@@ -268,12 +364,14 @@ class _SidebarItem extends StatelessWidget {
   final IconData selectedIcon;
   final String shortcutHint;
   final bool isSelected;
+  final bool isExpanded;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
 
     return Semantics(
       selected: isSelected,
@@ -289,7 +387,9 @@ class _SidebarItem extends StatelessWidget {
             onTap: onTap,
             borderRadius: BorderRadius.circular(AppSpacing.controlRadius),
             child: AnimatedContainer(
-              duration: AppSpacing.animDuration,
+              duration: disableAnimations
+                  ? Duration.zero
+                  : AppSpacing.animDuration,
               curve: AppSpacing.animCurve,
               decoration: BoxDecoration(
                 color: isSelected
@@ -297,35 +397,47 @@ class _SidebarItem extends StatelessWidget {
                     : Colors.transparent,
                 borderRadius: BorderRadius.circular(AppSpacing.controlRadius),
               ),
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppSpacing.compact,
+              padding: EdgeInsets.symmetric(
+                horizontal: isExpanded ? AppSpacing.compact : AppSpacing.sm,
                 vertical: 9,
               ),
-              child: Row(
-                children: [
-                  Icon(
-                    isSelected ? selectedIcon : icon,
-                    size: 18,
-                    color: isSelected
-                        ? colorScheme.onPrimaryContainer
-                        : colorScheme.onSurfaceVariant,
-                  ),
-                  const SizedBox(width: AppSpacing.compact),
-                  Expanded(
-                    child: Text(
-                      label,
-                      style: theme.textTheme.labelLarge?.copyWith(
-                        fontWeight: isSelected
-                            ? FontWeight.w600
-                            : FontWeight.w500,
+              child: isExpanded
+                  ? Row(
+                      children: [
+                        Icon(
+                          isSelected ? selectedIcon : icon,
+                          size: 18,
+                          color: isSelected
+                              ? colorScheme.onPrimaryContainer
+                              : colorScheme.onSurfaceVariant,
+                        ),
+                        const SizedBox(width: AppSpacing.compact),
+                        Expanded(
+                          child: Text(
+                            label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.labelLarge?.copyWith(
+                              fontWeight: isSelected
+                                  ? FontWeight.w600
+                                  : FontWeight.w500,
+                              color: isSelected
+                                  ? colorScheme.onPrimaryContainer
+                                  : colorScheme.onSurface,
+                            ),
+                          ),
+                        ),
+                      ],
+                    )
+                  : Center(
+                      child: Icon(
+                        isSelected ? selectedIcon : icon,
+                        size: 20,
                         color: isSelected
                             ? colorScheme.onPrimaryContainer
-                            : colorScheme.onSurface,
+                            : colorScheme.onSurfaceVariant,
                       ),
                     ),
-                  ),
-                ],
-              ),
             ),
           ),
         ),

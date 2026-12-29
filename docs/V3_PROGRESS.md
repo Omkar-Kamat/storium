@@ -37,8 +37,8 @@ Copied from [V3_ROADMAP.md](V3_ROADMAP.md). All checkboxes start unchecked and m
 
 ## Phase 3 — Desktop experience (3 weeks)
 
-- [ ] Implement redesigned shell and existing destination layout.
-- [ ] Build shared file list/grid, toolbar, context menus and selection.
+- [x] Implement redesigned shell and existing destination layout.
+- [x] Build shared file list/grid, toolbar, context menus and selection.
 - [ ] Implement global operation centre interface.
 - [ ] Integrate Recovery into Activity.
 - [ ] Improve keyboard navigation, accessibility and workspace persistence.

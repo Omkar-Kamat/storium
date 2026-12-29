@@ -7,6 +7,7 @@ import 'package:storage_keeper/app/app.dart';
 import 'package:storage_keeper/app/database_migration_error_screen.dart';
 import 'package:storage_keeper/app/shell/app_shell.dart';
 import 'package:storage_keeper/app/shell/method_channel_system_tray_service.dart';
+import 'package:storage_keeper/app/shell/method_channel_window_geometry_bridge.dart';
 import 'package:storage_keeper/app/shell/v2_destination.dart';
 import 'package:storage_keeper/core/auth/auth.dart';
 import 'package:storage_keeper/core/database/database.dart';
@@ -26,6 +27,7 @@ import 'package:storage_keeper/core/services/resumable_batch_move_runner.dart';
 import 'package:storage_keeper/core/services/safe_file_mover.dart';
 import 'package:storage_keeper/core/services/safe_trash_service.dart';
 import 'package:storage_keeper/core/services/settings_service.dart';
+import 'package:storage_keeper/core/services/workspace_preferences_service.dart';
 import 'package:storage_keeper/features/activity/data/local_activity_service.dart';
 import 'package:storage_keeper/features/activity/ui/activity_controller.dart';
 import 'package:storage_keeper/features/auto_care/data/local_auto_care_service.dart';
@@ -540,10 +542,11 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
   final savedV2DestinationName = await settingsService.getString(
     AppShell.lastVisitedV2DestinationKey,
   );
-  var initialV2Destination = V2Destination.fromName(savedV2DestinationName);
-  if (initialV2Destination == V2Destination.labs && !initialLabsEnabled) {
-    initialV2Destination = V2Destination.home;
-  }
+  final initialV2Destination =
+      V2Destination.fromName(savedV2DestinationName) ?? V2Destination.home;
+  final workspacePreferencesService =
+      DefaultWorkspacePreferencesService(settingsService);
+  final windowGeometryBridge = MethodChannelWindowGeometryBridge();
 
   final fastNavigationService = LocalFastNavigationService(
     scanCacheRepository: scanCacheRepository,
@@ -595,6 +598,8 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
       fastNavigationService: fastNavigationService,
       operationJournalService: operationJournalService,
       batchMoveRunner: batchMoveRunner,
+      workspacePreferencesService: workspacePreferencesService,
+      windowGeometryBridge: windowGeometryBridge,
     ),
   );
 }

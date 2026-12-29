@@ -3,12 +3,14 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/services/workspace_preferences_service.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/utils/byte_formatter.dart';
 import '../../../core/widgets/app_confirm_dialog.dart';
 import '../../../core/widgets/app_context_menu.dart';
 import '../../../core/widgets/app_toast.dart';
 import '../../../core/widgets/empty_state.dart';
+import '../../../core/widgets/resizable_split_pane.dart';
 import '../../../core/widgets/stat_row.dart';
 import '../../dashboard/domain/storage_category.dart';
 import '../../developer/ui/developer_cache_controller.dart';
@@ -64,6 +66,8 @@ class StorageExplorerPage extends StatefulWidget {
     this.onManageDevFolders,
     this.initialViewMode = StorageViewMode.explorer,
     this.onRefreshStorage,
+    this.workspacePreferencesService,
+    this.initialDetailPanelRatio = 0.30,
     super.key,
   });
 
@@ -102,6 +106,12 @@ class StorageExplorerPage extends StatefulWidget {
 
   /// Optional callback to trigger a background storage rescan.
   final Future<void> Function()? onRefreshStorage;
+
+  /// Optional preferences service used to remember detail panel width.
+  final WorkspacePreferencesService? workspacePreferencesService;
+
+  /// Initial detail panel width ratio when [ExplorerPreviewPanel] is visible.
+  final double initialDetailPanelRatio;
 
   @override
   State<StorageExplorerPage> createState() => _StorageExplorerPageState();
@@ -915,42 +925,49 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
         !selected.isFolder &&
         MediaQuery.sizeOf(context).width >= 860;
 
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Expanded(
-          flex: 3,
-          child: Card(
-            margin: EdgeInsets.zero,
-            clipBehavior: Clip.antiAlias,
-            child: ListView.builder(
-              itemCount: snapshot.entries.length,
-              itemExtent: rowExtent,
-              itemBuilder: (context, index) {
-                final entry = snapshot.entries[index];
-                final isSelected = selected?.path == entry.path;
-                return _ExplorerRow(
-                  entry: entry,
-                  isSelected: isSelected,
-                  onTap: () {
-                    _listFocusNode.requestFocus();
-                    if (entry.isFolder) {
-                      unawaited(controller.openEntry(entry));
-                    } else {
-                      unawaited(controller.selectEntry(entry));
-                    }
-                  },
-                  contextMenuItemsBuilder: () => _buildContextMenuItems(entry),
-                );
-              },
-            ),
+    final listCard = Card(
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      child: ListView.builder(
+        itemCount: snapshot.entries.length,
+        itemExtent: rowExtent,
+        itemBuilder: (context, index) {
+          final entry = snapshot.entries[index];
+          final isSelected = selected?.path == entry.path;
+          return _ExplorerRow(
+            entry: entry,
+            isSelected: isSelected,
+            onTap: () {
+              _listFocusNode.requestFocus();
+              if (entry.isFolder) {
+                unawaited(controller.openEntry(entry));
+              } else {
+                unawaited(controller.selectEntry(entry));
+              }
+            },
+            contextMenuItemsBuilder: () => _buildContextMenuItems(entry),
+          );
+        },
+      ),
+    );
+
+    return ResizableSplitPane(
+      primary: listCard,
+      showSecondary: showSidePreview,
+      initialRatio: widget.initialDetailPanelRatio,
+      minPrimaryWidth: 400,
+      minSecondaryWidth: 260,
+      onRatioChangeEnd: (ratio) {
+        unawaited(
+          widget.workspacePreferencesService?.setPanelRatio(
+            'storage_preview',
+            ratio,
           ),
-        ),
-        if (showSidePreview) ...[
-          const SizedBox(width: AppSpacing.md),
-          SizedBox(
-            width: 300,
-            child: ExplorerPreviewPanel(
+        );
+      },
+      secondary: selected == null
+          ? const SizedBox.shrink()
+          : ExplorerPreviewPanel(
               entry: selected,
               previewData: controller.previewData,
               isLoading: controller.isLoadingPreview,
@@ -963,9 +980,6 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
                   ? null
                   : () => unawaited(_confirmMoveToRecovery(selected)),
             ),
-          ),
-        ],
-      ],
     );
   }
 }
