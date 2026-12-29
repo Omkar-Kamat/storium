@@ -174,6 +174,21 @@ class StorageExplorerController extends ChangeNotifier {
     await load();
   }
 
+  /// Navigates to [parentPath] and selects [filePath] if present (SNP-05).
+  Future<void> navigateToFile(String parentPath, String filePath) async {
+    await navigateTo(parentPath);
+    final entries = _snapshot?.entries;
+    if (entries == null) {
+      return;
+    }
+    for (final entry in entries) {
+      if (entry.path == filePath) {
+        await selectEntry(entry);
+        return;
+      }
+    }
+  }
+
   /// Drills down into [entry] if it is a folder, or opens Quick Look if a file.
   Future<void> openEntry(ExplorerEntry entry) async {
     if (entry.isFolder) {

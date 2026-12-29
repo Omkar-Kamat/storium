@@ -67,6 +67,7 @@ import 'package:storage_keeper/features/places/ui/places_controller.dart';
 import 'package:storage_keeper/features/settings/data/local_settings_bundle_service.dart';
 import 'package:storage_keeper/features/settings/ui/settings_controller.dart';
 import 'package:storage_keeper/features/storage/data/local_smart_cleanup_service.dart';
+import 'package:storage_keeper/features/storage/data/local_snapshot_retention_service.dart';
 import 'package:storage_keeper/features/storage/data/local_storage_explorer_service.dart';
 import 'package:storage_keeper/features/storage/data/local_storage_timeline_service.dart';
 import 'package:storage_keeper/features/storage/ui/recovery_controller.dart';
@@ -171,6 +172,11 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
     settingsService: settingsService,
   );
   final scanSnapshotsRepository = SqliteScanSnapshotsRepository(database);
+  final storageSnapshotsRepository = SqliteStorageSnapshotsRepository(database);
+  final snapshotRetentionService = LocalSnapshotRetentionService(
+    settingsService: settingsService,
+    snapshotsRepository: storageSnapshotsRepository,
+  );
   final protectedLocationsRepository =
       SqliteProtectedLocationsRepository(database);
   final safetyPolicy = DefaultSafetyPolicy(
@@ -247,6 +253,8 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
     coordinator: indexScanCoordinator,
     settingsService: settingsService,
     scanSnapshotsRepository: scanSnapshotsRepository,
+    storageSnapshotsRepository: storageSnapshotsRepository,
+    snapshotRetentionService: snapshotRetentionService,
     protectedLocationsRepository: protectedLocationsRepository,
     watcher: indexWatcher,
   );
@@ -446,6 +454,8 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
   );
   final storageTimelineService = LocalStorageTimelineService(
     snapshotsRepository: scanSnapshotsRepository,
+    storageSnapshotsRepository: storageSnapshotsRepository,
+    retentionService: snapshotRetentionService,
   );
   final storageTimelineController = StorageTimelineController(
     service: storageTimelineService,

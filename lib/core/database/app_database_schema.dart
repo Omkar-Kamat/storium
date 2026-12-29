@@ -1,7 +1,7 @@
 /// SQLite schema definitions and table/column constants for Storium.
 abstract final class AppDatabaseSchema {
   /// Current SQLite schema version stored in `PRAGMA user_version`.
-  static const int currentVersion = 5;
+  static const int currentVersion = 6;
 
   /// Name of the action log table.
   static const String actionLogTable = 'action_log';
@@ -69,6 +69,12 @@ abstract final class AppDatabaseSchema {
 
   /// Name of the V3 durable operation pipeline step journal table.
   static const String operationJournalStepsTable = 'operation_journal_steps';
+
+  /// Name of the V3 compact historical storage snapshots table.
+  static const String storageSnapshotsTable = 'storage_snapshots';
+
+  /// Name of the V3 compact snapshot file-level detail table.
+  static const String storageSnapshotFilesTable = 'storage_snapshot_files';
 
   /// DDL statements executed when initializing schema version 1.
   static const List<String> createV1Statements = <String>[
@@ -458,5 +464,47 @@ abstract final class AppDatabaseSchema {
     ''',
     'CREATE INDEX idx_op_steps_operation ON $operationJournalStepsTable (operation_id, step_index ASC)',
     'CREATE INDEX idx_op_steps_status ON $operationJournalStepsTable (operation_id, status)',
+  ];
+
+  /// DDL statements executed when upgrading to schema version 6 (SNP-01..06).
+  static const List<String> createV6Statements = <String>[
+    '''
+    CREATE TABLE $storageSnapshotsTable (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      snapshot_key TEXT NOT NULL UNIQUE,
+      volume_key TEXT NOT NULL,
+      volume_label TEXT NOT NULL DEFAULT '',
+      root_path TEXT NOT NULL,
+      snapshot_date TEXT NOT NULL,
+      captured_at INTEGER NOT NULL,
+      total_bytes INTEGER NOT NULL DEFAULT 0,
+      allocated_bytes INTEGER NOT NULL DEFAULT 0,
+      file_count INTEGER NOT NULL DEFAULT 0,
+      dir_count INTEGER NOT NULL DEFAULT 0,
+      skipped_count INTEGER NOT NULL DEFAULT 0,
+      is_stale INTEGER NOT NULL DEFAULT 0,
+      detail_level TEXT NOT NULL DEFAULT 'detailed',
+      category_breakdown_json TEXT NOT NULL DEFAULT '{}',
+      folder_breakdown_json TEXT NOT NULL DEFAULT '[]'
+    )
+    ''',
+    'CREATE INDEX idx_storage_snapshots_volume_time ON $storageSnapshotsTable (volume_key, captured_at DESC)',
+    'CREATE INDEX idx_storage_snapshots_date ON $storageSnapshotsTable (snapshot_date DESC, captured_at DESC)',
+    'CREATE INDEX idx_storage_snapshots_detail ON $storageSnapshotsTable (detail_level, captured_at)',
+    '''
+    CREATE TABLE $storageSnapshotFilesTable (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      snapshot_id INTEGER NOT NULL REFERENCES $storageSnapshotsTable(id) ON DELETE CASCADE,
+      path TEXT NOT NULL,
+      name TEXT NOT NULL,
+      parent_path TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'other',
+      size_bytes INTEGER NOT NULL DEFAULT 0,
+      modified_at INTEGER NOT NULL DEFAULT 0,
+      UNIQUE(snapshot_id, path)
+    )
+    ''',
+    'CREATE INDEX idx_storage_snapshot_files_snap_size ON $storageSnapshotFilesTable (snapshot_id, size_bytes DESC)',
+    'CREATE INDEX idx_storage_snapshot_files_snap_path ON $storageSnapshotFilesTable (snapshot_id, path)',
   ];
 }

@@ -295,6 +295,13 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
     await widget.controller.navigateTo(folderPath);
   }
 
+  Future<void> _openFileFromTimeline(String parentPath, String filePath) async {
+    setState(() {
+      _viewMode = StorageViewMode.explorer;
+    });
+    await widget.controller.navigateToFile(parentPath, filePath);
+  }
+
   Future<void> _openCategoryFromTimeline(StorageCategory category) async {
     setState(() {
       _viewMode = StorageViewMode.explorer;
@@ -614,6 +621,7 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
                         child: StorageTimelineView(
                           controller: widget.timelineController!,
                           onOpenFolder: _openFolderFromTimeline,
+                          onOpenFile: _openFileFromTimeline,
                           onOpenCategory: _openCategoryFromTimeline,
                         ),
                       )

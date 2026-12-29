@@ -48,7 +48,7 @@ Copied from [V3_ROADMAP.md](V3_ROADMAP.md). All checkboxes start unchecked and m
 ## Phase 4 — Storage intelligence (3 weeks)
 
 - [x] Interactive treemap with drill-down and list synchronisation.
-- [ ] Snapshot comparison and historical delta attribution.
+- [x] Snapshot comparison and historical delta attribution.
 - [ ] Application-aware Smart Cleanup and deduplicated previews.
 - [ ] Optimise exact duplicate detection and photo similarity.
 - [ ] Upgrade Best Copy comparison and reasoning.

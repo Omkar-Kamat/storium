@@ -3,17 +3,20 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../../../core/database/models/scan_snapshot_entry.dart';
+import '../../../core/database/models/storage_snapshot_record.dart';
 import '../../../core/database/models/unified_index_models.dart';
 import '../../../core/database/repositories/index_scan_session_repository.dart';
 import '../../../core/database/repositories/index_volume_repository.dart';
 import '../../../core/database/repositories/protected_locations_repository.dart';
 import '../../../core/database/repositories/scan_snapshots_repository.dart';
+import '../../../core/database/repositories/storage_snapshots_repository.dart';
 import '../../../core/database/repositories/unified_index_repository.dart';
 import '../../../core/scanner/enumeration_models.dart';
 import '../../../core/scanner/filesystem_watcher.dart';
 import '../../../core/scanner/index_scan_coordinator.dart';
 import '../../../core/services/protected_location_checker.dart';
 import '../../../core/services/settings_service.dart';
+import '../../storage/domain/snapshot_retention_policy.dart';
 import '../domain/storage_category.dart';
 import '../domain/storage_scan_models.dart';
 import '../domain/storage_scanner.dart';
@@ -32,6 +35,8 @@ class SharedIndexStorageScanner implements StorageScanner {
     required this.coordinator,
     this.settingsService,
     this.scanSnapshotsRepository,
+    this.storageSnapshotsRepository,
+    this.snapshotRetentionService,
     this.protectedLocationsRepository,
     this.diskSpaceProvider = const LinuxDiskSpaceProvider(),
     this.watcher,
@@ -59,6 +64,12 @@ class SharedIndexStorageScanner implements StorageScanner {
 
   /// Optional daily snapshot repository for History / Storage Timeline parity.
   final ScanSnapshotsRepository? scanSnapshotsRepository;
+
+  /// Optional V3 compact historical snapshots repository (SNP-01).
+  final StorageSnapshotsRepository? storageSnapshotsRepository;
+
+  /// Optional snapshot retention policy service for auto-compaction (SNP-06).
+  final SnapshotRetentionService? snapshotRetentionService;
 
   /// Optional user-protected locations repository.
   final ProtectedLocationsRepository? protectedLocationsRepository;
@@ -213,55 +224,184 @@ class SharedIndexStorageScanner implements StorageScanner {
     required IndexDirectoryAggregate? rootAggregate,
     required List<FolderUsage> biggestFolders,
     required List<IndexDirectoryAggregate> childAggregates,
+    IndexVolume? volume,
+    IndexScanSession? session,
   }) async {
-    final repo = scanSnapshotsRepository;
-    if (repo == null) {
-      return;
-    }
-
     final utc = scannedAt.toUtc();
     final dateStr =
         '${utc.year.toString().padLeft(4, '0')}-'
         '${utc.month.toString().padLeft(2, '0')}-'
         '${utc.day.toString().padLeft(2, '0')}';
 
-    final rootBreakdownJson = rootAggregate == null
-        ? null
-        : _encodeTimelineBreakdown(
-            _decodeBreakdownJson(rootAggregate.categoryBreakdownJson),
-          );
-
-    await repo.upsert(
-      ScanSnapshotEntry(
-        folderPath: rootPath,
-        snapshotDate: dateStr,
-        totalBytes: rootAggregate?.logicalSizeBytes ?? 0,
-        fileCount: rootAggregate?.recursiveFileCount ?? 0,
-        categoryBreakdownJson: rootBreakdownJson,
-        createdAt: utc,
-      ),
+    final rootBreakdownMap = _decodeBreakdownJson(
+      rootAggregate?.categoryBreakdownJson,
     );
+
+    final repo = scanSnapshotsRepository;
+    if (repo != null) {
+      final rootBreakdownJson = rootAggregate == null
+          ? null
+          : _encodeTimelineBreakdown(rootBreakdownMap);
+
+      await repo.upsert(
+        ScanSnapshotEntry(
+          folderPath: rootPath,
+          snapshotDate: dateStr,
+          totalBytes: rootAggregate?.logicalSizeBytes ?? 0,
+          fileCount: rootAggregate?.recursiveFileCount ?? 0,
+          categoryBreakdownJson: rootBreakdownJson,
+          createdAt: utc,
+        ),
+      );
+
+      final aggById = <int, IndexDirectoryAggregate>{
+        for (final agg in childAggregates) agg.directoryId: agg,
+      };
+      for (final folder in biggestFolders) {
+        final dirEntry = await unifiedIndexRepository.getByPath(folder.path);
+        final agg = dirEntry?.id == null ? null : aggById[dirEntry!.id!];
+        await repo.upsert(
+          ScanSnapshotEntry(
+            folderPath: folder.path,
+            snapshotDate: dateStr,
+            totalBytes: folder.bytes,
+            fileCount: folder.fileCount,
+            categoryBreakdownJson: agg == null
+                ? null
+                : _encodeTimelineBreakdown(
+                    _decodeBreakdownJson(agg.categoryBreakdownJson),
+                  ),
+            createdAt: utc,
+          ),
+        );
+      }
+    }
+
+    final v3Repo = storageSnapshotsRepository;
+    if (v3Repo != null) {
+      await _persistV3CompactSnapshot(
+        v3Repo: v3Repo,
+        rootPath: rootPath,
+        dateStr: dateStr,
+        utc: utc,
+        rootAggregate: rootAggregate,
+        rootBreakdownMap: rootBreakdownMap,
+        biggestFolders: biggestFolders,
+        childAggregates: childAggregates,
+        volume: volume,
+        session: session,
+      );
+    }
+  }
+
+  Future<void> _persistV3CompactSnapshot({
+    required StorageSnapshotsRepository v3Repo,
+    required String rootPath,
+    required String dateStr,
+    required DateTime utc,
+    required IndexDirectoryAggregate? rootAggregate,
+    required Map<String, int> rootBreakdownMap,
+    required List<FolderUsage> biggestFolders,
+    required List<IndexDirectoryAggregate> childAggregates,
+    required IndexVolume? volume,
+    required IndexScanSession? session,
+  }) async {
+    final volumeKey = volume?.volumeKey ?? rootPath;
+    final volumeLabel = (volume != null && volume.label.trim().isNotEmpty)
+        ? volume.label.trim()
+        : rootPath;
+    final snapshotKey = '$volumeKey::$dateStr';
 
     final aggById = <int, IndexDirectoryAggregate>{
       for (final agg in childAggregates) agg.directoryId: agg,
     };
+    final folderSummaries = <StorageSnapshotFolderSummary>[];
     for (final folder in biggestFolders) {
       final dirEntry = await unifiedIndexRepository.getByPath(folder.path);
       final agg = dirEntry?.id == null ? null : aggById[dirEntry!.id!];
-      await repo.upsert(
-        ScanSnapshotEntry(
+      final folderCats = agg == null
+          ? const <String, int>{}
+          : _decodeBreakdownJson(agg.categoryBreakdownJson);
+      folderSummaries.add(
+        StorageSnapshotFolderSummary(
           folderPath: folder.path,
-          snapshotDate: dateStr,
           totalBytes: folder.bytes,
+          allocatedBytes: agg?.allocatedSizeBytes ?? folder.bytes,
           fileCount: folder.fileCount,
-          categoryBreakdownJson: agg == null
-              ? null
-              : _encodeTimelineBreakdown(
-                  _decodeBreakdownJson(agg.categoryBreakdownJson),
-                ),
-          createdAt: utc,
+          categoryBreakdown: folderCats,
         ),
       );
+    }
+
+    final totalFiles = rootAggregate?.recursiveFileCount ?? 0;
+    const maxCompactFiles = 2000;
+    const largeFileThresholdBytes = 1024 * 1024;
+    final fileRecords = <StorageSnapshotFileRecord>[];
+
+    final volumeId = volume?.id;
+    if (volumeId != null) {
+      final page = await unifiedIndexRepository.queryEntriesKeyset(
+        IndexEntryQuery(
+          volumeId: volumeId,
+          pathPrefix: rootPath,
+          entryKind: IndexEntryKind.file,
+        ),
+        limit: maxCompactFiles,
+      );
+      for (final entry in page.items) {
+        if (totalFiles > maxCompactFiles &&
+            entry.logicalSizeBytes < largeFileThresholdBytes) {
+          continue;
+        }
+        final slashIdx = entry.path.lastIndexOf('/');
+        final parentPath = slashIdx > 0
+            ? entry.path.substring(0, slashIdx)
+            : '/';
+        fileRecords.add(
+          StorageSnapshotFileRecord(
+            path: entry.path,
+            name: entry.name,
+            parentPath: parentPath,
+            category: entry.category,
+            sizeBytes: entry.logicalSizeBytes,
+            modifiedAt: DateTime.fromMillisecondsSinceEpoch(
+              entry.modifiedAt,
+              isUtc: true,
+            ),
+          ),
+        );
+      }
+    }
+
+    final record = StorageSnapshotRecord(
+      snapshotKey: snapshotKey,
+      volumeKey: volumeKey,
+      volumeLabel: volumeLabel,
+      rootPath: rootPath,
+      snapshotDate: dateStr,
+      capturedAt: utc,
+      totalBytes: rootAggregate?.logicalSizeBytes ?? session?.logicalBytes ?? 0,
+      allocatedBytes:
+          rootAggregate?.allocatedSizeBytes ?? session?.allocatedBytes ?? 0,
+      fileCount: totalFiles,
+      dirCount: rootAggregate?.recursiveDirCount ?? session?.dirsDiscovered ?? 0,
+      skippedCount: session?.skippedCount ?? 0,
+      isStale:
+          (session?.isStale ?? false) ||
+          (session != null && session.status != ScanSessionStatus.completed),
+      detailLevel: SnapshotDetailLevel.detailed,
+      categoryBreakdown: rootBreakdownMap,
+      folderSummaries: folderSummaries,
+    );
+
+    await v3Repo.upsertSnapshot(record, files: fileRecords);
+
+    final retentionService = snapshotRetentionService;
+    if (retentionService != null) {
+      final policy = await retentionService.getPolicy();
+      if (policy.autoCompact) {
+        await retentionService.applyRetention(asOfUtc: utc);
+      }
     }
   }
 
@@ -453,6 +593,8 @@ class _SharedIndexScanSession implements StorageScanSession {
         rootAggregate: rootAggregate,
         biggestFolders: biggestFolders,
         childAggregates: childAggregates,
+        volume: latest?.volume,
+        session: latest?.session,
       );
 
       final snapshot = StorageScanSnapshot(
