@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'settings_service.dart';
@@ -145,6 +146,116 @@ class NotificationPreferences {
   }
 }
 
+/// Destination opened when the user clicks an actionable notification.
+enum NotificationActionTarget {
+  /// Open the Activity operation centre.
+  openActivity,
+
+  /// Open Recovery inside Activity.
+  openRecovery,
+
+  /// Open Maintain (updates & system maintenance).
+  openMaintain,
+
+  /// Open Organise (file inbox & swipe review).
+  openOrganise,
+
+  /// Open Home dashboard.
+  openHome,
+
+  /// Open Developer Labs.
+  openDeveloper,
+}
+
+/// Consolidated, actionable notification shown in Activity (`OPS-09`).
+class ConsolidatedNotification {
+  /// Creates a [ConsolidatedNotification].
+  const ConsolidatedNotification({
+    required this.id,
+    required this.type,
+    required this.title,
+    required this.body,
+    required this.occurrenceCount,
+    required this.createdAt,
+    required this.updatedAt,
+    required this.actionLabel,
+    required this.actionTarget,
+  });
+
+  /// Stable identifier for this consolidated notification bucket.
+  final String id;
+
+  /// Notification category.
+  final NotificationType type;
+
+  /// Short human-readable title.
+  final String title;
+
+  /// Plain-language body / latest summary.
+  final String body;
+
+  /// Number of events consolidated into this notification.
+  final int occurrenceCount;
+
+  /// UTC timestamp when first recorded.
+  final DateTime createdAt;
+
+  /// UTC timestamp when most recently updated.
+  final DateTime updatedAt;
+
+  /// Action button label (e.g. "Open Maintain", "Review in Organise").
+  final String actionLabel;
+
+  /// Target destination for the action button.
+  final NotificationActionTarget actionTarget;
+
+  /// Returns a copy with updated fields.
+  ConsolidatedNotification copyWith({
+    String? title,
+    String? body,
+    int? occurrenceCount,
+    DateTime? updatedAt,
+    String? actionLabel,
+    NotificationActionTarget? actionTarget,
+  }) {
+    return ConsolidatedNotification(
+      id: id,
+      type: type,
+      title: title ?? this.title,
+      body: body ?? this.body,
+      occurrenceCount: occurrenceCount ?? this.occurrenceCount,
+      createdAt: createdAt,
+      updatedAt: updatedAt ?? this.updatedAt,
+      actionLabel: actionLabel ?? this.actionLabel,
+      actionTarget: actionTarget ?? this.actionTarget,
+    );
+  }
+}
+
+/// Streamed feed of consolidated, actionable notifications (`OPS-09`).
+abstract interface class ConsolidatedNotificationFeed {
+  /// Currently active consolidated notifications (newest first).
+  List<ConsolidatedNotification> get activeNotifications;
+
+  /// Broadcast stream of active consolidated notifications.
+  Stream<List<ConsolidatedNotification>> get notificationsStream;
+
+  /// Records or merges an actionable notification into the consolidated feed.
+  void recordActionableNotification({
+    required NotificationType type,
+    required String title,
+    required String body,
+    String? actionLabel,
+    NotificationActionTarget? actionTarget,
+  });
+
+  /// Dismisses the consolidated notification with [id].
+  void dismissNotification(String id);
+
+  /// Clears all active consolidated notifications.
+  void clearNotifications();
+}
+
 /// Abstraction for sending desktop notifications and managing preferences.
 abstract interface class DesktopNotificationService {
   /// Loads the current [NotificationPreferences].
@@ -211,7 +322,8 @@ typedef NotificationCommandRunner = Future<ProcessResult> Function(
 );
 
 /// Pure-Dart Linux desktop notification service using `notify-send`.
-class LocalDesktopNotificationService implements DesktopNotificationService {
+class LocalDesktopNotificationService
+    implements DesktopNotificationService, ConsolidatedNotificationFeed {
   /// Creates a [LocalDesktopNotificationService].
   LocalDesktopNotificationService({
     required this._settingsService,
@@ -223,6 +335,116 @@ class LocalDesktopNotificationService implements DesktopNotificationService {
   final SettingsService _settingsService;
   final NotificationCommandRunner _commandRunner;
   final DateTime Function() _clock;
+  final List<ConsolidatedNotification> _notifications =
+      <ConsolidatedNotification>[];
+  final StreamController<List<ConsolidatedNotification>>
+      _notificationsController =
+      StreamController<List<ConsolidatedNotification>>.broadcast();
+
+  @override
+  List<ConsolidatedNotification> get activeNotifications =>
+      List<ConsolidatedNotification>.unmodifiable(_notifications);
+
+  @override
+  Stream<List<ConsolidatedNotification>> get notificationsStream =>
+      _notificationsController.stream;
+
+  @override
+  void recordActionableNotification({
+    required NotificationType type,
+    required String title,
+    required String body,
+    String? actionLabel,
+    NotificationActionTarget? actionTarget,
+  }) {
+    final now = _clock().toUtc();
+    final defaults = _defaultActionForType(type);
+    final resolvedLabel = actionLabel ?? defaults.$1;
+    final resolvedTarget = actionTarget ?? defaults.$2;
+    final bucketId = 'notif_${type.name}';
+
+    final existingIdx = _notifications.indexWhere((n) => n.id == bucketId);
+    if (existingIdx >= 0) {
+      final existing = _notifications[existingIdx];
+      _notifications.removeAt(existingIdx);
+      _notifications.insert(
+        0,
+        existing.copyWith(
+          title: title,
+          body: body,
+          occurrenceCount: existing.occurrenceCount + 1,
+          updatedAt: now,
+          actionLabel: resolvedLabel,
+          actionTarget: resolvedTarget,
+        ),
+      );
+    } else {
+      _notifications.insert(
+        0,
+        ConsolidatedNotification(
+          id: bucketId,
+          type: type,
+          title: title,
+          body: body,
+          occurrenceCount: 1,
+          createdAt: now,
+          updatedAt: now,
+          actionLabel: resolvedLabel,
+          actionTarget: resolvedTarget,
+        ),
+      );
+    }
+    if (!_notificationsController.isClosed) {
+      _notificationsController.add(activeNotifications);
+    }
+  }
+
+  @override
+  void dismissNotification(String id) {
+    final before = _notifications.length;
+    _notifications.removeWhere((n) => n.id == id);
+    if (_notifications.length != before && !_notificationsController.isClosed) {
+      _notificationsController.add(activeNotifications);
+    }
+  }
+
+  @override
+  void clearNotifications() {
+    if (_notifications.isEmpty) {
+      return;
+    }
+    _notifications.clear();
+    if (!_notificationsController.isClosed) {
+      _notificationsController.add(activeNotifications);
+    }
+  }
+
+  static (String, NotificationActionTarget) _defaultActionForType(
+    NotificationType type,
+  ) {
+    return switch (type) {
+      NotificationType.weeklyReview => (
+        'Review in Organise',
+        NotificationActionTarget.openOrganise,
+      ),
+      NotificationType.updatesReady => (
+        'Open Maintain',
+        NotificationActionTarget.openMaintain,
+      ),
+      NotificationType.lowSpace => (
+        'Review space',
+        NotificationActionTarget.openHome,
+      ),
+      NotificationType.automaticRunSummary => (
+        'View in Activity',
+        NotificationActionTarget.openActivity,
+      ),
+      NotificationType.developerAlerts => (
+        'Open Labs',
+        NotificationActionTarget.openDeveloper,
+      ),
+    };
+  }
 
   @override
   Future<NotificationPreferences> loadPreferences() async {
@@ -271,6 +493,12 @@ class LocalDesktopNotificationService implements DesktopNotificationService {
         return false;
       }
     }
+
+    recordActionableNotification(
+      type: type,
+      title: title,
+      body: body,
+    );
 
     final urgency = type == NotificationType.lowSpace ? 'critical' : 'normal';
     try {

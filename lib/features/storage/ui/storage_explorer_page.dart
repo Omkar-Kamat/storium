@@ -640,7 +640,6 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
         ),
         if (widget.smartCleanupController != null ||
             widget.timelineController != null ||
-            widget.recoveryController != null ||
             _hasHibernationModule) ...[
           SegmentedButton<StorageViewMode>(
             segments: <ButtonSegment<StorageViewMode>>[
@@ -660,12 +659,6 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
                   value: StorageViewMode.timeline,
                   icon: Icon(Icons.timeline, size: 16),
                   label: Text('Where space went'),
-                ),
-              if (widget.recoveryController != null)
-                const ButtonSegment<StorageViewMode>(
-                  value: StorageViewMode.recovery,
-                  icon: Icon(Icons.restore_from_trash_outlined, size: 16),
-                  label: Text('Recovery'),
                 ),
               if (_hasHibernationModule)
                 const ButtonSegment<StorageViewMode>(

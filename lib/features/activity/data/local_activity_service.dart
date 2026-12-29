@@ -279,6 +279,41 @@ class LocalActivityService implements ActivityService {
     );
   }
 
+  @override
+  Future<BatchUndoResult> batchUndo(List<ActivityItem> items) async {
+    final undoable = items.where((item) => item.canUndo).toList(growable: false);
+    if (undoable.isEmpty) {
+      return const BatchUndoResult(
+        succeededCount: 0,
+        failedCount: 0,
+        message: 'No undoable items selected.',
+      );
+    }
+
+    var succeeded = 0;
+    var failed = 0;
+    final failures = <String>[];
+    for (final item in undoable) {
+      final result = await undoActivity(item);
+      if (result.success) {
+        succeeded++;
+      } else {
+        failed++;
+        failures.add('${item.title}: ${result.message}');
+      }
+    }
+
+    final summary = failed == 0
+        ? 'Undid $succeeded action(s) successfully.'
+        : 'Undid $succeeded action(s); $failed failed.';
+    return BatchUndoResult(
+      succeededCount: succeeded,
+      failedCount: failed,
+      message: summary,
+      failures: failures,
+    );
+  }
+
   Future<ActivityUndoResult> _undoTrash(ActivityItem item) async {
     final active = await _trashIndexRepository.getActive();
     TrashIndexEntry? match;
@@ -529,6 +564,18 @@ class LocalActivityService implements ActivityService {
       subtitle = entry.targetPath;
     }
 
+    final affectedFiles = _extractAffectedFiles(entry, data);
+    final errorMessage = _extractErrorMessage(entry, data);
+    final outcomeSummary = _buildOutcomeSummary(
+      entry: entry,
+      data: data,
+      sizeBytes: sizeBytes,
+      errorMessage: errorMessage,
+    );
+    final operationId =
+        (data['operationId'] as String?) ??
+        (data['batchId'] as String?);
+
     return ActivityItem(
       id: id,
       actionType: entry.actionType,
@@ -543,7 +590,98 @@ class LocalActivityService implements ActivityService {
       undoneAt: entry.undoneAt,
       canUndo: canUndo,
       undoData: entry.undoData,
+      operationId: operationId,
+      affectedFiles: affectedFiles,
+      errorMessage: errorMessage,
+      outcomeSummary: outcomeSummary,
     );
+  }
+
+  static List<String> _extractAffectedFiles(
+    ActionLogEntry entry,
+    Map<String, Object?> data,
+  ) {
+    final files = <String>[];
+    void addPath(String? value) {
+      if (value != null && value.trim().isNotEmpty && !files.contains(value)) {
+        files.add(value);
+      }
+    }
+
+    addPath(data['originalPath'] as String?);
+    addPath(entry.targetPath);
+    addPath(entry.destinationPath);
+    final extra = data['affectedFiles'];
+    if (extra is List) {
+      for (final item in extra) {
+        if (item is String) {
+          addPath(item);
+        }
+      }
+    }
+    return List<String>.unmodifiable(files);
+  }
+
+  static String? _extractErrorMessage(
+    ActionLogEntry entry,
+    Map<String, Object?> data,
+  ) {
+    final raw = (data['error'] as String?) ?? (data['errorMessage'] as String?);
+    if (raw != null && raw.trim().isNotEmpty) {
+      return raw.trim();
+    }
+    if (entry.status == ActionLogStatus.failed) {
+      return 'Action failed to complete.';
+    }
+    return null;
+  }
+
+  static String _buildOutcomeSummary({
+    required ActionLogEntry entry,
+    required Map<String, Object?> data,
+    required int sizeBytes,
+    required String? errorMessage,
+  }) {
+    if (entry.status == ActionLogStatus.undone) {
+      return 'Undone — item restored to its previous state.';
+    }
+    if (errorMessage != null) {
+      return errorMessage;
+    }
+    if (entry.actionType == 'trash') {
+      final sizeText =
+          sizeBytes > 0 ? ByteFormatter.format(sizeBytes) : '0 B';
+      return 'Held in Recovery ($sizeText still on disk).';
+    }
+    if (entry.actionType == 'restore') {
+      return 'Restored to original location.';
+    }
+    if (entry.actionType == 'purge' ||
+        entry.actionType == 'post_update_cleanup' ||
+        entry.actionType == 'docker_clean' ||
+        entry.actionType == 'automation_purge-expired-trash') {
+      return sizeBytes > 0
+          ? 'Freed ${ByteFormatter.format(sizeBytes)} on disk.'
+          : 'Completed permanent cleanup.';
+    }
+    if (entry.actionType == 'install_updates') {
+      final succeeded = _intField(data, 'succeededCount');
+      final failed = _intField(data, 'failedCount');
+      if (failed > 0) {
+        return '$succeeded updated, $failed failed.';
+      }
+      return succeeded > 0
+          ? '$succeeded package(s) updated.'
+          : 'Update check/install completed.';
+    }
+    if (_moveActionTypes.contains(entry.actionType)) {
+      return 'Moved safely; undo available.';
+    }
+    final summary = data['summary'] as String?;
+    if (summary != null && summary.trim().isNotEmpty) {
+      return summary.trim();
+    }
+    return 'Completed.';
   }
 
   static Map<String, Object?> _decodeUndoData(String raw) {

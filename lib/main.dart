@@ -370,7 +370,6 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
     developerRepoService: developerService,
     updateService: updateService,
   );
-  final activityController = ActivityController(service: activityService);
   final developerController = DeveloperController(
     service: developerService,
     maintenanceService: gitMaintenanceService,
@@ -460,6 +459,15 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
           .where((item) => item.group.name != 'protected')
           .fold<int>(0, (sum, item) => sum + item.sizeBytes);
     },
+  );
+  final activityController = ActivityController(
+    service: activityService,
+    operationScheduler: operationScheduler,
+    dashboardController: dashboardController,
+    updatesController: updatesController,
+    adminSessionService: adminSessionService,
+    notificationFeed: notificationService,
+    recoveryController: recoveryController,
   );
   final fileInboxService = LocalFileInboxService(
     inboxItemsRepository: inboxItemsRepository,

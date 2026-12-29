@@ -93,6 +93,10 @@ class ActivityItem {
     required this.undoneAt,
     required this.canUndo,
     required this.undoData,
+    this.operationId,
+    this.affectedFiles = const <String>[],
+    this.errorMessage,
+    this.outcomeSummary = '',
   });
 
   /// Database ID of the underlying `action_log` row.
@@ -133,6 +137,18 @@ class ActivityItem {
 
   /// Raw JSON `undo_data` from `action_log`.
   final String undoData;
+
+  /// Optional shared operation identifier for batch grouping.
+  final String? operationId;
+
+  /// Paths affected by this action.
+  final List<String> affectedFiles;
+
+  /// Plain-language error message if the action failed or partially failed.
+  final String? errorMessage;
+
+  /// Plain-language summary of the actual outcome (e.g. freed vs held in Recovery).
+  final String outcomeSummary;
 }
 
 /// Developer-focused 7-day summary of space recovered, repositories needing
@@ -231,4 +247,177 @@ class ActivityUndoResult {
 
   /// Human-readable status or error message.
   final String message;
+}
+
+/// Top-level sections inside the Activity destination (`OPS-01`, `OPS-05`).
+enum ActivityTab {
+  /// Global Operation Centre (live/queued tasks, consolidated notifications,
+  /// weekly summary, and searchable/grouped history).
+  operationsAndHistory('Operations & History'),
+
+  /// Recovery centre (restore, batch undo, grouped history, Empty Recovery).
+  recovery('Recovery');
+
+  const ActivityTab(this.label);
+
+  /// Display label for the tab.
+  final String label;
+}
+
+/// High-level operation category in the Global Operation Centre (`OPS-01`).
+enum ActivityOperationCategory {
+  /// Storage index and folder scans.
+  scan('Scan'),
+
+  /// Safe Trash staging, Recovery restore, and permanent clearing.
+  cleanup('Cleanup'),
+
+  /// File sorting, Folder Targets, and bulk moves.
+  organisation('Organisation'),
+
+  /// System/app updates, post-update cleanup, and developer maintenance.
+  maintenance('Maintenance');
+
+  const ActivityOperationCategory(this.label);
+
+  /// Display label for the category badge.
+  final String label;
+}
+
+/// Lifecycle state of an operation in the Global Operation Centre (`OPS-02`).
+enum ActivityOperationState {
+  /// Waiting in queue (e.g. behind a conflicting or higher-priority operation).
+  queued('Queued'),
+
+  /// Actively running.
+  running('Running'),
+
+  /// Paused cooperatively at a safe boundary.
+  paused('Paused'),
+
+  /// Cancellation requested; finishing current safe step.
+  cancelling('Cancelling'),
+
+  /// Finished successfully.
+  completed('Completed'),
+
+  /// Finished with errors.
+  failed('Failed'),
+
+  /// Cancelled safely before completion.
+  cancelled('Cancelled');
+
+  const ActivityOperationState(this.label);
+
+  /// Display label for the state badge.
+  final String label;
+
+  /// Whether this state is active or queued (not yet terminal).
+  bool get isActiveOrQueued =>
+      this == queued ||
+      this == running ||
+      this == paused ||
+      this == cancelling;
+}
+
+/// Unified representation of an active, queued, or recent operation across
+/// scans, cleanup, organisation, and maintenance (`OPS-01`, `OPS-02`, `OPS-07`).
+class ActivityOperationItem {
+  /// Creates an [ActivityOperationItem].
+  const ActivityOperationItem({
+    required this.id,
+    required this.category,
+    required this.title,
+    required this.subtitle,
+    required this.state,
+    this.progress,
+    this.completedSteps = 0,
+    this.totalSteps = 0,
+    this.supportsPause = false,
+    this.supportsCancel = false,
+    this.affectedPaths = const <String>[],
+    this.errorMessage,
+    this.outcomeSummary,
+    this.timestampUtc,
+  });
+
+  /// Stable identifier (e.g. `scan:active`, `updates:install`, or `op:...`).
+  final String id;
+
+  /// Operation category (`scan`, `cleanup`, `organisation`, `maintenance`).
+  final ActivityOperationCategory category;
+
+  /// Short plain-language title.
+  final String title;
+
+  /// Secondary progress or queue details.
+  final String subtitle;
+
+  /// Current lifecycle state.
+  final ActivityOperationState state;
+
+  /// Normalized progress in `[0.0, 1.0]`, or `null` when indeterminate.
+  final double? progress;
+
+  /// Completed steps so far, when applicable.
+  final int completedSteps;
+
+  /// Total steps, when applicable.
+  final int totalSteps;
+
+  /// Whether Pause/Resume is supported for this operation.
+  final bool supportsPause;
+
+  /// Whether Cancel is supported for this operation.
+  final bool supportsCancel;
+
+  /// Affected file or folder paths.
+  final List<String> affectedPaths;
+
+  /// Plain-language error message, if any.
+  final String? errorMessage;
+
+  /// Actual outcome summary, if completed/cancelled/failed.
+  final String? outcomeSummary;
+
+  /// Optional timestamp of the latest update.
+  final DateTime? timestampUtc;
+}
+
+/// Result of undoing multiple [ActivityItem]s in batch (`OPS-06`).
+class BatchUndoResult {
+  /// Creates a [BatchUndoResult].
+  const BatchUndoResult({
+    required this.succeededCount,
+    required this.failedCount,
+    required this.message,
+    this.failures = const <String>[],
+  });
+
+  /// Number of items successfully undone.
+  final int succeededCount;
+
+  /// Number of items that failed to undo.
+  final int failedCount;
+
+  /// Plain-language summary message.
+  final String message;
+
+  /// Individual failure messages, if any.
+  final List<String> failures;
+}
+
+/// A named date/batch group of [ActivityItem]s in grouped history (`OPS-04`).
+class ActivityHistoryGroup {
+  /// Creates an [ActivityHistoryGroup].
+  const ActivityHistoryGroup({
+    required this.label,
+    required this.items,
+  });
+
+  /// Group heading (e.g. `Today`, `Yesterday`, `This week`, `Earlier`).
+  final String label;
+
+  /// Items belonging to this group in chronological order (newest first).
+  final List<ActivityItem> items;
 }

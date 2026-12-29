@@ -909,3 +909,27 @@ lib/
   - `flutter test -j 2 --no-pub`: all 411 tests passing.
   - `flutter build linux --debug --no-pub`: built `build/linux/x64/debug/bundle/storage_keeper` cleanly.
 - **Next:** Prompt 17 (operation centre).
+
+## V3 Entry 16 — 2026-12-29 (Global Operation Centre & Recovery in Activity)
+
+- **Status:** Built the Global Operation Centre inside Activity (`OPS-01`, `OPS-02`, `OPS-04` to `OPS-07`, `OPS-09`, `UI-07`) on `v3/develop`:
+  - **Unified Operation Centre & Non-blocking Indicators (`OPS-01`, `OPS-02`, `OPS-07`, `UI-07`):**
+    - Extended [`OperationScheduler`](../lib/core/operations/operation_scheduler.dart) (`DefaultOperationScheduler`) with `pauseOperation`, `resumeOperation`, and `cancelOperation` by operation ID plus live progress metadata on [`ScheduledOperationSnapshot`](../lib/core/operations/operation_scheduler.dart).
+    - Upgraded [`ActivityController`](../lib/features/activity/ui/activity_controller.dart), [`LiveOperationsCard`](../lib/features/activity/ui/operation_centre_panel.dart), and [`ActivityPage`](../lib/features/activity/ui/activity_page.dart) to aggregate active/queued scans, cleanup, organisation, and maintenance operations with progress bars, Pause/Resume (where supported), Cancel, queued states, affected paths, errors, and recent outcomes.
+    - Added [`_NonBlockingOperationsStrip`](../lib/app/shell/app_shell.dart) in [`AppShell`](../lib/app/shell/app_shell.dart) so active tasks remain visible and controllable without blocking modal progress dialogs.
+  - **Searchable, Grouped History & Batch Undo (`OPS-04`, `OPS-06`, `OPS-07`):**
+    - Added `batchUndo` to [`ActivityService`](../lib/features/activity/domain/activity_service.dart) and [`LocalActivityService`](../lib/features/activity/data/local_activity_service.dart), plus `affectedFiles`, `errorMessage`, and `outcomeSummary` on [`ActivityItem`](../lib/features/activity/domain/activity_models.dart).
+    - Added live search, date-grouped history (`Today`, `Yesterday`, `This week`, `Earlier`), and batch undo selection in [`ActivityPage`](../lib/features/activity/ui/activity_page.dart).
+  - **Recovery Integrated into Activity (`OPS-05`, `OPS-06`):**
+    - Added the `Operations & History` / `Recovery` tab switcher in [`ActivityPage`](../lib/features/activity/ui/activity_page.dart), routed `FastNavigationActionKind.openRecovery` and `FastNavigationScreenTarget.recovery` in [`AppShell`](../lib/app/shell/app_shell.dart) to Activity's Recovery tab, and removed the Recovery segment from [`StorageExplorerPage`](../lib/features/storage/ui/storage_explorer_page.dart).
+    - Updated [`RecoveryView`](../lib/features/storage/ui/recovery_view.dart) to group Recovery history by date, remove the automatic retention dropdown, and show explicit `Empty Recovery` / `Delete permanently` only (`"Nothing purges Recovery automatically"`).
+  - **Consolidated, Actionable Notifications (`OPS-09`) & Admin Session Strip:**
+    - Added [`ConsolidatedNotificationFeed`](../lib/core/services/notification_service.dart) on [`LocalDesktopNotificationService`](../lib/core/services/notification_service.dart) to merge repeated notifications by category with occurrence counts and destination actions, rendered via [`ConsolidatedNotificationsCard`](../lib/features/activity/ui/operation_centre_panel.dart).
+    - Added [`AdminSessionStatusStrip`](../lib/features/activity/ui/operation_centre_panel.dart) in Activity showing active/locked session state and `Lock now`.
+  - **Tests:** Added unit and widget tests in [`test/core/operations/operation_scheduler_test.dart`](../test/core/operations/operation_scheduler_test.dart), [`test/core/services/consolidated_notification_feed_test.dart`](../test/core/services/consolidated_notification_feed_test.dart), and [`test/features/activity/activity_page_test.dart`](../test/features/activity/activity_page_test.dart).
+  - **Updated [`docs/V3_PROGRESS.md`](V3_PROGRESS.md):** Checked off `Implement global operation centre interface` and `Integrate Recovery into Activity`.
+- **Verification:**
+  - `flutter analyze --no-pub`: 0 issues.
+  - `flutter test -j 2 --no-pub`: all 414 tests passing.
+  - `flutter build linux --debug --no-pub`: built `build/linux/x64/debug/bundle/storage_keeper` cleanly.
+- **Next:** Prompt 18 (keyboard, themes and states).

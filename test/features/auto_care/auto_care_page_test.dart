@@ -87,6 +87,10 @@ class _FakeActivityService implements ActivityService {
   @override
   Future<ActivityUndoResult> undoActivity(ActivityItem item) =>
       throw UnimplementedError();
+
+  @override
+  Future<BatchUndoResult> batchUndo(List<ActivityItem> items) =>
+      throw UnimplementedError();
 }
 
 void main() {

@@ -6,6 +6,7 @@ import 'package:storage_keeper/app/shell/app_sidebar.dart';
 import 'package:storage_keeper/app/shell/unfinished_operation_banner.dart';
 import 'package:storage_keeper/app/shell/v2_destination.dart';
 import 'package:storage_keeper/core/services/feature_flag_service.dart';
+import 'package:storage_keeper/core/services/notification_service.dart';
 import 'package:storage_keeper/core/services/operation_journal_service.dart';
 import 'package:storage_keeper/core/services/operation_recovery_models.dart';
 import 'package:storage_keeper/core/services/resumable_batch_move_runner.dart';
@@ -13,7 +14,9 @@ import 'package:storage_keeper/core/services/settings_service.dart';
 import 'package:storage_keeper/core/services/system_tray_service.dart';
 import 'package:storage_keeper/core/services/window_geometry_bridge.dart';
 import 'package:storage_keeper/core/services/workspace_preferences_service.dart';
+import 'package:storage_keeper/core/theme/app_spacing.dart';
 import 'package:storage_keeper/core/widgets/widgets.dart';
+import 'package:storage_keeper/features/activity/domain/activity_models.dart';
 import 'package:storage_keeper/features/activity/ui/activity_controller.dart';
 import 'package:storage_keeper/features/activity/ui/activity_page.dart';
 import 'package:storage_keeper/features/auto_care/ui/auto_care_controller.dart';
@@ -198,6 +201,7 @@ class _AppShellState extends State<AppShell> {
       const WorkspaceLayoutPreferences();
   StorageViewMode? _pendingStorageViewMode;
   SettingsSection? _pendingSettingsSection;
+  ActivityTab? _pendingActivityTab;
   bool _isCommandPaletteOpen = false;
   bool _hasUserNavigated = false;
   List<UnfinishedOperationSummary> _unfinishedOperations =
@@ -482,6 +486,8 @@ class _AppShellState extends State<AppShell> {
       V2Destination.activity => ActivityPage(
         key: const ValueKey(V2Destination.activity),
         controller: widget.activityController,
+        initialTab: _pendingActivityTab,
+        onNotificationAction: _handleNotificationAction,
       ),
       V2Destination.settings => SettingsPage(
         key: const ValueKey(V2Destination.settings),
@@ -632,8 +638,8 @@ class _AppShellState extends State<AppShell> {
         _selectV2Destination(V2Destination.home);
         unawaited(widget.dashboardController?.startScan(forceFullRescan: true));
       case FastNavigationActionKind.openRecovery:
-        _pendingStorageViewMode = StorageViewMode.recovery;
-        _selectV2Destination(V2Destination.storage);
+        _pendingActivityTab = ActivityTab.recovery;
+        _selectV2Destination(V2Destination.activity);
       case FastNavigationActionKind.openTimeline:
         _pendingStorageViewMode = StorageViewMode.timeline;
         _selectV2Destination(V2Destination.storage);
@@ -663,8 +669,8 @@ class _AppShellState extends State<AppShell> {
         _pendingStorageViewMode = StorageViewMode.timeline;
         _selectV2Destination(V2Destination.storage);
       case FastNavigationScreenTarget.recovery:
-        _pendingStorageViewMode = StorageViewMode.recovery;
-        _selectV2Destination(V2Destination.storage);
+        _pendingActivityTab = ActivityTab.recovery;
+        _selectV2Destination(V2Destination.activity);
       case FastNavigationScreenTarget.hibernation:
         _pendingStorageViewMode = StorageViewMode.hibernation;
         _selectV2Destination(V2Destination.storage);
@@ -673,6 +679,7 @@ class _AppShellState extends State<AppShell> {
       case FastNavigationScreenTarget.maintain:
         _selectV2Destination(V2Destination.maintain);
       case FastNavigationScreenTarget.activity:
+        _pendingActivityTab = ActivityTab.operationsAndHistory;
         _selectV2Destination(V2Destination.activity);
       case FastNavigationScreenTarget.settings:
         _pendingSettingsSection = null;
@@ -683,6 +690,25 @@ class _AppShellState extends State<AppShell> {
         _pendingSettingsSection = SettingsSection.autoCare;
         _selectV2Destination(V2Destination.settings);
       case FastNavigationScreenTarget.labs:
+        _openLabsScreen();
+    }
+  }
+
+  void _handleNotificationAction(NotificationActionTarget target) {
+    switch (target) {
+      case NotificationActionTarget.openActivity:
+        _pendingActivityTab = ActivityTab.operationsAndHistory;
+        _selectV2Destination(V2Destination.activity);
+      case NotificationActionTarget.openRecovery:
+        _pendingActivityTab = ActivityTab.recovery;
+        _selectV2Destination(V2Destination.activity);
+      case NotificationActionTarget.openMaintain:
+        _selectV2Destination(V2Destination.maintain);
+      case NotificationActionTarget.openOrganise:
+        _selectV2Destination(V2Destination.organise);
+      case NotificationActionTarget.openHome:
+        _selectV2Destination(V2Destination.home);
+      case NotificationActionTarget.openDeveloper:
         _openLabsScreen();
     }
   }
@@ -730,6 +756,16 @@ class _AppShellState extends State<AppShell> {
                           });
                         },
                       ),
+                      if (widget.activityController != null &&
+                          _selectedV2Destination != V2Destination.activity)
+                        _NonBlockingOperationsStrip(
+                          controller: widget.activityController!,
+                          onOpenActivity: () {
+                            _pendingActivityTab =
+                                ActivityTab.operationsAndHistory;
+                            _selectV2Destination(V2Destination.activity);
+                          },
+                        ),
                       Expanded(
                         child: FocusTraversalGroup(
                           child: AnimatedSwitcher(
@@ -1000,5 +1036,93 @@ class _AppShellState extends State<AppShell> {
       }
     }
     return null;
+  }
+}
+
+class _NonBlockingOperationsStrip extends StatelessWidget {
+  const _NonBlockingOperationsStrip({
+    required this.controller,
+    required this.onOpenActivity,
+  });
+
+  final ActivityController controller;
+  final VoidCallback onOpenActivity;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: controller,
+      builder: (context, _) {
+        final ops = controller.liveOperations;
+        if (ops.isEmpty) {
+          return const SizedBox.shrink();
+        }
+        final primary = ops.first;
+        final isPaused = primary.state == ActivityOperationState.paused;
+        final theme = Theme.of(context);
+        final colorScheme = theme.colorScheme;
+
+        return Material(
+          color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.7),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.lg,
+                  vertical: AppSpacing.xs,
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.sync,
+                      size: 16,
+                      color: colorScheme.primary,
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                    Expanded(
+                      child: Text(
+                        ops.length == 1
+                            ? '${primary.title} — ${primary.subtitle}'
+                            : '${primary.title} (+${ops.length - 1} more in queue)',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ),
+                    if (primary.supportsPause &&
+                        primary.state != ActivityOperationState.queued &&
+                        primary.state != ActivityOperationState.cancelling)
+                      TextButton(
+                        onPressed: () => unawaited(
+                          isPaused
+                              ? controller.resumeOperation(primary)
+                              : controller.pauseOperation(primary),
+                        ),
+                        child: Text(isPaused ? 'Resume' : 'Pause'),
+                      ),
+                    if (primary.supportsCancel &&
+                        primary.state != ActivityOperationState.cancelling)
+                      TextButton(
+                        onPressed: () =>
+                            unawaited(controller.cancelOperation(primary)),
+                        child: const Text('Cancel'),
+                      ),
+                    TextButton(
+                      onPressed: onOpenActivity,
+                      child: const Text('View in Activity'),
+                    ),
+                  ],
+                ),
+              ),
+              LinearProgressIndicator(
+                value: primary.progress,
+                minHeight: 2,
+              ),
+            ],
+          ),
+        );
+      },
+    );
   }
 }

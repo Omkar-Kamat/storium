@@ -126,7 +126,7 @@ class _FileInboxPageState extends State<FileInboxPage> {
       title: 'Move file to Recovery?',
       message:
           'Move "${item.name}" (${ByteFormatter.format(item.sizeBytes)}) to '
-          'Recovery? You can restore it anytime from Storage → Recovery.',
+          'Recovery? You can restore it anytime from Activity → Recovery.',
       confirmLabel: 'Move to Recovery',
       isDestructive: true,
     );

@@ -390,6 +390,73 @@ void main() {
 
       await scheduler.dispose();
     });
+
+    test('pauseOperation, resumeOperation, and cancelOperation control by ID (OPS-02)', () async {
+      final f1 = File('${srcDir.path}/a.txt')..writeAsStringSync('a');
+      final f2 = File('${srcDir.path}/b.txt')..writeAsStringSync('b');
+
+      final step1Reached = Completer<void>();
+      final step1Proceed = Completer<void>();
+
+      final pipeline = DefaultOperationPipeline(
+        safetyPolicy: safetyPolicy,
+        fileSystem: LocalOperationFileSystem(),
+        journalRepository: journalRepo,
+        actionLogRepository: actionLogRepo,
+        trashIndexRepository: trashRepo,
+        holdingDirectoryPath: holdingDir.path,
+        journalFaultHook: (boundary, opId, stepIdx) async {
+          if (boundary == OperationJournalBoundary.beforeStepExecute &&
+              stepIdx == 0) {
+            step1Reached.complete();
+            await step1Proceed.future;
+          }
+        },
+      );
+      final scheduler = DefaultOperationScheduler(pipeline: pipeline);
+
+      final plan = await pipeline.preparePlan(
+        OperationRequest(
+          operationId: 'op_by_id',
+          kind: PipelineOperationKind.move,
+          entryPoint: SafetyEntryPoint.ui,
+          items: <OperationRequestItem>[
+            OperationRequestItem(
+              sourcePath: f1.path,
+              destinationPath: '${dstDir.path}/a.txt',
+              allowedDestinationRoot: dstDir.path,
+            ),
+            OperationRequestItem(
+              sourcePath: f2.path,
+              destinationPath: '${dstDir.path}/b.txt',
+              allowedDestinationRoot: dstDir.path,
+            ),
+          ],
+        ),
+      );
+
+      final handle = scheduler.submitPlan(
+        plan,
+        approval: const OperationApproval(userApproved: true),
+      );
+
+      await step1Reached.future;
+      expect(await scheduler.pauseOperation('op_by_id'), isTrue);
+      step1Proceed.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(handle.state, OperationLifecycleState.paused);
+
+      expect(await scheduler.resumeOperation('op_by_id'), isTrue);
+      final result = await handle.result;
+      expect(result.status, OperationJournalStatus.completed);
+      expect(result.completedCount, 2);
+
+      // Unknown ID returns false safely.
+      expect(await scheduler.pauseOperation('missing_id'), isFalse);
+      await scheduler.cancelOperation('missing_id');
+
+      await scheduler.dispose();
+    });
   });
 }
 

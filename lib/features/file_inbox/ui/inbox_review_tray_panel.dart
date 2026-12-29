@@ -34,7 +34,7 @@ class InboxReviewTrayPanel extends StatelessWidget {
       title: 'Move $count ${count == 1 ? 'file' : 'files'} to Recovery?',
       message:
           'Move $count ${count == 1 ? 'file' : 'files'} ($totalBytes) from the '
-          'Review Tray to Recovery? You can restore them anytime from Storage → Recovery.',
+          'Review Tray to Recovery? You can restore them anytime from Activity → Recovery.',
       confirmLabel: 'Move to Recovery',
       isDestructive: true,
     );

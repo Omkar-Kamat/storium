@@ -39,8 +39,8 @@ Copied from [V3_ROADMAP.md](V3_ROADMAP.md). All checkboxes start unchecked and m
 
 - [x] Implement redesigned shell and existing destination layout.
 - [x] Build shared file list/grid, toolbar, context menus and selection.
-- [ ] Implement global operation centre interface.
-- [ ] Integrate Recovery into Activity.
+- [x] Implement global operation centre interface.
+- [x] Integrate Recovery into Activity.
 - [ ] Improve keyboard navigation, accessibility and workspace persistence.
 
 **Exit gate:** Existing V2 workflows accessible via redesigned navigation; active tasks visible and non-blocking; consistent controls and safe confirmation semantics.

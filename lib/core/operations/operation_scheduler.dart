@@ -18,6 +18,10 @@ class ScheduledOperationSnapshot {
     required this.totalSteps,
     required this.completedSteps,
     required this.affectedPaths,
+    this.bytesProcessed = 0,
+    this.totalBytes = 0,
+    this.currentPath,
+    this.message,
   });
 
   /// Operation identifier.
@@ -43,6 +47,18 @@ class ScheduledOperationSnapshot {
 
   /// Normalized paths touched by this operation.
   final Set<String> affectedPaths;
+
+  /// Bytes processed so far.
+  final int bytesProcessed;
+
+  /// Total logical bytes across all steps.
+  final int totalBytes;
+
+  /// Path currently being processed, if known.
+  final String? currentPath;
+
+  /// Latest plain-language status message, if any.
+  final String? message;
 }
 
 /// Handle returned by [OperationScheduler.submitPlan] for observing progress
@@ -102,6 +118,16 @@ abstract interface class OperationScheduler {
     bool forceCrossDeviceForTest = false,
   });
 
+  /// Requests cooperative pause for the operation with [operationId].
+  /// Returns `false` if the operation is not found or does not support pause.
+  Future<bool> pauseOperation(String operationId);
+
+  /// Resumes a paused operation with [operationId].
+  Future<bool> resumeOperation(String operationId);
+
+  /// Requests safe-boundary cancellation for the operation with [operationId].
+  Future<void> cancelOperation(String operationId);
+
   /// Releases stream controllers and cancels pending queued work.
   Future<void> dispose();
 }
@@ -155,6 +181,46 @@ class DefaultOperationScheduler implements OperationScheduler {
       ..._active.values,
       ..._queue,
     ].map((e) => e.toSnapshot()).toList(growable: false);
+  }
+
+  @override
+  Future<bool> pauseOperation(String operationId) async {
+    final entry = _findEntry(operationId);
+    if (entry == null) {
+      return false;
+    }
+    return entry.pause();
+  }
+
+  @override
+  Future<bool> resumeOperation(String operationId) async {
+    final entry = _findEntry(operationId);
+    if (entry == null) {
+      return false;
+    }
+    return entry.resume();
+  }
+
+  @override
+  Future<void> cancelOperation(String operationId) async {
+    final entry = _findEntry(operationId);
+    if (entry == null) {
+      return;
+    }
+    await entry.cancel();
+  }
+
+  _ScheduledEntry? _findEntry(String operationId) {
+    final active = _active[operationId];
+    if (active != null) {
+      return active;
+    }
+    for (final queued in _queue) {
+      if (queued.operationId == operationId) {
+        return queued;
+      }
+    }
+    return null;
   }
 
   @override
@@ -465,6 +531,8 @@ class _ScheduledEntry implements ScheduledOperationHandle {
   int _bytesProcessed = 0;
   int _heldBytes = 0;
   int _reclaimedBytes = 0;
+  String? _lastCurrentPath;
+  String? _lastMessage;
   bool _pauseRequested = false;
   bool cancelRequested = false;
   Completer<void>? _resumeCompleter;
@@ -567,6 +635,8 @@ class _ScheduledEntry implements ScheduledOperationHandle {
     _bytesProcessed = progress.bytesProcessed;
     _heldBytes = progress.heldInRecoveryBytes;
     _reclaimedBytes = progress.actuallyReclaimedBytes;
+    _lastCurrentPath = progress.currentSourcePath ?? _lastCurrentPath;
+    _lastMessage = progress.message ?? progress.errorMessage ?? _lastMessage;
     if (!_progressController.isClosed) {
       _progressController.add(progress);
     }
@@ -581,6 +651,9 @@ class _ScheduledEntry implements ScheduledOperationHandle {
     String? message,
   }) {
     _state = state;
+    if (message != null) {
+      _lastMessage = message;
+    }
     if (skippedSteps != null) {
       _skippedSteps = skippedSteps;
     }
@@ -636,6 +709,7 @@ class _ScheduledEntry implements ScheduledOperationHandle {
   }
 
   ScheduledOperationSnapshot toSnapshot() {
+    final totalBytes = plan.steps.fold<int>(0, (sum, s) => sum + s.sizeBytes);
     return ScheduledOperationSnapshot(
       operationId: plan.operationId,
       kind: plan.kind,
@@ -645,6 +719,10 @@ class _ScheduledEntry implements ScheduledOperationHandle {
       totalSteps: plan.steps.length,
       completedSteps: _completedSteps,
       affectedPaths: affectedPaths,
+      bytesProcessed: _bytesProcessed,
+      totalBytes: totalBytes,
+      currentPath: _lastCurrentPath,
+      message: _lastMessage,
     );
   }
 }
