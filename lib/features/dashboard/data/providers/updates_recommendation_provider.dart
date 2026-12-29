@@ -35,6 +35,11 @@ class UpdatesRecommendationProvider implements RecommendationProvider {
               'your computer.',
           itemCount: 1,
           urgency: RecommendationUrgency.critical,
+          confidence: RecommendationConfidence.verified,
+          isReclaimableSavings: false,
+          reasons: <String>[
+            'System flagged a pending restart to complete installed updates',
+          ],
           materialSignature: 'reboot_required:true',
           action: RecommendationAction(
             id: 'open_updates_reboot',
@@ -72,6 +77,11 @@ class UpdatesRecommendationProvider implements RecommendationProvider {
           sizeBytes: totalBytes,
           itemCount: count,
           urgency: RecommendationUrgency.critical,
+          confidence: RecommendationConfidence.verified,
+          isReclaimableSavings: false,
+          reasons: const <String>[
+            'Security updates detected by native package managers',
+          ],
           materialSignature: 'security:$sigIds',
           action: const RecommendationAction(
             id: 'open_updates_security',
@@ -101,6 +111,11 @@ class UpdatesRecommendationProvider implements RecommendationProvider {
           urgency: count >= 10
               ? RecommendationUrgency.high
               : RecommendationUrgency.medium,
+          confidence: RecommendationConfidence.verified,
+          isReclaimableSavings: false,
+          reasons: const <String>[
+            'Pending updates detected by native package managers',
+          ],
           materialSignature: 'updates:$sigIds',
           action: const RecommendationAction(
             id: 'open_updates',

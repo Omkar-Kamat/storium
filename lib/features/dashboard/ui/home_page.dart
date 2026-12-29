@@ -4,10 +4,15 @@ import 'package:material_ui/material_ui.dart';
 import 'package:storage_keeper/core/theme/app_spacing.dart';
 import 'package:storage_keeper/core/utils/byte_formatter.dart';
 import 'package:storage_keeper/core/widgets/widgets.dart';
+import 'package:storage_keeper/features/dashboard/domain/home_models.dart';
 import 'package:storage_keeper/features/dashboard/domain/recommendation_models.dart';
 import 'package:storage_keeper/features/dashboard/ui/home_controller.dart';
+import 'package:storage_keeper/features/dashboard/ui/home_drives_strip.dart';
+import 'package:storage_keeper/features/dashboard/ui/quick_care_dialog.dart';
 
-/// V2 Home screen presenting a calm overview and the ranked Attention Feed.
+/// V3 Home screen presenting connected drives, meaningful changes since the last
+/// visit, a ranked and deduplicated Attention Feed, and a reviewable Quick Care
+/// plan (`HOM-01` to `HOM-08`, `UI-09`).
 class HomePage extends StatefulWidget {
   /// Creates a [HomePage].
   const HomePage({
@@ -19,7 +24,8 @@ class HomePage extends StatefulWidget {
   /// Optional controller managing Home summary metrics and Attention Feed.
   final HomeController? controller;
 
-  /// Callback invoked when the user chooses `Review` on a recommendation card.
+  /// Callback invoked when the user chooses `Review` on a recommendation card
+  /// or a Quick Care follow-up step.
   final void Function(RecommendationAction action)? onOpenRecommendation;
 
   @override
@@ -67,8 +73,11 @@ class _HomePageState extends State<HomePage> {
     widget.onOpenRecommendation?.call(item.action);
   }
 
-  Future<void> _handleRemindLater(RecommendationItem item) async {
-    await _controller.remindLater(item);
+  Future<void> _handleRemindLater(
+    RecommendationItem item, {
+    Duration duration = const Duration(hours: 24),
+  }) async {
+    await _controller.remindLater(item, duration: duration);
     if (!mounted) {
       return;
     }
@@ -85,8 +94,47 @@ class _HomePageState extends State<HomePage> {
     }
     showAppToast(
       context: context,
-      message: 'Ignored "${item.title}".',
+      message: 'Dismissed "${item.title}".',
     );
+  }
+
+  Future<void> _handleOpenQuickCare() async {
+    final plan = await _controller.buildQuickCarePlan();
+    if (!mounted || plan == null) {
+      return;
+    }
+    final outcome = await showQuickCareDialog(
+      context: context,
+      initialPlan: plan,
+      onToggleStep: _controller.toggleQuickCareStep,
+    );
+    if (!mounted || outcome == null) {
+      return;
+    }
+    if (outcome.followUpAction != null) {
+      widget.onOpenRecommendation?.call(outcome.followUpAction!);
+      return;
+    }
+    if (outcome.plan != null) {
+      final result = await _controller.executeQuickCarePlan(
+        outcome.plan!,
+        userApproved: true,
+      );
+      if (!mounted || result == null) {
+        return;
+      }
+      if (result.errorMessage != null) {
+        showAppToast(
+          context: context,
+          message: result.errorMessage!,
+        );
+      } else {
+        showAppToast(
+          context: context,
+          message: result.reconciliationNote,
+        );
+      }
+    }
   }
 
   IconData _iconForSource(RecommendationSource source) {
@@ -101,12 +149,21 @@ class _HomePageState extends State<HomePage> {
 
   String? _impactLabelFor(RecommendationItem item) {
     if (item.sizeBytes > 0) {
-      return ByteFormatter.format(item.sizeBytes);
+      return '${ByteFormatter.format(item.sizeBytes)} · ${item.confidence.label}';
     }
     if (item.itemCount > 0) {
-      return item.itemCount == 1 ? '1 item' : '${item.itemCount} items';
+      final countText =
+          item.itemCount == 1 ? '1 item' : '${item.itemCount} items';
+      return '$countText · ${item.confidence.label}';
     }
-    return null;
+    return item.confidence.label;
+  }
+
+  String _descriptionFor(RecommendationItem item) {
+    if (item.reasons.isEmpty) {
+      return item.explanation;
+    }
+    return '${item.explanation} (${item.reasons.first})';
   }
 
   @override
@@ -118,9 +175,11 @@ class _HomePageState extends State<HomePage> {
       animation: _controller,
       builder: (context, _) {
         final items = _controller.feedItems;
-        final subtitle = items.isEmpty && !_controller.isInitialLoading
-            ? 'Everything looks tidy right now.'
-            : 'Here is what needs your attention today.';
+        final subtitle = _controller.isAllClear
+            ? 'All clear — nothing needs your attention right now.'
+            : items.isEmpty && !_controller.isInitialLoading
+                ? 'Everything looks tidy right now.'
+                : 'Here is what needs your attention today.';
 
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -167,6 +226,26 @@ class _HomePageState extends State<HomePage> {
                         ),
                       ],
                     ),
+                    if (_controller.connectedDrives.isNotEmpty) ...[
+                      const SizedBox(height: AppSpacing.md),
+                      HomeDrivesStrip(drives: _controller.connectedDrives),
+                    ],
+                    if (_controller.changeSummary.hasMeaningfulChanges) ...[
+                      const SizedBox(height: AppSpacing.md),
+                      _buildChangesCard(
+                        theme,
+                        colorScheme,
+                        _controller.changeSummary,
+                      ),
+                    ],
+                    if (_controller.lastQuickCareResult != null) ...[
+                      const SizedBox(height: AppSpacing.md),
+                      _buildQuickCareResultBanner(
+                        theme,
+                        colorScheme,
+                        _controller.lastQuickCareResult!,
+                      ),
+                    ],
                     const SizedBox(height: AppSpacing.xl),
                     _buildFeedHeader(theme, colorScheme, items.length),
                     const SizedBox(height: AppSpacing.compact),
@@ -207,6 +286,23 @@ class _HomePageState extends State<HomePage> {
             ],
           ),
         ),
+        if (_controller.canOpenQuickCare) ...[
+          const SizedBox(width: AppSpacing.md),
+          FilledButton.icon(
+            onPressed: _controller.isBuildingQuickCare ||
+                    _controller.isExecutingQuickCare
+                ? null
+                : () => unawaited(_handleOpenQuickCare()),
+            icon: const Icon(Icons.auto_fix_high_outlined, size: 18),
+            label: Text(
+              _controller.isBuildingQuickCare
+                  ? 'Preparing Quick Care…'
+                  : _controller.isExecutingQuickCare
+                      ? 'Running Quick Care…'
+                      : 'Quick Care',
+            ),
+          ),
+        ],
         const SizedBox(width: AppSpacing.md),
         // Fixed-size slot keeps the header steady while refreshing in background.
         SizedBox(
@@ -244,6 +340,100 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  Widget _buildChangesCard(
+    ThemeData theme,
+    ColorScheme colorScheme,
+    HomeChangeSummary summary,
+  ) {
+    return AppCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.history_outlined,
+                size: 16,
+                color: colorScheme.primary,
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              Text(
+                summary.headline,
+                style: theme.textTheme.titleSmall,
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          for (final detail in summary.details)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Text(
+                '• $detail',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildQuickCareResultBanner(
+    ThemeData theme,
+    ColorScheme colorScheme,
+    QuickCareExecutionResult result,
+  ) {
+    final isError = result.errorMessage != null;
+    return AppCard(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            isError ? Icons.error_outline : Icons.check_circle_outline,
+            size: 18,
+            color: isError ? colorScheme.error : colorScheme.primary,
+          ),
+          const SizedBox(width: AppSpacing.sm),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  isError ? 'Quick Care finished with an issue' : 'Quick Care complete',
+                  style: theme.textTheme.titleSmall,
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  result.errorMessage ?? result.reconciliationNote,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                if (!isError)
+                  Padding(
+                    padding: const EdgeInsets.only(top: AppSpacing.xs),
+                    child: Text(
+                      'Held in Recovery: ${ByteFormatter.format(result.heldInRecoveryBytes)} · '
+                      'Actually freed: ${ByteFormatter.format(result.actuallyReclaimedBytes)}',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: colorScheme.primary,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          IconButton(
+            tooltip: 'Dismiss summary',
+            icon: const Icon(Icons.close, size: 16),
+            onPressed: _controller.clearLastQuickCareResult,
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildFeedHeader(
     ThemeData theme,
     ColorScheme colorScheme,
@@ -273,7 +463,7 @@ class _HomePageState extends State<HomePage> {
         child: EmptyState.loading(
           title: 'Checking your storage…',
           description:
-              'Gathering local storage, recovery, and update status.',
+              'Gathering connected drives, recovery, and update status.',
         ),
       );
     }
@@ -299,7 +489,7 @@ class _HomePageState extends State<HomePage> {
         icon: Icons.check_circle_outline,
         title: 'Nothing needs your attention',
         description:
-            'Your storage, files, and updates are in good shape. Check back later or explore Storage and Organise anytime.',
+            'Your drives, files, and updates are in good shape. Check back later or explore Storage and Organise anytime.',
       );
     }
 
@@ -312,7 +502,7 @@ class _HomePageState extends State<HomePage> {
             key: ValueKey<String>(items[i].key),
             icon: _iconForSource(items[i].source),
             title: items[i].title,
-            description: items[i].explanation,
+            description: _descriptionFor(items[i]),
             impactLabel: _impactLabelFor(items[i]),
             actionLabel: items[i].action.label,
             onAction: () => unawaited(_handleReview(items[i])),

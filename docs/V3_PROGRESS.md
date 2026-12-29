@@ -52,7 +52,7 @@ Copied from [V3_ROADMAP.md](V3_ROADMAP.md). All checkboxes start unchecked and m
 - [x] Application-aware Smart Cleanup and deduplicated previews.
 - [x] Optimise exact duplicate detection and photo similarity.
 - [x] Upgrade Best Copy comparison and reasoning.
-- [ ] Implement intelligent Home and Quick Care.
+- [x] Implement intelligent Home and Quick Care.
 
 **Exit gate:** All storage-related features consume shared index and safety pipeline; precise duplicate verification, honest accounting and explicit confirmation tested.
 

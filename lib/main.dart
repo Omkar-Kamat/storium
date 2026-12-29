@@ -42,6 +42,8 @@ import 'package:storage_keeper/features/cleanup/data/local_cleanup_service.dart'
 import 'package:storage_keeper/features/cleanup/data/local_duplicate_service.dart';
 import 'package:storage_keeper/features/cleanup/data/perceptual_media_analysis_delegate.dart';
 import 'package:storage_keeper/features/dashboard/data/default_attention_feed_engine.dart';
+import 'package:storage_keeper/features/dashboard/data/disk_space_provider.dart';
+import 'package:storage_keeper/features/dashboard/data/local_quick_care_service.dart';
 import 'package:storage_keeper/features/dashboard/data/providers/downloads_recommendation_provider.dart';
 import 'package:storage_keeper/features/dashboard/data/providers/smart_cleanup_recommendation_provider.dart';
 import 'package:storage_keeper/features/dashboard/data/providers/updates_recommendation_provider.dart';
@@ -439,6 +441,19 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
     recommendationsRepository: recommendationsRepository,
     ignoredItemsRepository: ignoredItemsRepository,
   );
+  final externalDriveService = LinuxExternalDriveService(
+    indexVolumeRepository: indexVolumeRepository,
+  );
+  final storageTimelineService = LocalStorageTimelineService(
+    snapshotsRepository: scanSnapshotsRepository,
+    storageSnapshotsRepository: storageSnapshotsRepository,
+    retentionService: snapshotRetentionService,
+  );
+  final quickCareService = LocalQuickCareService(
+    smartCleanupService: smartCleanupService,
+    updateService: updateService,
+    downloadsInboxService: downloadsInboxService,
+  );
   final homeController = HomeController(
     attentionFeedEngine: attentionFeedEngine,
     storageScanner: storageScanner,
@@ -446,6 +461,11 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
     automationService: automationService,
     autoCareSettingsRepository: autoCareSettingsRepository,
     safeTrashService: safeTrashService,
+    diskSpaceProvider: const LinuxDiskSpaceProvider(),
+    externalDriveService: externalDriveService,
+    storageTimelineService: storageTimelineService,
+    settingsService: settingsService,
+    quickCareService: quickCareService,
   );
 
   final storageExplorerService = LocalStorageExplorerService(
@@ -456,20 +476,12 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
     safeTrashService: safeTrashService,
     settingsService: settingsService,
   );
-  final externalDriveService = LinuxExternalDriveService(
-    indexVolumeRepository: indexVolumeRepository,
-  );
   final externalDrivesController = ExternalDrivesController(
     service: externalDriveService,
   );
   final storageExplorerController = StorageExplorerController(
     service: storageExplorerService,
     externalDrivesController: externalDrivesController,
-  );
-  final storageTimelineService = LocalStorageTimelineService(
-    snapshotsRepository: scanSnapshotsRepository,
-    storageSnapshotsRepository: storageSnapshotsRepository,
-    retentionService: snapshotRetentionService,
   );
   final storageTimelineController = StorageTimelineController(
     service: storageTimelineService,

@@ -41,6 +41,29 @@ enum RecommendationUrgency {
   final int weight;
 }
 
+/// Confidence level of a recommendation based on verification strength.
+enum RecommendationConfidence {
+  /// Heuristic suggestion requiring manual user judgement (e.g. old/large files).
+  low(1, 'Needs review'),
+
+  /// Reliable pattern or inbox match (e.g. Downloads triage, perceptual match).
+  medium(2, 'Likely helpful'),
+
+  /// Strong verification (e.g. exact duplicate or multi-factor Best Copy).
+  high(3, 'High confidence'),
+
+  /// Deterministically verified safe or native package state.
+  verified(4, 'Verified');
+
+  const RecommendationConfidence(this.weight, this.label);
+
+  /// Numeric weight used during ranking (higher means higher confidence).
+  final int weight;
+
+  /// Plain-language confidence badge shown in the Attention Feed.
+  final String label;
+}
+
 /// Lifecycle state of a recommendation in the Attention Feed.
 enum RecommendationStatus {
   /// Visible in the Attention Feed.
@@ -120,11 +143,16 @@ class RecommendationCandidate {
     required this.explanation,
     required this.urgency,
     required this.action,
+    this.confidence = RecommendationConfidence.medium,
     this.sizeBytes = 0,
     this.itemCount = 0,
     this.targetPath,
+    this.coveredPaths = const <String>[],
+    this.reasons = const <String>[],
+    bool? isReclaimableSavings,
     String? materialSignature,
-  }) : _materialSignature = materialSignature; // ignore: prefer_initializing_formals
+  })  : _isReclaimableSavings = isReclaimableSavings, // ignore: prefer_initializing_formals
+        _materialSignature = materialSignature; // ignore: prefer_initializing_formals
 
   /// Stable unique key identifying this recommendation across refreshes.
   final String key;
@@ -147,11 +175,28 @@ class RecommendationCandidate {
   /// Urgency level assigned by the provider.
   final RecommendationUrgency urgency;
 
+  /// Confidence level assigned by the provider.
+  final RecommendationConfidence confidence;
+
   /// Action that reviewing this recommendation leads to.
   final RecommendationAction action;
 
   /// Optional filesystem path associated with this recommendation.
   final String? targetPath;
+
+  /// Specific filesystem paths covered by this suggestion, used to deduplicate
+  /// overlapping savings across providers (`HOM-05`).
+  final List<String> coveredPaths;
+
+  /// Short plain-language reasons explaining why this item is surfaced (`HOM-03`).
+  final List<String> reasons;
+
+  final bool? _isReclaimableSavings;
+
+  /// Whether [sizeBytes] represents reclaimable disk space (false for update
+  /// download sizes, which do not free space).
+  bool get isReclaimableSavings =>
+      _isReclaimableSavings ?? source != RecommendationSource.updates;
 
   final String? _materialSignature;
 
@@ -219,6 +264,18 @@ class RecommendationItem {
 
   /// Convenience getter for [RecommendationCandidate.urgency].
   RecommendationUrgency get urgency => candidate.urgency;
+
+  /// Convenience getter for [RecommendationCandidate.confidence].
+  RecommendationConfidence get confidence => candidate.confidence;
+
+  /// Convenience getter for [RecommendationCandidate.reasons].
+  List<String> get reasons => candidate.reasons;
+
+  /// Convenience getter for [RecommendationCandidate.coveredPaths].
+  List<String> get coveredPaths => candidate.coveredPaths;
+
+  /// Convenience getter for [RecommendationCandidate.isReclaimableSavings].
+  bool get isReclaimableSavings => candidate.isReclaimableSavings;
 
   /// Convenience getter for [RecommendationCandidate.action].
   RecommendationAction get action => candidate.action;

@@ -1,5 +1,6 @@
 import 'package:storage_keeper/core/utils/byte_formatter.dart';
 import 'package:storage_keeper/features/cleanup/domain/best_copy_summary.dart';
+import 'package:storage_keeper/features/cleanup/domain/duplicate_models.dart';
 import 'package:storage_keeper/features/storage/domain/smart_cleanup_models.dart';
 import 'package:storage_keeper/features/storage/domain/smart_cleanup_service.dart';
 
@@ -48,6 +49,10 @@ class SmartCleanupRecommendationProvider implements RecommendationProvider {
               ? RecommendationUrgency.medium
               : RecommendationUrgency.low;
       final sizeLabel = ByteFormatter.format(regenerable.totalBytes);
+      final coveredPaths = result
+          .itemsForGroup(SmartCleanupGroup.regenerable)
+          .map((item) => item.path)
+          .toList(growable: false);
       candidates.add(
         RecommendationCandidate(
           key: 'smart_cleanup:regenerable',
@@ -59,7 +64,13 @@ class SmartCleanupRecommendationProvider implements RecommendationProvider {
           sizeBytes: regenerable.totalBytes,
           itemCount: regenerable.itemCount,
           urgency: urgency,
+          confidence: RecommendationConfidence.verified,
           targetPath: result.rootPath,
+          coveredPaths: coveredPaths,
+          reasons: <String>[
+            'Verified safe-to-rebuild app caches and build artifacts',
+            'Moves to Recovery first — nothing is deleted permanently',
+          ],
           materialSignature:
               'regen:${regenerable.itemCount}:${regenerable.totalBytes ~/ 10000000}:${urgency.name}',
           action: RecommendationAction(
@@ -111,6 +122,11 @@ class SmartCleanupRecommendationProvider implements RecommendationProvider {
           ? BestCopySummaryBuilder.buildExplanation(groups)
           : 'Keep the best copy and move ${ByteFormatter.format(extraBytes)} '
                 'of extra copies to Recovery after your approval.';
+      final hasOnlyExactGroups = groups.isNotEmpty &&
+          groups.every((group) => group.kind == DuplicateKind.exact);
+      final dupCoveredPaths = duplicateExtras
+          .map((item) => item.path)
+          .toList(growable: false);
       candidates.add(
         RecommendationCandidate(
           key: 'smart_cleanup:duplicates',
@@ -120,7 +136,17 @@ class SmartCleanupRecommendationProvider implements RecommendationProvider {
           sizeBytes: extraBytes,
           itemCount: count,
           urgency: urgency,
+          confidence: hasOnlyExactGroups
+              ? RecommendationConfidence.high
+              : RecommendationConfidence.medium,
           targetPath: result.rootPath,
+          coveredPaths: dupCoveredPaths,
+          reasons: <String>[
+            hasOnlyExactGroups
+                ? 'Exact copies verified by size and content'
+                : 'Includes similar photos that require your manual review',
+            'Protected backups and preferred copies stay untouched',
+          ],
           materialSignature:
               'dups:$count:${extraBytes ~/ 5000000}:${urgency.name}',
           action: RecommendationAction(
@@ -161,6 +187,9 @@ class SmartCleanupRecommendationProvider implements RecommendationProvider {
             : totalBytes >= 500000000
                 ? RecommendationUrgency.medium
                 : RecommendationUrgency.low;
+        final largeOldCoveredPaths = largeOrOld
+            .map((item) => item.path)
+            .toList(growable: false);
         candidates.add(
           RecommendationCandidate(
             key: 'smart_cleanup:large_and_old',
@@ -173,7 +202,12 @@ class SmartCleanupRecommendationProvider implements RecommendationProvider {
             sizeBytes: totalBytes,
             itemCount: largeOrOld.length,
             urgency: urgency,
+            confidence: RecommendationConfidence.low,
             targetPath: result.rootPath,
+            coveredPaths: largeOldCoveredPaths,
+            reasons: const <String>[
+              'Personal or older files — requires your review before moving',
+            ],
             materialSignature:
                 'large_old:${largeOrOld.length}:${totalBytes ~/ 10000000}:${urgency.name}',
             action: RecommendationAction(
