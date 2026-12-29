@@ -3,8 +3,10 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:storage_keeper/core/database/app_database.dart';
+import 'package:storage_keeper/core/database/models/favourite_folder_entry.dart';
 import 'package:storage_keeper/core/database/models/unified_index_models.dart';
 import 'package:storage_keeper/core/database/repositories/action_log_repository.dart';
+import 'package:storage_keeper/core/database/repositories/favourite_folders_repository.dart';
 import 'package:storage_keeper/core/database/repositories/index_scan_session_repository.dart';
 import 'package:storage_keeper/core/database/repositories/index_volume_repository.dart';
 import 'package:storage_keeper/core/database/repositories/settings_repository.dart';
@@ -130,7 +132,11 @@ void main() {
         <String>{originalPng.path, resizedPng.path},
       );
       expect(group.suggestedKeepPath, originalPng.path);
-      expect(group.items.first.keepReason, contains('Highest quality'));
+      expect(group.items.first.keepReason, contains('Higher resolution'));
+      expect(
+        group.recommendationReasons.any((r) => r.contains('Higher resolution')),
+        isTrue,
+      );
     },
   );
 
@@ -164,7 +170,8 @@ void main() {
 
       final group = scan.similarPhotoGroups.first;
       expect(group.hasEditedCopy, isTrue);
-      expect(group.keepExplanation, contains('Edited version present'));
+      expect(group.keepExplanation, contains('Edited photo included'));
+      expect(group.keepExplanation, contains('not treated as worse'));
     },
   );
 
@@ -540,6 +547,83 @@ void main() {
         '(groups=${syntheticGroups.length})',
       );
       expect(swCluster.elapsedMilliseconds, lessThan(2000));
+    },
+  );
+
+  test(
+    'DUP-06 & DUP-07: recommends preferred folder & quality with plain reasons and never penalizes edited photos',
+    () async {
+      final favRepo = SqliteFavouriteFoldersRepository(database);
+      final preferredDir = Directory('${tempDir.path}/Albums/Family')
+        ..createSync(recursive: true);
+      final downloadsDir = Directory('${tempDir.path}/Downloads')
+        ..createSync(recursive: true);
+
+      await favRepo.upsert(
+        FavouriteFolderEntry(
+          path: preferredDir.path,
+          label: 'Family Albums',
+          createdAt: DateTime.utc(2026),
+        ),
+      );
+
+      final dupWithFav = LocalDuplicateService(
+        safeTrashService: safeTrashService,
+        favouriteFoldersRepository: favRepo,
+      );
+
+      final rgb = _buildAsymmetricSceneRgb(64, 64);
+      final editedInFav = File('${preferredDir.path}/holiday_edited.png')
+        ..writeAsBytesSync(_encodePngRgb(64, 64, rgb));
+      final copyInDownloads = File('${downloadsDir.path}/holiday_copy.png')
+        ..writeAsBytesSync(_encodePngRgb(64, 64, rgb));
+      editedInFav.setLastModifiedSync(DateTime(2025, 8, 2));
+      copyInDownloads.setLastModifiedSync(DateTime(2025, 8));
+
+      final scan = await dupWithFav.scanDuplicates(rootPath: tempDir.path);
+      expect(scan.exactGroups, hasLength(1));
+      final group = scan.exactGroups.first;
+      expect(group.suggestedKeepPath, editedInFav.path);
+      expect(group.items.first.isPreferredLocation, isTrue);
+      expect(group.items.first.isEditedHint, isTrue);
+      expect(
+        group.recommendationReasons.any((r) => r.contains('preferred folder')),
+        isTrue,
+      );
+      expect(group.keepExplanation, contains('not treated as worse'));
+    },
+  );
+
+  test(
+    'DUP-09: protects intentional backups and excludes them from removal',
+    () async {
+      final backupDir = Directory('${tempDir.path}/Backups/2025')
+        ..createSync(recursive: true);
+      final downloadsDir = Directory('${tempDir.path}/Downloads')
+        ..createSync(recursive: true);
+      final payload = List<int>.filled(4096, 42);
+      final backupFile = File('${backupDir.path}/archive_photo.bin')
+        ..writeAsBytesSync(payload);
+      final extraFile = File('${downloadsDir.path}/archive_photo_copy.bin')
+        ..writeAsBytesSync(payload);
+
+      final scan = await service.scanDuplicates(rootPath: tempDir.path);
+      expect(scan.exactGroups, hasLength(1));
+      final group = scan.exactGroups.first;
+      expect(group.hasProtectedCopy, isTrue);
+      expect(group.suggestedKeepPath, backupFile.path);
+
+      final backupItem = group.items.firstWhere(
+        (item) => item.path == backupFile.path,
+      );
+      final extraItem = group.items.firstWhere(
+        (item) => item.path == extraFile.path,
+      );
+      expect(backupItem.isProtectedCopy, isTrue);
+      expect(backupItem.canSelectForRemoval, isFalse);
+      expect(extraItem.isProtectedCopy, isFalse);
+      expect(extraItem.canSelectForRemoval, isTrue);
+      expect(group.defaultReclaimableBytes, extraItem.sizeBytes);
     },
   );
 }

@@ -328,10 +328,12 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
     notificationService: notificationService,
   );
 
+  final favouriteFoldersRepository = SqliteFavouriteFoldersRepository(database);
   final duplicateService = LocalDuplicateService(
     safeTrashService: safeTrashService,
     settingsService: settingsService,
     protectedLocationsRepository: protectedLocationsRepository,
+    favouriteFoldersRepository: favouriteFoldersRepository,
     unifiedIndexRepository: unifiedIndexRepository,
     indexScanCoordinator: indexScanCoordinator,
     lazyAnalysisService: lazyAnalysisService,
@@ -413,6 +415,13 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
   final smartCleanupController = SmartCleanupController(
     service: smartCleanupService,
     thumbnailLoader: duplicateService.loadThumbnail,
+    protectLocation: (path, {label}) => protectedLocationsRepository.upsert(
+      ProtectedLocationEntry(
+        path: ProtectedLocationChecker.normalizePath(path),
+        label: label ?? 'Preferred copy',
+        createdAt: DateTime.now().toUtc(),
+      ),
+    ),
   );
 
   final recommendationsRepository = SqliteRecommendationsRepository(database);
@@ -502,7 +511,6 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
     settingsService: settingsService,
     folderPicker: fileInboxService.pickFolder,
   );
-  final favouriteFoldersRepository = SqliteFavouriteFoldersRepository(database);
   final fileManagerIntegrationService = LocalFileManagerIntegrationService(
     operationPipeline: operationPipeline,
     operationScheduler: operationScheduler,

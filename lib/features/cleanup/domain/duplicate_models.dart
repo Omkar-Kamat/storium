@@ -107,6 +107,11 @@ class DuplicateItem {
     this.similarityToAnchor = 100,
     this.keepReason = '',
     this.isEditedHint = false,
+    this.isPreferredLocation = false,
+    this.isProtectedCopy = false,
+    this.protectionReason = '',
+    this.qualityLabel = '',
+    this.metadataSummary = '',
   });
 
   /// Absolute file path on disk.
@@ -142,6 +147,25 @@ class DuplicateItem {
   /// Whether the filename or folder suggests this is an edited photo version.
   final bool isEditedHint;
 
+  /// Whether this copy lives in a user-preferred or organised library folder.
+  final bool isPreferredLocation;
+
+  /// Whether this copy is an intentional backup or protected copy that must
+  /// not be selected for removal (`DUP-09`).
+  final bool isProtectedCopy;
+
+  /// Plain-language explanation of why this copy is protected.
+  final String protectionReason;
+
+  /// Plain-language quality/format summary (e.g., `Lossless PNG`, `High-detail JPEG`).
+  final String qualityLabel;
+
+  /// Plain-language metadata summary (e.g., capture/date or naming signal).
+  final String metadataSummary;
+
+  /// Whether this copy may be selected for removal by the user.
+  bool get canSelectForRemoval => !isProtectedCopy;
+
   /// Total pixel count when dimensions are known, otherwise `0`.
   int get pixelCount =>
       (width != null && height != null) ? width! * height! : 0;
@@ -161,6 +185,7 @@ class DuplicateGroup {
     required this.suggestedKeepPath,
     required this.similarityPercent,
     this.keepExplanation = '',
+    this.recommendationReasons = const <String>[],
   });
 
   /// Deterministic identifier for this group.
@@ -182,15 +207,22 @@ class DuplicateGroup {
   /// or why the user should compare copies manually.
   final String keepExplanation;
 
+  /// Structured plain-language reasons supporting the recommendation (`DUP-07`).
+  final List<String> recommendationReasons;
+
   /// Whether any copy in this group appears to be an edited photo.
   bool get hasEditedCopy => items.any((item) => item.isEditedHint);
 
-  /// Total bytes that would be freed if every copy except [suggestedKeepPath]
-  /// were removed.
+  /// Whether any copy in this group is protected as an intentional backup or
+  /// preferred copy.
+  bool get hasProtectedCopy => items.any((item) => item.isProtectedCopy);
+
+  /// Total bytes that would be freed if every non-protected copy except
+  /// [suggestedKeepPath] were removed.
   int get defaultReclaimableBytes {
     var total = 0;
     for (final item in items) {
-      if (item.path != suggestedKeepPath) {
+      if (item.path != suggestedKeepPath && item.canSelectForRemoval) {
         total += item.sizeBytes;
       }
     }

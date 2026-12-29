@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:storage_keeper/core/database/models/trash_index_entry.dart';
 import 'package:storage_keeper/core/database/models/unified_index_models.dart';
+import 'package:storage_keeper/core/database/repositories/favourite_folders_repository.dart';
 import 'package:storage_keeper/core/database/repositories/protected_locations_repository.dart';
 import 'package:storage_keeper/core/database/repositories/unified_index_repository.dart';
 import 'package:storage_keeper/core/scanner/enumeration_models.dart';
@@ -27,6 +28,7 @@ class LocalDuplicateService implements DuplicateService {
     required this.safeTrashService,
     this.settingsService,
     this.protectedLocationsRepository,
+    this.favouriteFoldersRepository,
     this.unifiedIndexRepository,
     this.indexScanCoordinator,
     this.lazyAnalysisService,
@@ -40,6 +42,9 @@ class LocalDuplicateService implements DuplicateService {
 
   /// Optional repository of user-protected locations.
   final ProtectedLocationsRepository? protectedLocationsRepository;
+
+  /// Optional repository of user-preferred favourite folders (`DUP-06`).
+  final FavouriteFoldersRepository? favouriteFoldersRepository;
 
   /// Shared V3 unified index repository.
   final UnifiedIndexRepository? unifiedIndexRepository;
@@ -76,18 +81,37 @@ class LocalDuplicateService implements DuplicateService {
       protectedLocationsRepository,
       settingsService: settingsService,
     );
+    final preferredPrefixes = await _loadPreferredPrefixes();
     if (unifiedIndexRepository != null) {
       return _scanFromUnifiedIndex(
         rootPath: resolvedRoot,
         similarityPercent: similarityPercent,
         checker: checker,
+        preferredPrefixes: preferredPrefixes,
       );
     }
     return _scanWithEnumerator(
       rootPath: resolvedRoot,
       similarityPercent: similarityPercent,
       checker: checker,
+      preferredPrefixes: preferredPrefixes,
     );
+  }
+
+  Future<Set<String>> _loadPreferredPrefixes() async {
+    final repo = favouriteFoldersRepository;
+    if (repo == null) {
+      return const <String>{};
+    }
+    try {
+      final favourites = await repo.getAll();
+      return favourites
+          .map((f) => ProtectedLocationChecker.normalizePath(f.path))
+          .where((p) => p.isNotEmpty)
+          .toSet();
+    } catch (_) {
+      return const <String>{};
+    }
   }
 
   @override
@@ -307,6 +331,7 @@ class LocalDuplicateService implements DuplicateService {
     required String rootPath,
     required int similarityPercent,
     required ProtectedLocationChecker checker,
+    required Set<String> preferredPrefixes,
   }) async {
     final stopwatch = Stopwatch()..start();
     final repo = unifiedIndexRepository!;
@@ -342,6 +367,7 @@ class LocalDuplicateService implements DuplicateService {
     final candidates = <_RawFileEntry>[];
     final imageCandidates = <_RawFileEntry>[];
     final indexEntriesByPath = <String, IndexEntry>{};
+    final locationInfoByPath = <String, _CopyLocationInfo>{};
 
     IndexKeysetCursor? cursor;
     while (true) {
@@ -359,10 +385,17 @@ class LocalDuplicateService implements DuplicateService {
       }
       for (final item in page.items) {
         if ((item.path != rootPath && !item.path.startsWith('$rootPath/')) ||
-            _shouldSkipPath(item.path) ||
-            checker.isProtected(item.path)) {
+            _shouldSkipPath(item.path)) {
           continue;
         }
+        final protection = _evaluateProtection(item.path, checker);
+        if (protection.skip) {
+          continue;
+        }
+        final isPreferred = _isPreferredLocationPath(
+          item.path,
+          preferredPrefixes,
+        );
         final raw = _RawFileEntry(
           path: item.path,
           name: item.name,
@@ -373,9 +406,17 @@ class LocalDuplicateService implements DuplicateService {
             isUtc: true,
           ),
           isImage: _isImageFile(item.path),
+          isPreferredLocation: isPreferred,
+          isProtectedCopy: protection.isProtectedCopy,
+          protectionReason: protection.reason,
         );
         candidates.add(raw);
         indexEntriesByPath[item.path] = item;
+        locationInfoByPath[item.path] = _CopyLocationInfo(
+          isPreferredLocation: isPreferred,
+          isProtectedCopy: protection.isProtectedCopy,
+          protectionReason: protection.reason,
+        );
         if (raw.isImage) {
           imageCandidates.add(raw);
         }
@@ -392,9 +433,15 @@ class LocalDuplicateService implements DuplicateService {
             candidates: candidates,
             indexEntriesByPath: indexEntriesByPath,
             analysisService: lazyAnalysisService!,
+            preferredPrefixes: preferredPrefixes,
             sha256ByPathOut: sha256ByPath,
           )
-        : await Isolate.run(() => _findExactDuplicatesSync(candidates));
+        : await Isolate.run(
+            () => _findExactDuplicatesSync(
+              candidates,
+              preferredPrefixes: preferredPrefixes,
+            ),
+          );
 
     final excludedExactPaths = <String>{};
     for (final group in exactGroups) {
@@ -418,6 +465,8 @@ class LocalDuplicateService implements DuplicateService {
       photoFingerprints: photoFingerprints,
       excludedExactPaths: excludedExactPaths,
       similarityPercent: similarityPercent,
+      preferredPrefixes: preferredPrefixes,
+      locationInfoByPath: locationInfoByPath,
     );
 
     _recordScanCandidates(
@@ -581,6 +630,7 @@ class LocalDuplicateService implements DuplicateService {
     required List<_RawFileEntry> candidates,
     required Map<String, IndexEntry> indexEntriesByPath,
     required LazyAnalysisService analysisService,
+    Set<String> preferredPrefixes = const <String>{},
     Map<String, String>? sha256ByPathOut,
   }) async {
     final bySize = <int, List<_RawFileEntry>>{};
@@ -648,7 +698,10 @@ class LocalDuplicateService implements DuplicateService {
       if (cluster.length < 2) {
         continue;
       }
-      final scored = _rankCopies(
+      if (cluster.every((f) => f.isProtectedCopy)) {
+        continue;
+      }
+      final ranked = _rankCopies(
         cluster
             .map(
               (f) => DuplicateItem(
@@ -659,18 +712,23 @@ class LocalDuplicateService implements DuplicateService {
                 modifiedAt: f.modifiedAt,
                 isImage: f.isImage,
                 isEditedHint: f.isImage && _isEditedPhotoPath(f.path),
+                isPreferredLocation: f.isPreferredLocation,
+                isProtectedCopy: f.isProtectedCopy,
+                protectionReason: f.protectionReason,
               ),
             )
             .toList(),
+        preferredPrefixes: preferredPrefixes,
       );
       groups.add(
         DuplicateGroup(
           id: 'exact_${++groupCounter}',
           kind: DuplicateKind.exact,
-          items: scored,
-          suggestedKeepPath: scored.first.path,
+          items: ranked.items,
+          suggestedKeepPath: ranked.items.first.path,
           similarityPercent: 100,
-          keepExplanation: scored.first.keepReason,
+          keepExplanation: ranked.explanation,
+          recommendationReasons: ranked.reasons,
         ),
       );
     }
@@ -693,6 +751,7 @@ class LocalDuplicateService implements DuplicateService {
     required String rootPath,
     required int similarityPercent,
     required ProtectedLocationChecker checker,
+    required Set<String> preferredPrefixes,
   }) async {
     final stopwatch = Stopwatch()..start();
     if (!Directory(rootPath).existsSync()) {
@@ -713,20 +772,27 @@ class LocalDuplicateService implements DuplicateService {
 
     final candidates = <_RawFileEntry>[];
     final imageCandidates = <_RawFileEntry>[];
+    final locationInfoByPath = <String, _CopyLocationInfo>{};
     final session = const ParallelDirectoryEnumerator().enumerate(
       EnumerationRequest(
         rootPath: rootPath,
-        protectedPaths: checker.userProtectedPaths,
       ),
     );
     await for (final batch in session.batches) {
       for (final entry in batch.entries) {
         if (entry.kind != EnumeratedEntryKind.file ||
             entry.logicalSizeBytes <= 0 ||
-            _shouldSkipPath(entry.path) ||
-            checker.isProtected(entry.path)) {
+            _shouldSkipPath(entry.path)) {
           continue;
         }
+        final protection = _evaluateProtection(entry.path, checker);
+        if (protection.skip) {
+          continue;
+        }
+        final isPreferred = _isPreferredLocationPath(
+          entry.path,
+          preferredPrefixes,
+        );
         final raw = _RawFileEntry(
           path: entry.path,
           name: entry.name,
@@ -737,8 +803,16 @@ class LocalDuplicateService implements DuplicateService {
             isUtc: true,
           ),
           isImage: _isImageFile(entry.path),
+          isPreferredLocation: isPreferred,
+          isProtectedCopy: protection.isProtectedCopy,
+          protectionReason: protection.reason,
         );
         candidates.add(raw);
+        locationInfoByPath[entry.path] = _CopyLocationInfo(
+          isPreferredLocation: isPreferred,
+          isProtectedCopy: protection.isProtectedCopy,
+          protectionReason: protection.reason,
+        );
         if (raw.isImage) {
           imageCandidates.add(raw);
         }
@@ -747,7 +821,10 @@ class LocalDuplicateService implements DuplicateService {
     await session.result;
 
     final exactGroups = await Isolate.run(
-      () => _findExactDuplicatesSync(candidates),
+      () => _findExactDuplicatesSync(
+        candidates,
+        preferredPrefixes: preferredPrefixes,
+      ),
     );
     final excludedExactPaths = <String>{};
     for (final group in exactGroups) {
@@ -770,6 +847,8 @@ class LocalDuplicateService implements DuplicateService {
       photoFingerprints: photoFingerprints,
       excludedExactPaths: excludedExactPaths,
       similarityPercent: similarityPercent,
+      preferredPrefixes: preferredPrefixes,
+      locationInfoByPath: locationInfoByPath,
     );
 
     _recordScanCandidates(
@@ -796,8 +875,9 @@ class LocalDuplicateService implements DuplicateService {
 
   /// Stage 1: 1) Group by size, 2) Fast partial fingerprint, 3) Full byte confirm.
   static List<DuplicateGroup> _findExactDuplicatesSync(
-    List<_RawFileEntry> files,
-  ) {
+    List<_RawFileEntry> files, {
+    Set<String> preferredPrefixes = const <String>{},
+  }) {
     final bySize = <int, List<_RawFileEntry>>{};
     for (final file in files) {
       (bySize[file.sizeBytes] ??= <_RawFileEntry>[]).add(file);
@@ -859,8 +939,11 @@ class LocalDuplicateService implements DuplicateService {
         if (cluster.length < 2) {
           continue;
         }
+        if (cluster.every((f) => f.isProtectedCopy)) {
+          continue;
+        }
         groupIndex++;
-        final scored = _rankCopies(
+        final ranked = _rankCopies(
           cluster
               .map(
                 (f) => DuplicateItem(
@@ -871,18 +954,23 @@ class LocalDuplicateService implements DuplicateService {
                   modifiedAt: f.modifiedAt,
                   isImage: f.isImage,
                   isEditedHint: f.isImage && _isEditedPhotoPath(f.path),
+                  isPreferredLocation: f.isPreferredLocation,
+                  isProtectedCopy: f.isProtectedCopy,
+                  protectionReason: f.protectionReason,
                 ),
               )
               .toList(),
+          preferredPrefixes: preferredPrefixes,
         );
         groups.add(
           DuplicateGroup(
             id: 'exact_$groupIndex',
             kind: DuplicateKind.exact,
-            items: scored,
-            suggestedKeepPath: scored.first.path,
+            items: ranked.items,
+            suggestedKeepPath: ranked.items.first.path,
             similarityPercent: 100,
-            keepExplanation: scored.first.keepReason,
+            keepExplanation: ranked.explanation,
+            recommendationReasons: ranked.reasons,
           ),
         );
       }
@@ -987,6 +1075,9 @@ class LocalDuplicateService implements DuplicateService {
     required List<PhotoFingerprint> photoFingerprints,
     required Set<String> excludedExactPaths,
     required int similarityPercent,
+    Set<String> preferredPrefixes = const <String>{},
+    Map<String, _CopyLocationInfo> locationInfoByPath =
+        const <String, _CopyLocationInfo>{},
   }) {
     final activePhotos = photoFingerprints
         .where((p) => !excludedExactPaths.contains(p.path))
@@ -1050,30 +1141,42 @@ class LocalDuplicateService implements DuplicateService {
       if (members.length < 2) {
         continue;
       }
+      if (members.every(
+        (m) => locationInfoByPath[m.photo.path]?.isProtectedCopy ?? false,
+      )) {
+        continue;
+      }
       assigned[i] = true;
       groupIndex++;
 
       final ranked = _rankCopies(
         members
             .map(
-              (m) => DuplicateItem(
-                path: m.photo.path,
-                name: m.photo.name,
-                folderPath: m.photo.folderPath,
-                sizeBytes: m.photo.sizeBytes,
-                modifiedAt: m.photo.modifiedAt,
-                isImage: true,
-                width: m.photo.width,
-                height: m.photo.height,
-                similarityToAnchor: m.similarity,
-                isEditedHint: _isEditedPhotoPath(m.photo.path),
-              ),
+              (m) {
+                final info = locationInfoByPath[m.photo.path];
+                return DuplicateItem(
+                  path: m.photo.path,
+                  name: m.photo.name,
+                  folderPath: m.photo.folderPath,
+                  sizeBytes: m.photo.sizeBytes,
+                  modifiedAt: m.photo.modifiedAt,
+                  isImage: true,
+                  width: m.photo.width,
+                  height: m.photo.height,
+                  similarityToAnchor: m.similarity,
+                  isEditedHint: _isEditedPhotoPath(m.photo.path),
+                  isPreferredLocation: info?.isPreferredLocation ?? false,
+                  isProtectedCopy: info?.isProtectedCopy ?? false,
+                  protectionReason: info?.protectionReason ?? '',
+                );
+              },
             )
             .toList(),
         kind: DuplicateKind.similarPhoto,
+        preferredPrefixes: preferredPrefixes,
       );
 
-      final minSim = ranked
+      final minSim = ranked.items
           .map((e) => e.similarityToAnchor)
           .reduce((a, b) => a < b ? a : b);
 
@@ -1081,10 +1184,11 @@ class LocalDuplicateService implements DuplicateService {
         DuplicateGroup(
           id: 'similar_$groupIndex',
           kind: DuplicateKind.similarPhoto,
-          items: ranked,
-          suggestedKeepPath: ranked.first.path,
+          items: ranked.items,
+          suggestedKeepPath: ranked.items.first.path,
           similarityPercent: minSim,
-          keepExplanation: ranked.first.keepReason,
+          keepExplanation: ranked.explanation,
+          recommendationReasons: ranked.reasons,
         ),
       );
     }
@@ -1095,70 +1199,172 @@ class LocalDuplicateService implements DuplicateService {
     return groups;
   }
 
-  /// Ranks copies by: 1) highest quality, 2) best location, 3) oldest date.
+  /// Ranks copies using protection, resolution, quality, metadata, and
+  /// preferred location, explaining the recommendation in plain language (`DUP-06`, `DUP-07`).
   ///
   /// Never penalizes edited photos relative to originals.
-  static List<DuplicateItem> _rankCopies(
+  static _RankedCopiesResult _rankCopies(
     List<DuplicateItem> items, {
     DuplicateKind kind = DuplicateKind.exact,
+    Set<String> preferredPrefixes = const <String>{},
   }) {
-    final sorted = List<DuplicateItem>.from(items);
-    sorted.sort((a, b) {
+    final enriched = items
+        .map(
+          (item) => DuplicateItem(
+            path: item.path,
+            name: item.name,
+            folderPath: item.folderPath,
+            sizeBytes: item.sizeBytes,
+            modifiedAt: item.modifiedAt,
+            isImage: item.isImage,
+            width: item.width,
+            height: item.height,
+            similarityToAnchor: item.similarityToAnchor,
+            keepReason: item.keepReason,
+            isEditedHint: item.isEditedHint,
+            isPreferredLocation:
+                item.isPreferredLocation ||
+                _isPreferredLocationPath(item.path, preferredPrefixes),
+            isProtectedCopy: item.isProtectedCopy,
+            protectionReason: item.protectionReason,
+            qualityLabel: item.qualityLabel.isNotEmpty
+                ? item.qualityLabel
+                : _qualityLabelFor(item),
+            metadataSummary: item.metadataSummary.isNotEmpty
+                ? item.metadataSummary
+                : _metadataSummaryFor(item),
+          ),
+        )
+        .toList();
+
+    enriched.sort((a, b) {
+      if (a.isProtectedCopy != b.isProtectedCopy) {
+        return a.isProtectedCopy ? -1 : 1;
+      }
       final px = b.pixelCount.compareTo(a.pixelCount);
       if (px != 0) return px;
+      final qual = _qualityScore(b).compareTo(_qualityScore(a));
+      if (qual != 0) return qual;
       final sz = b.sizeBytes.compareTo(a.sizeBytes);
       if (sz != 0) return sz;
-      final loc = _locationScore(b.path).compareTo(_locationScore(a.path));
+      final loc = _locationScore(
+        b.path,
+        preferredPrefixes: preferredPrefixes,
+      ).compareTo(
+        _locationScore(
+          a.path,
+          preferredPrefixes: preferredPrefixes,
+        ),
+      );
       if (loc != 0) return loc;
+      final meta = _metadataScore(b).compareTo(_metadataScore(a));
+      if (meta != 0) return meta;
       final date = a.modifiedAt.compareTo(b.modifiedAt);
       if (date != 0) return date;
       return a.path.compareTo(b.path);
     });
 
-    final best = sorted.first;
-    final hasEdited = sorted.any((item) => item.isEditedHint);
+    final best = enriched.first;
+    final others = enriched.skip(1).toList(growable: false);
+    final hasEdited = enriched.any((item) => item.isEditedHint);
     final reasons = <String>[];
+
+    if (best.isProtectedCopy) {
+      reasons.add(
+        best.protectionReason.isNotEmpty
+            ? 'Protected copy (${best.protectionReason})'
+            : 'Protected backup or preferred copy',
+      );
+    }
+
     if (best.pixelCount > 0 &&
-        sorted.skip(1).any((other) => best.pixelCount > other.pixelCount)) {
-      reasons.add('Highest quality (${best.resolutionLabel})');
-    } else if (sorted.skip(1).any((other) => best.sizeBytes > other.sizeBytes)) {
-      reasons.add('Largest file size');
+        others.any((other) => best.pixelCount > other.pixelCount)) {
+      final lowerOther = others.firstWhere(
+        (other) => best.pixelCount > other.pixelCount,
+      );
+      final otherRes = lowerOther.resolutionLabel;
+      reasons.add(
+        otherRes != null
+            ? 'Higher resolution (${best.resolutionLabel} vs $otherRes)'
+            : 'Higher resolution (${best.resolutionLabel})',
+      );
+    } else if (others.any(
+      (other) =>
+          _qualityScore(best) > _qualityScore(other) ||
+          best.sizeBytes > other.sizeBytes,
+    )) {
+      reasons.add(
+        best.qualityLabel.isNotEmpty
+            ? 'Better detail and file quality (${best.qualityLabel})'
+            : 'Larger file with more detail',
+      );
     }
-    final bestLoc = _locationScore(best.path);
-    if (sorted.skip(1).any((other) => bestLoc > _locationScore(other.path))) {
-      reasons.add('Stored in a better folder');
+
+    final bestLoc = _locationScore(
+      best.path,
+      preferredPrefixes: preferredPrefixes,
+    );
+    if (best.isPreferredLocation ||
+        others.any(
+          (other) =>
+              bestLoc >
+              _locationScore(
+                other.path,
+                preferredPrefixes: preferredPrefixes,
+              ),
+        )) {
+      reasons.add(
+        best.isPreferredLocation
+            ? 'In your preferred folder (${best.folderPath})'
+            : 'Stored in a better-organised folder (${best.folderPath})',
+      );
     }
-    if (sorted.skip(1).any(
+
+    final bestMeta = _metadataScore(best);
+    if (others.any((other) => bestMeta > _metadataScore(other))) {
+      reasons.add('Cleaner original filename and metadata');
+    } else if (others.any(
       (other) => best.modifiedAt.isBefore(other.modifiedAt),
     )) {
-      reasons.add('Oldest date');
-    }
-    if (kind == DuplicateKind.similarPhoto && hasEdited) {
-      reasons.add('Edited version present — compare both before deciding');
+      reasons.add('Earlier date in file metadata (${_formatDate(best.modifiedAt)})');
     }
 
-    final keepReason = reasons.isEmpty
+    if (hasEdited) {
+      reasons.add(
+        'Edited photo included — edits are not treated as worse, so compare both side by side',
+      );
+    }
+
+    final explanation = reasons.isEmpty
         ? (kind == DuplicateKind.exact
               ? 'Identical files — either copy is fine to keep'
-              : 'Similar quality — compare side by side')
+              : 'Similar quality — compare both copies side by side')
         : reasons.join(' • ');
 
-    return <DuplicateItem>[
-      DuplicateItem(
-        path: best.path,
-        name: best.name,
-        folderPath: best.folderPath,
-        sizeBytes: best.sizeBytes,
-        modifiedAt: best.modifiedAt,
-        isImage: best.isImage,
-        width: best.width,
-        height: best.height,
-        similarityToAnchor: best.similarityToAnchor,
-        keepReason: keepReason,
-        isEditedHint: best.isEditedHint,
-      ),
-      ...sorted.skip(1),
-    ];
+    final updatedBest = DuplicateItem(
+      path: best.path,
+      name: best.name,
+      folderPath: best.folderPath,
+      sizeBytes: best.sizeBytes,
+      modifiedAt: best.modifiedAt,
+      isImage: best.isImage,
+      width: best.width,
+      height: best.height,
+      similarityToAnchor: best.similarityToAnchor,
+      keepReason: explanation,
+      isEditedHint: best.isEditedHint,
+      isPreferredLocation: best.isPreferredLocation,
+      isProtectedCopy: best.isProtectedCopy,
+      protectionReason: best.protectionReason,
+      qualityLabel: best.qualityLabel,
+      metadataSummary: best.metadataSummary,
+    );
+
+    return _RankedCopiesResult(
+      items: <DuplicateItem>[updatedBest, ...others],
+      explanation: explanation,
+      reasons: List<String>.unmodifiable(reasons),
+    );
   }
 
   static bool _isEditedPhotoPath(String path) {
@@ -1175,9 +1381,183 @@ class LocalDuplicateService implements DuplicateService {
     ).hasMatch(fileName);
   }
 
-  static int _locationScore(String path) {
+  static _ProtectionEvaluation _evaluateProtection(
+    String path,
+    ProtectedLocationChecker checker,
+  ) {
+    final match = checker.check(path);
+    if (match != null) {
+      switch (match.category) {
+        case ProtectedLocationCategory.backup:
+          return const _ProtectionEvaluation(
+            skip: false,
+            isProtectedCopy: true,
+            reason: 'Intentional backup location',
+          );
+        case ProtectedLocationCategory.userProtected:
+          return const _ProtectionEvaluation(
+            skip: false,
+            isProtectedCopy: true,
+            reason: 'User-protected location',
+          );
+        case ProtectedLocationCategory.syncFolder:
+          return const _ProtectionEvaluation(
+            skip: false,
+            isProtectedCopy: true,
+            reason: 'Synchronised folder',
+          );
+        case ProtectedLocationCategory.systemFolder:
+        case ProtectedLocationCategory.hiddenConfig:
+        case ProtectedLocationCategory.sourceCode:
+          return const _ProtectionEvaluation(
+            skip: true,
+            isProtectedCopy: false,
+            reason: '',
+          );
+      }
+    }
+
+    final lower = path.toLowerCase();
+    if (lower.contains('/archive/') ||
+        lower.contains('/archives/') ||
+        lower.contains('/timeshift/')) {
+      return const _ProtectionEvaluation(
+        skip: false,
+        isProtectedCopy: true,
+        reason: 'Intentional archive or backup folder',
+      );
+    }
+
+    return const _ProtectionEvaluation(
+      skip: false,
+      isProtectedCopy: false,
+      reason: '',
+    );
+  }
+
+  static bool _isPreferredLocationPath(
+    String path,
+    Set<String> preferredPrefixes,
+  ) {
+    final normalized = ProtectedLocationChecker.normalizePath(path);
+    for (final prefix in preferredPrefixes) {
+      if (normalized == prefix || normalized.startsWith('$prefix/')) {
+        return true;
+      }
+    }
+    final lower = normalized.toLowerCase();
+    return RegExp(r'/pictures/(19|20)\d{2}/').hasMatch(lower);
+  }
+
+  static int _qualityScore(DuplicateItem item) {
+    final lower = item.name.toLowerCase();
+    var score = 0;
+    if (lower.endsWith('.png') ||
+        lower.endsWith('.tif') ||
+        lower.endsWith('.tiff') ||
+        lower.endsWith('.bmp')) {
+      score += 30;
+    } else if (lower.endsWith('.heic') ||
+        lower.endsWith('.jpg') ||
+        lower.endsWith('.jpeg') ||
+        lower.endsWith('.webp')) {
+      score += 15;
+    }
+    if (item.pixelCount > 0) {
+      final bytesPerPixel = item.sizeBytes / item.pixelCount;
+      if (bytesPerPixel >= 0.5) {
+        score += 20;
+      } else if (bytesPerPixel >= 0.15) {
+        score += 10;
+      } else {
+        score -= 5;
+      }
+    }
+    return score;
+  }
+
+  static String _qualityLabelFor(DuplicateItem item) {
+    final lower = item.name.toLowerCase();
+    if (!item.isImage) {
+      final dot = lower.lastIndexOf('.');
+      final ext = dot >= 0 ? lower.substring(dot + 1).toUpperCase() : 'FILE';
+      return '$ext file';
+    }
+    if (lower.endsWith('.png') ||
+        lower.endsWith('.tif') ||
+        lower.endsWith('.tiff') ||
+        lower.endsWith('.bmp')) {
+      return 'Lossless image';
+    }
+    if (item.pixelCount > 0) {
+      final bytesPerPixel = item.sizeBytes / item.pixelCount;
+      if (bytesPerPixel >= 0.5) {
+        return 'High-detail image';
+      }
+      if (bytesPerPixel >= 0.15) {
+        return 'Standard quality';
+      }
+      return 'Compressed copy';
+    }
+    return 'Standard image';
+  }
+
+  static int _metadataScore(DuplicateItem item) {
+    final lower = item.name.toLowerCase();
+    var score = 0;
+    if (RegExp(r'^(img|dsc|pxl|photo|20\d{2}|19\d{2})[_\-]').hasMatch(lower)) {
+      score += 12;
+    }
+    if (lower.contains('copy') ||
+        lower.contains('resized') ||
+        lower.contains(' (1)') ||
+        lower.contains(' (2)') ||
+        lower.contains('_dup') ||
+        lower.contains('thumb')) {
+      score -= 15;
+    }
+    return score;
+  }
+
+  static String _metadataSummaryFor(DuplicateItem item) {
+    final date = _formatDate(item.modifiedAt);
+    final lower = item.name.toLowerCase();
+    if (item.isEditedHint) {
+      return 'Dated $date · Edited version';
+    }
+    if (lower.contains('copy') ||
+        lower.contains('resized') ||
+        lower.contains(' (1)') ||
+        lower.contains(' (2)') ||
+        lower.contains('_dup')) {
+      return 'Dated $date · Copy or resized name';
+    }
+    return 'Dated $date · Original-style name';
+  }
+
+  static String _formatDate(DateTime date) {
+    final local = date.toLocal();
+    final y = local.year.toString().padLeft(4, '0');
+    final m = local.month.toString().padLeft(2, '0');
+    final d = local.day.toString().padLeft(2, '0');
+    return '$y-$m-$d';
+  }
+
+  static int _locationScore(
+    String path, {
+    Set<String> preferredPrefixes = const <String>{},
+  }) {
     final lower = path.toLowerCase();
     var score = 0;
+
+    if (preferredPrefixes.isNotEmpty) {
+      final normalized = ProtectedLocationChecker.normalizePath(path);
+      if (preferredPrefixes.any(
+        (prefix) => normalized == prefix || normalized.startsWith('$prefix/'),
+      )) {
+        score += 40;
+      }
+    }
 
     if (RegExp(r'/pictures/(19|20)\d{2}/').hasMatch(lower)) {
       score += 30;
@@ -1245,6 +1625,9 @@ class _RawFileEntry {
     required this.sizeBytes,
     required this.modifiedAt,
     required this.isImage,
+    this.isPreferredLocation = false,
+    this.isProtectedCopy = false,
+    this.protectionReason = '',
   });
 
   final String path;
@@ -1253,6 +1636,45 @@ class _RawFileEntry {
   final int sizeBytes;
   final DateTime modifiedAt;
   final bool isImage;
+  final bool isPreferredLocation;
+  final bool isProtectedCopy;
+  final String protectionReason;
+}
+
+class _CopyLocationInfo {
+  const _CopyLocationInfo({
+    required this.isPreferredLocation,
+    required this.isProtectedCopy,
+    required this.protectionReason,
+  });
+
+  final bool isPreferredLocation;
+  final bool isProtectedCopy;
+  final String protectionReason;
+}
+
+class _ProtectionEvaluation {
+  const _ProtectionEvaluation({
+    required this.skip,
+    required this.isProtectedCopy,
+    required this.reason,
+  });
+
+  final bool skip;
+  final bool isProtectedCopy;
+  final String reason;
+}
+
+class _RankedCopiesResult {
+  const _RankedCopiesResult({
+    required this.items,
+    required this.explanation,
+    required this.reasons,
+  });
+
+  final List<DuplicateItem> items;
+  final String explanation;
+  final List<String> reasons;
 }
 
 class _SimilarMember {

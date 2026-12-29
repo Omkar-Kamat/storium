@@ -7,6 +7,8 @@ import '../../../core/utils/byte_formatter.dart';
 import '../../../core/widgets/app_card.dart';
 import '../../../core/widgets/app_toast.dart';
 import '../../../core/widgets/empty_state.dart';
+import '../../cleanup/domain/duplicate_models.dart';
+import '../../cleanup/ui/best_copy_compare_dialog.dart';
 import '../../cleanup/ui/best_copy_group_card.dart';
 import '../domain/smart_cleanup_models.dart';
 import 'smart_cleanup_controller.dart';
@@ -51,6 +53,46 @@ class _SmartCleanupViewState extends State<SmartCleanupView> {
       return;
     }
     await _reviewAndExecutePlan(controller, plan);
+  }
+
+  Future<void> _protectCopy(
+    SmartCleanupController controller,
+    DuplicateGroup group,
+    String path,
+  ) async {
+    await controller.protectAsPreferredCopy(group, path);
+    if (!mounted) {
+      return;
+    }
+    showAppToast(
+      context: context,
+      message: 'Protected as preferred copy and kept out of Recovery.',
+    );
+  }
+
+  Future<void> _openBestCopyCompare(
+    BuildContext context,
+    SmartCleanupController controller,
+    DuplicateGroup group, {
+    String? candidatePath,
+  }) {
+    return showDialog<void>(
+      context: context,
+      builder: (_) => BestCopyCompareDialog(
+        group: group,
+        initialKeepPath: controller.keepPathForGroup(group),
+        initialRightPath: candidatePath,
+        isSelectedForRemoval: controller.isSelectedForRemoval,
+        isCopyProtected: controller.isCopyProtected,
+        thumbnailFor: controller.thumbnailFor,
+        onSetKeepPath: (path) => controller.setKeepPathForGroup(group, path),
+        onToggleRemoval: (path, selected) =>
+            controller.toggleDuplicateRemoval(group, path, selected),
+        onProtectCopy: (path) => _protectCopy(controller, group, path),
+        onShowInFolder: (path) =>
+            unawaited(controller.openContainingFolderPath(path)),
+      ),
+    );
   }
 
   Future<void> _confirmMoveSelected(
@@ -166,6 +208,7 @@ class _SmartCleanupViewState extends State<SmartCleanupView> {
                           group: group,
                           keepPath: controller.keepPathForGroup(group),
                           isSelectedForRemoval: controller.isSelectedForRemoval,
+                          isCopyProtected: controller.isCopyProtected,
                           thumbnailFor: controller.thumbnailFor,
                           onSetKeepPath: (path) =>
                               controller.setKeepPathForGroup(group, path),
@@ -180,6 +223,17 @@ class _SmartCleanupViewState extends State<SmartCleanupView> {
                           ),
                           onSelectSuggestedExact: () =>
                               controller.selectSuggestedExactForGroup(group),
+                          onCompareSideBySide: ([candidatePath]) => unawaited(
+                            _openBestCopyCompare(
+                              context,
+                              controller,
+                              group,
+                              candidatePath: candidatePath,
+                            ),
+                          ),
+                          onProtectCopy: (path) => unawaited(
+                            _protectCopy(controller, group, path),
+                          ),
                         );
                       },
                     )

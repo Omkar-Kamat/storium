@@ -10,6 +10,7 @@ class SmartCleanupController extends ChangeNotifier {
   SmartCleanupController({
     required this.service,
     this.thumbnailLoader,
+    this.protectLocation,
   });
 
   /// Underlying Smart Cleanup service.
@@ -17,6 +18,9 @@ class SmartCleanupController extends ChangeNotifier {
 
   /// Optional loader for image thumbnails in Best Copy comparison cards.
   final Future<Uint8List?> Function(String path)? thumbnailLoader;
+
+  /// Optional callback to persist a protected/preferred copy or folder (`DUP-09`).
+  final Future<void> Function(String path, {String? label})? protectLocation;
 
   SmartCleanupScanResult? _scanResult;
   SmartCleanupGroup? _activeGroup;
@@ -31,6 +35,7 @@ class SmartCleanupController extends ChangeNotifier {
   SmartCleanupExecutionResult? _lastExecutionResult;
   final Set<String> _selectedPaths = <String>{};
   final Map<String, String> _keepPathByGroupId = <String, String>{};
+  final Set<String> _protectedCopyPaths = <String>{};
   final Map<String, Uint8List?> _thumbnailCache = <String, Uint8List?>{};
   final Set<String> _loadingThumbnails = <String>{};
   bool _disposed = false;
@@ -252,9 +257,17 @@ class SmartCleanupController extends ChangeNotifier {
   }
 
   /// Selects all selectable items currently visible.
+  ///
+  /// When viewing Best Copy duplicates, only non-protected exact duplicate
+  /// extra copies are selected; similar photos always require manual approval.
   void selectAllVisible() {
+    if (_activeFilter == SmartCleanupFilter.duplicates &&
+        duplicateGroups.isNotEmpty) {
+      selectExtraDuplicates();
+      return;
+    }
     for (final item in visibleItems) {
-      if (item.isSelectable) {
+      if (item.isSelectable && !_protectedCopyPaths.contains(item.path)) {
         _selectedPaths.add(item.path);
       }
     }
@@ -287,6 +300,24 @@ class SmartCleanupController extends ChangeNotifier {
   /// Returns `true` if [path] is marked to move to Recovery.
   bool isSelectedForRemoval(String path) => _selectedPaths.contains(path);
 
+  /// Returns `true` if [item] is protected as an intentional backup or
+  /// user-marked preferred copy (`DUP-09`).
+  bool isCopyProtected(DuplicateItem item) =>
+      item.isProtectedCopy || _protectedCopyPaths.contains(item.path);
+
+  /// Marks [path] in [group] as a protected preferred copy, keeps it, and
+  /// prevents it from being selected for removal (`DUP-09`).
+  Future<void> protectAsPreferredCopy(
+    DuplicateGroup group,
+    String path,
+  ) async {
+    _protectedCopyPaths.add(path);
+    _selectedPaths.remove(path);
+    _keepPathByGroupId[group.id] = path;
+    notifyListeners();
+    await protectLocation?.call(path, label: 'Preferred copy');
+  }
+
   /// Updates which copy to keep in [group] without auto-selecting similar
   /// photos for removal.
   void setKeepPathForGroup(DuplicateGroup group, String newKeepPath) {
@@ -299,13 +330,20 @@ class SmartCleanupController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Toggles whether a non-keep [path] in [group] is marked for Recovery.
+  /// Toggles whether a non-keep, non-protected [path] in [group] is marked for
+  /// Recovery.
   void toggleDuplicateRemoval(
     DuplicateGroup group,
     String path,
     bool selected,
   ) {
     if (keepPathForGroup(group) == path) {
+      return;
+    }
+    final isProtected = group.items.any(
+      (item) => item.path == path && isCopyProtected(item),
+    );
+    if (isProtected) {
       return;
     }
     if (selected) {
@@ -316,14 +354,15 @@ class SmartCleanupController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Selects extra copies in an exact-duplicate [group] after user click.
+  /// Selects extra non-protected copies in an exact-duplicate [group] after
+  /// user click.
   void selectSuggestedExactForGroup(DuplicateGroup group) {
     if (group.kind != DuplicateKind.exact) {
       return;
     }
     final keep = keepPathForGroup(group);
     for (final item in group.items) {
-      if (item.path != keep) {
+      if (item.path != keep && !isCopyProtected(item)) {
         _selectedPaths.add(item.path);
       }
     }
@@ -358,7 +397,7 @@ class SmartCleanupController extends ChangeNotifier {
         if (group.kind == DuplicateKind.exact) {
           final keep = keepPathForGroup(group);
           for (final item in group.items) {
-            if (item.path != keep) {
+            if (item.path != keep && !isCopyProtected(item)) {
               _selectedPaths.add(item.path);
             }
           }

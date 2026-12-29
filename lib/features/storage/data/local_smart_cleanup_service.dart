@@ -836,11 +836,21 @@ class LocalSmartCleanupService implements SmartCleanupService {
       final filteredGroupItems = <DuplicateItem>[];
       for (final file in group.items) {
         final normalized = ProtectedLocationFilter.normalizePath(file.path);
-        if (protectedFilter.isProtected(normalized) ||
+        final isRuntimeProtected =
+            activeSnapshot.matchProtectedReason(normalized) != null;
+        final isHardProtected =
             _isInside(normalized, holdingPath) ||
-            activeSnapshot.matchProtectedReason(normalized) != null) {
+            (!file.isProtectedCopy && protectedFilter.isProtected(normalized));
+        if (isHardProtected) {
           continue;
         }
+        final isProtectedCopy = file.isProtectedCopy || isRuntimeProtected;
+        final protectionReason = file.protectionReason.isNotEmpty
+            ? file.protectionReason
+            : (isRuntimeProtected
+                  ? (activeSnapshot.matchProtectedReason(normalized) ??
+                        'In use by an active process')
+                  : '');
         filteredGroupItems.add(
           DuplicateItem(
             path: normalized,
@@ -854,6 +864,11 @@ class LocalSmartCleanupService implements SmartCleanupService {
             similarityToAnchor: file.similarityToAnchor,
             keepReason: file.keepReason,
             isEditedHint: file.isEditedHint,
+            isPreferredLocation: file.isPreferredLocation,
+            isProtectedCopy: isProtectedCopy,
+            protectionReason: protectionReason,
+            qualityLabel: file.qualityLabel,
+            metadataSummary: file.metadataSummary,
           ),
         );
         if (!seenPaths.add(normalized)) {
@@ -866,20 +881,37 @@ class LocalSmartCleanupService implements SmartCleanupService {
             path: normalized,
             name: file.name,
             sizeBytes: file.sizeBytes,
-            group: SmartCleanupGroup.needsReview,
-            filters: const <SmartCleanupFilter>{SmartCleanupFilter.duplicates},
-            reason: isKeep
-                ? '$label (suggested keep)'
+            group: isProtectedCopy
+                ? SmartCleanupGroup.protected
+                : SmartCleanupGroup.needsReview,
+            filters: isProtectedCopy
+                ? const <SmartCleanupFilter>{
+                    SmartCleanupFilter.duplicates,
+                    SmartCleanupFilter.protected,
+                  }
+                : const <SmartCleanupFilter>{SmartCleanupFilter.duplicates},
+            reason: isProtectedCopy
+                ? '$label (protected backup)'
+                : (isKeep
+                      ? '$label (suggested keep)'
+                      : (isSimilarPhoto
+                            ? '$label (needs your approval)'
+                            : '$label (extra copy)')),
+            detailNote: isProtectedCopy
+                ? (protectionReason.isNotEmpty
+                      ? protectionReason
+                      : 'Protected intentional backup or preferred copy.')
                 : (isSimilarPhoto
-                      ? '$label (needs your approval)'
-                      : '$label (extra copy)'),
-            detailNote: isSimilarPhoto
-                ? 'Part of a similar photo set. Review side by side before moving.'
-                : 'Identical file content found in another location.',
-            consequence: isKeep
-                ? 'Recommended to keep as the primary copy.'
-                : 'Moves duplicate copy to Recovery; primary copy remains untouched.',
-            regenerationRequirement: 'Restore from Recovery if needed.',
+                      ? 'Part of a similar photo set. Review side by side before moving.'
+                      : 'Identical file content found in another location.'),
+            consequence: isProtectedCopy
+                ? 'Protected copy; cannot be moved to Recovery.'
+                : (isKeep
+                      ? 'Recommended to keep as the primary copy.'
+                      : 'Moves duplicate copy to Recovery; primary copy remains untouched.'),
+            regenerationRequirement: isProtectedCopy
+                ? 'Protected'
+                : 'Restore from Recovery if needed.',
             modifiedAt: file.modifiedAt,
             duplicateGroupId: group.id,
             isSuggestedKeep: isKeep,
@@ -899,6 +931,7 @@ class LocalSmartCleanupService implements SmartCleanupService {
             suggestedKeepPath: keep,
             similarityPercent: group.similarityPercent,
             keepExplanation: group.keepExplanation,
+            recommendationReasons: group.recommendationReasons,
           ),
         );
       }

@@ -1019,3 +1019,17 @@ lib/
   - `flutter test -j 2 --no-pub`: all 435 tests passing.
   - `flutter build linux --debug --no-pub`: built `build/linux/x64/debug/bundle/storage_keeper` cleanly.
 - **Next:** Prompt 23 (Best Copy).
+
+## V3 Entry 22 — 2026-12-29 (Best Copy Comparison, Reasoning & Protection)
+
+- **Status:** Upgraded the Best Copy experience (`DUP-06` to `DUP-11`) on `v3/develop`:
+  - **Multi-Factor Recommendation & Plain-Language Reasoning (`DUP-06`, `DUP-07`):** Extended [`DuplicateItem`](../lib/features/cleanup/domain/duplicate_models.dart) and [`DuplicateGroup`](../lib/features/cleanup/domain/duplicate_models.dart) with `isPreferredLocation`, `isProtectedCopy`, `protectionReason`, `qualityLabel`, `metadataSummary`, and `recommendationReasons`; wired `FavouriteFoldersRepository` into [`LocalDuplicateService`](../lib/features/cleanup/data/local_duplicate_service.dart) (`lib/main.dart`) so ranking considers protection, resolution, image quality/detail, metadata/naming, and preferred folders while never penalizing edited photos and explaining reasons in plain language.
+  - **Side-by-Side Comparison with Synchronised Zoom (`DUP-08`):** Added [`BestCopyCompareDialog`](../lib/features/cleanup/ui/best_copy_compare_dialog.dart) with dual `InteractiveViewer` panes, synchronised zoom & pan (`Sync zoom` toggle, `Zoom in`/`Zoom out`/`Fit (100%)`/`200%`), full metadata comparison, and direct `Keep this`, `Protect copy`, and `Move to Recovery` controls; integrated into [`BestCopyGroupCard`](../lib/features/cleanup/ui/best_copy_group_card.dart) and [`SmartCleanupView`](../lib/features/storage/ui/smart_cleanup_view.dart).
+  - **Protect Intentional Backups & Preferred Copies (`DUP-09`, `DUP-11`):** Preserved backup, sync, and user-protected copies inside duplicate groups as locked `isProtectedCopy` entries (`LocalDuplicateService`, [`LocalSmartCleanupService`](../lib/features/storage/data/local_smart_cleanup_service.dart)) and added `protectAsPreferredCopy` in [`SmartCleanupController`](../lib/features/storage/ui/smart_cleanup_controller.dart) (persisted via `ProtectedLocationsRepository`). Protected copies and similar photos are never auto-selected; personal media removal requires manual approval and routes through `OperationPipeline` / `OperationScheduler` into Recovery.
+  - **Tests:** Added unit and widget tests in [`test/features/cleanup/duplicates_test.dart`](../test/features/cleanup/duplicates_test.dart) and [`test/features/storage/smart_cleanup_view_test.dart`](../test/features/storage/smart_cleanup_view_test.dart) covering `DUP-06`–`DUP-11`.
+  - **Updated [`docs/V3_PROGRESS.md`](V3_PROGRESS.md):** Checked off `Upgrade Best Copy comparison and reasoning`.
+- **Verification:**
+  - `flutter analyze --no-pub`: 0 issues.
+  - `flutter test -j 2 --no-pub`: all 438 tests passing.
+  - `flutter build linux --debug --no-pub`: built `build/linux/x64/debug/bundle/storage_keeper` cleanly.
+- **Next:** Prompt 24 (Home and Quick Care).
