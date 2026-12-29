@@ -21,6 +21,7 @@ import 'package:storage_keeper/features/external_drives/ui/external_drives_contr
 import 'package:storage_keeper/features/fast_navigation/domain/fast_navigation_service.dart';
 import 'package:storage_keeper/features/file_inbox/domain/inbox_swipe_review_service.dart';
 import 'package:storage_keeper/features/file_inbox/ui/file_inbox_controller.dart';
+import 'package:storage_keeper/features/media_review/domain/smart_session_service.dart';
 import 'package:storage_keeper/features/places/ui/places_controller.dart';
 import 'package:storage_keeper/features/settings/ui/settings_controller.dart';
 import 'package:storage_keeper/features/storage/ui/recovery_controller.dart';
@@ -45,6 +46,7 @@ class StorageKeeperApp extends StatelessWidget {
     this.recoveryController,
     this.fileInboxController,
     this.inboxSwipeReviewService,
+    this.smartSessionService,
     this.dashboardController,
     this.autoCareController,
     this.automationController,
@@ -101,6 +103,9 @@ class StorageKeeperApp extends StatelessWidget {
 
   /// Optional service enabling Swipe Review 2.0 from the File Inbox.
   final InboxSwipeReviewService? inboxSwipeReviewService;
+
+  /// Optional service providing curated Smart Sessions in the review workspace.
+  final SmartSessionService? smartSessionService;
 
   /// Optional controller wired for storage scan triggering.
   final DashboardController? dashboardController;
@@ -176,6 +181,7 @@ class StorageKeeperApp extends StatelessWidget {
         recoveryController: recoveryController,
         fileInboxController: fileInboxController,
         inboxSwipeReviewService: inboxSwipeReviewService,
+        smartSessionService: smartSessionService,
         dashboardController: dashboardController,
         autoCareController: autoCareController,
         automationController: automationController,

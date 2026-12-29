@@ -1,16 +1,20 @@
 import 'dart:typed_data';
 
+import '../../../core/database/models/favourite_folder_entry.dart';
 import '../../../core/services/learned_filing_preferences_models.dart';
 import '../../../core/services/safe_file_mover.dart';
 import 'file_inbox_models.dart';
 
-/// Display mode for desktop Swipe Review 2.0.
+/// Display mode for the unified review workspace.
 enum InboxReviewMode {
   /// Focused single-file card stack with gestures, buttons, and keyboard control.
   single('single', 'Single'),
 
   /// Multi-select grid view with batch actions.
-  grid('grid', 'Grid');
+  grid('grid', 'Grid'),
+
+  /// Large preview stage paired with a horizontal thumbnail filmstrip.
+  filmstrip('filmstrip', 'Filmstrip');
 
   const InboxReviewMode(this.storageValue, this.label);
 
@@ -109,6 +113,123 @@ class InboxFullPreviewData {
   final String? errorMessage;
 }
 
+/// A staged file-to-folder decision awaiting final commit.
+class StagedFileDecision {
+  /// Creates a [StagedFileDecision].
+  const StagedFileDecision({
+    required this.item,
+    required this.target,
+  });
+
+  /// File staged to be moved.
+  final FileInboxItem item;
+
+  /// Destination favourite folder.
+  final FavouriteFolderEntry target;
+}
+
+/// Serializable target folder reference for persisted staged file decisions.
+class StagedFileTarget {
+  /// Creates a [StagedFileTarget].
+  const StagedFileTarget({
+    required this.filePath,
+    required this.folderPath,
+    required this.folderLabel,
+  });
+
+  /// Deserializes a [StagedFileTarget] from JSON.
+  factory StagedFileTarget.fromJson(Map<String, Object?> json) {
+    return StagedFileTarget(
+      filePath: (json['filePath'] as String?) ?? '',
+      folderPath: (json['folderPath'] as String?) ?? '',
+      folderLabel: (json['folderLabel'] as String?) ?? '',
+    );
+  }
+
+  /// Path of the staged file.
+  final String filePath;
+
+  /// Destination folder path.
+  final String folderPath;
+
+  /// Destination folder display label.
+  final String folderLabel;
+
+  /// Serializes this target to a JSON-compatible map.
+  Map<String, Object?> toJson() => <String, Object?>{
+    'filePath': filePath,
+    'folderPath': folderPath,
+    'folderLabel': folderLabel,
+  };
+}
+
+/// Final summary of every affected file staged before commit.
+class ReviewCommitSummary {
+  /// Creates a [ReviewCommitSummary].
+  const ReviewCommitSummary({
+    this.removals = const <FileInboxItem>[],
+    this.filings = const <StagedFileDecision>[],
+    this.keeps = const <FileInboxItem>[],
+    this.deferred = const <FileInboxItem>[],
+  });
+
+  /// Files staged to move to Recovery.
+  final List<FileInboxItem> removals;
+
+  /// Files staged to move to favourite folders.
+  final List<StagedFileDecision> filings;
+
+  /// Files staged to mark as kept in place.
+  final List<FileInboxItem> keeps;
+
+  /// Files deferred for later.
+  final List<FileInboxItem> deferred;
+
+  /// Total files that will be modified or recorded on commit.
+  int get totalAffectedCount => removals.length + filings.length + keeps.length;
+
+  /// Total bytes of files staged for Recovery.
+  int get totalRemovalBytes =>
+      removals.fold<int>(0, (sum, item) => sum + item.sizeBytes);
+
+  /// Total bytes of files staged for filing.
+  int get totalFilingBytes =>
+      filings.fold<int>(0, (sum, entry) => sum + entry.item.sizeBytes);
+
+  /// Whether there is at least one staged decision to commit.
+  bool get hasChanges => totalAffectedCount > 0;
+}
+
+/// Result of committing all staged review decisions.
+class ReviewCommitResult {
+  /// Creates a [ReviewCommitResult].
+  const ReviewCommitResult({
+    this.trashedCount = 0,
+    this.filedCount = 0,
+    this.keptCount = 0,
+    this.savedBytes = 0,
+    this.failures = const <String>[],
+  });
+
+  /// Number of files moved to Recovery.
+  final int trashedCount;
+
+  /// Number of files moved to destination folders.
+  final int filedCount;
+
+  /// Number of files marked as kept in place.
+  final int keptCount;
+
+  /// Total bytes moved to Recovery.
+  final int savedBytes;
+
+  /// Human-readable error messages for any failed items.
+  final List<String> failures;
+
+  /// Total files committed across all operations.
+  int get totalCommitted => trashedCount + filedCount + keptCount;
+}
+
 /// Persisted resumable state for an Inbox Swipe Review session.
 class InboxSwipeSessionState {
   /// Creates an [InboxSwipeSessionState].
@@ -123,6 +244,10 @@ class InboxSwipeSessionState {
     required this.savedBytes,
     required this.viewMode,
     required this.updatedAt,
+    this.stagedKeepPaths = const <String>[],
+    this.stagedFiles = const <StagedFileTarget>[],
+    this.smartSessionKind,
+    this.isGrouped = false,
   });
 
   /// Deserializes an [InboxSwipeSessionState] from JSON.
@@ -130,6 +255,8 @@ class InboxSwipeSessionState {
     final queueRaw = json['queuePaths'];
     final trayRaw = json['reviewTrayPaths'];
     final laterRaw = json['laterPaths'];
+    final stagedKeepRaw = json['stagedKeepPaths'];
+    final stagedFilesRaw = json['stagedFiles'];
     return InboxSwipeSessionState(
       queuePaths: queueRaw is List
           ? queueRaw.whereType<String>().toList(growable: false)
@@ -150,6 +277,22 @@ class InboxSwipeSessionState {
         (json['updatedAtMs'] as int?) ?? 0,
         isUtc: true,
       ),
+      stagedKeepPaths: stagedKeepRaw is List
+          ? stagedKeepRaw.whereType<String>().toList(growable: false)
+          : const <String>[],
+      stagedFiles: stagedFilesRaw is List
+          ? stagedFilesRaw
+                .whereType<Map<Object?, Object?>>()
+                .map(
+                  (entry) => StagedFileTarget.fromJson(
+                    entry.map((k, v) => MapEntry(k.toString(), v)),
+                  ),
+                )
+                .where((entry) => entry.filePath.isNotEmpty)
+                .toList(growable: false)
+          : const <StagedFileTarget>[],
+      smartSessionKind: json['smartSessionKind'] as String?,
+      isGrouped: (json['isGrouped'] as bool?) ?? false,
     );
   }
 
@@ -177,15 +320,30 @@ class InboxSwipeSessionState {
   /// Total bytes moved to Recovery during this session.
   final int savedBytes;
 
-  /// Active review mode (`single` or `grid`).
+  /// Active review mode (`single`, `grid`, or `filmstrip`).
   final InboxReviewMode viewMode;
 
   /// UTC timestamp of the last session update.
   final DateTime updatedAt;
 
-  /// Whether there is still work to resume (remaining cards or staged tray items).
+  /// Paths staged to be marked as kept in place on commit.
+  final List<String> stagedKeepPaths;
+
+  /// Files staged to be moved to favourite folders on commit.
+  final List<StagedFileTarget> stagedFiles;
+
+  /// Active smart session identifier, if any.
+  final String? smartSessionKind;
+
+  /// Whether grouped review mode is enabled.
+  final bool isGrouped;
+
+  /// Whether there is still work to resume (remaining cards or staged items).
   bool get hasPendingWork =>
-      currentIndex < queuePaths.length || reviewTrayPaths.isNotEmpty;
+      currentIndex < queuePaths.length ||
+      reviewTrayPaths.isNotEmpty ||
+      stagedKeepPaths.isNotEmpty ||
+      stagedFiles.isNotEmpty;
 
   /// Serializes this session state to a JSON-compatible map.
   Map<String, Object?> toJson() {
@@ -200,6 +358,10 @@ class InboxSwipeSessionState {
       'savedBytes': savedBytes,
       'viewMode': viewMode.storageValue,
       'updatedAtMs': updatedAt.toUtc().millisecondsSinceEpoch,
+      'stagedKeepPaths': stagedKeepPaths,
+      'stagedFiles': stagedFiles.map((e) => e.toJson()).toList(growable: false),
+      if (smartSessionKind != null) 'smartSessionKind': smartSessionKind,
+      'isGrouped': isGrouped,
     };
   }
 }

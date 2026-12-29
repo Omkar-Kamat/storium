@@ -41,6 +41,7 @@ import 'package:storage_keeper/features/file_inbox/ui/file_inbox_page.dart';
 import 'package:storage_keeper/features/file_inbox/ui/inbox_swipe_review_controller.dart';
 import 'package:storage_keeper/features/file_inbox/ui/inbox_swipe_review_page.dart';
 import 'package:storage_keeper/features/labs/ui/labs_page.dart';
+import 'package:storage_keeper/features/media_review/domain/smart_session_service.dart';
 import 'package:storage_keeper/features/places/ui/places_controller.dart';
 import 'package:storage_keeper/features/places/ui/places_page.dart';
 import 'package:storage_keeper/features/settings/ui/settings_controller.dart';
@@ -70,6 +71,7 @@ class AppShell extends StatefulWidget {
     this.recoveryController,
     this.fileInboxController,
     this.inboxSwipeReviewService,
+    this.smartSessionService,
     this.dashboardController,
     this.autoCareController,
     this.automationController,
@@ -126,6 +128,9 @@ class AppShell extends StatefulWidget {
 
   /// Optional service enabling Swipe Review 2.0 from [FileInboxPage].
   final InboxSwipeReviewService? inboxSwipeReviewService;
+
+  /// Optional service providing curated Smart Sessions in the review workspace.
+  final SmartSessionService? smartSessionService;
 
   /// Optional controller shared for storage scan triggering.
   final DashboardController? dashboardController;
@@ -495,6 +500,7 @@ class _AppShellState extends State<AppShell> {
               key: const ValueKey(V2Destination.organise),
               controller: widget.fileInboxController!,
               swipeReviewService: widget.inboxSwipeReviewService,
+              smartSessionService: widget.smartSessionService,
             ),
       V2Destination.maintain => UpdatesPage(
         key: const ValueKey(V2Destination.maintain),
@@ -664,6 +670,7 @@ class _AppShellState extends State<AppShell> {
             availableItems: inboxController.visibleItems.isNotEmpty
                 ? inboxController.visibleItems
                 : inboxController.allItems,
+            smartSessionService: widget.smartSessionService,
           );
           await Navigator.of(context).push<void>(
             MaterialPageRoute<void>(
@@ -912,6 +919,7 @@ class _AppShellState extends State<AppShell> {
               availableItems: inboxController.visibleItems.isNotEmpty
                   ? inboxController.visibleItems
                   : inboxController.allItems,
+              smartSessionService: widget.smartSessionService,
               resumedSession: saved,
             );
             await Navigator.of(context).push<void>(
@@ -1108,6 +1116,7 @@ class _AppShellState extends State<AppShell> {
     final reviewController = InboxSwipeReviewController(
       service: swipeService,
       availableItems: items,
+      smartSessionService: widget.smartSessionService,
     );
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(

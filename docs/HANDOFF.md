@@ -1064,3 +1064,19 @@ lib/
   - `flutter test -j 2 --no-pub`: all 447 tests passing.
   - `flutter build linux --debug --no-pub`: built `build/linux/x64/debug/bundle/storage_keeper` cleanly.
 - **Next:** Prompt 26 (unified review).
+
+## V3 Entry 25 — 2026-12-29 (Unified Swipe, Grid & Filmstrip Review Workspace)
+
+- **Status:** Unified Swipe, Grid, and Filmstrip review into one workspace (`REV-01` to `REV-09`) on `v3/develop`:
+  - **Shared Multi-View Workspace & Progress Retention (`REV-01`, `REV-02`):** Extended `InboxReviewMode` with `filmstrip` alongside `single` and `grid`, added [`InboxFilmstripView`](../lib/features/file_inbox/ui/inbox_filmstrip_view.dart) (large shared preview stage + horizontal thumbnail strip with staged-decision badges), and preserved `currentIndex`, `selectedPaths`, staged decisions, and active group/session state across view switches in [`InboxSwipeReviewController`](../lib/features/file_inbox/ui/inbox_swipe_review_controller.dart) and [`InboxSwipeReviewPage`](../lib/features/file_inbox/ui/inbox_swipe_review_page.dart).
+  - **Keyboard Review & Smart Sessions (`REV-03`):** Preserved `←`/`→`/`↓`/`1`–`9`/`Space`/`G` shortcuts and added `Y` / `Ctrl+Shift+Z` (Redo) and `F` (Filmstrip); wired [`LocalSmartSessionService`](../lib/features/media_review/data/local_smart_session_service.dart) through [`lib/main.dart`](../lib/main.dart), [`StorageKeeperApp`](../lib/app/app.dart), [`AppShell`](../lib/app/shell/app_shell.dart), and [`FileInboxPage`](../lib/features/file_inbox/ui/file_inbox_page.dart) so users can switch between all items and curated Smart Sessions (`Quick 20`, `Screenshots`, `Blurry Photos`, `Duplicates & Near-Duplicates`, `Largest Videos`, `This Month's New Media`).
+  - **Grouped Review of Related & Similar Items (`REV-04`):** Added pure-Dart [`ReviewItemGrouper`](../lib/features/file_inbox/domain/review_item_grouper.dart) clustering matching-size candidates, filename-stem variants, sidecar pairs, and same-folder/same-day batches, with group banners and group-level actions (`Keep group`, `Keep 1st, stage rest`, `Stage group`, `Select group`) in Single, Filmstrip, and Grid views.
+  - **Persistent Sessions, Staged Decisions, Multi-Step Undo/Redo & Final Commit Summary (`REV-05`, `REV-06`, `REV-07`, `REV-09`):** Updated [`InboxSwipeReviewController`](../lib/features/file_inbox/ui/inbox_swipe_review_controller.dart) and [`InboxSwipeSessionState`](../lib/features/file_inbox/domain/inbox_swipe_review_models.dart) so Remove, Keep, File-to-folder, and Later decisions are staged and persisted without mutating files until commit, with full multi-step Undo and Redo; updated [`InboxReviewTrayPanel`](../lib/features/file_inbox/ui/inbox_review_tray_panel.dart) and added [`ReviewCommitSummaryDialog`](../lib/features/file_inbox/ui/review_commit_summary_dialog.dart) listing every affected file before commit.
+  - **Shared Media Preview & Thumbnails (`REV-08`):** Reused `MediaThumbnailGenerator`-backed `loadPreviewBytes`, `InboxSwipeCardView`, `InboxFullPreviewDialog`, and `SwipeMediaPlayer` across Single, Grid, Filmstrip, and Staged Changes panels.
+  - **Tests:** Updated and expanded [`test/features/file_inbox/inbox_swipe_review_page_test.dart`](../test/features/file_inbox/inbox_swipe_review_page_test.dart) covering `REV-01` to `REV-09`.
+  - **Updated [`docs/V3_PROGRESS.md`](V3_PROGRESS.md):** Checked off `Unify swipe, grid and filmstrip review`.
+- **Verification:**
+  - `flutter analyze --no-pub`: 0 issues.
+  - `flutter test -j 2 --no-pub`: all 448 tests passing.
+  - `flutter build linux --debug --no-pub`: built `build/linux/x64/debug/bundle/storage_keeper` cleanly.
+- **Next:** Prompt 27 (bulk rename).

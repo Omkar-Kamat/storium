@@ -6,6 +6,7 @@ import '../../../core/services/learned_filing_preferences_models.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/utils/byte_formatter.dart';
 import '../../../core/widgets/widgets.dart';
+import '../../media_review/domain/smart_session_service.dart';
 import '../../media_review/ui/swipe_media_player.dart';
 import '../domain/file_inbox_models.dart';
 import '../domain/inbox_batch_plan_models.dart';
@@ -26,6 +27,7 @@ class FileInboxPage extends StatefulWidget {
   const FileInboxPage({
     required this.controller,
     this.swipeReviewService,
+    this.smartSessionService,
     this.playerFactory = defaultSwipeMediaPlayerFactory,
     super.key,
   });
@@ -35,6 +37,9 @@ class FileInboxPage extends StatefulWidget {
 
   /// Optional service enabling desktop Swipe Review 2.0 from the File Inbox.
   final InboxSwipeReviewService? swipeReviewService;
+
+  /// Optional service providing curated Smart Sessions inside the review workspace.
+  final SmartSessionService? smartSessionService;
 
   /// Factory creating [SwipeMediaPlayer] instances for inline audio rows.
   final SwipeMediaPlayerFactory playerFactory;
@@ -86,6 +91,7 @@ class _FileInboxPageState extends State<FileInboxPage> {
     final reviewController = InboxSwipeReviewController(
       service: svc,
       availableItems: items,
+      smartSessionService: widget.smartSessionService,
       resumedSession: resume ? _savedSession : null,
     );
     await Navigator.of(context).push<void>(

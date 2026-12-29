@@ -66,6 +66,7 @@ import 'package:storage_keeper/features/file_inbox/data/local_inbox_batch_servic
 import 'package:storage_keeper/features/file_inbox/data/local_inbox_swipe_review_service.dart';
 import 'package:storage_keeper/features/file_inbox/ui/file_inbox_controller.dart';
 import 'package:storage_keeper/features/media_review/data/local_downloads_inbox_service.dart';
+import 'package:storage_keeper/features/media_review/data/local_smart_session_service.dart';
 import 'package:storage_keeper/features/places/data/local_places_service.dart';
 import 'package:storage_keeper/features/places/ui/places_controller.dart';
 import 'package:storage_keeper/features/settings/data/local_settings_bundle_service.dart';
@@ -591,6 +592,7 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
     protectedLocationsRepository: protectedLocationsRepository,
     learnedFilingPreferencesService: learnedFilingPreferencesService,
   );
+  final smartSessionService = LocalSmartSessionService();
 
   final featureFlagService = DefaultFeatureFlagService(settingsService);
   final initialLabsEnabled = await featureFlagService.isEnabled(
@@ -639,6 +641,7 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
       recoveryController: recoveryController,
       fileInboxController: fileInboxController,
       inboxSwipeReviewService: inboxSwipeReviewService,
+      smartSessionService: smartSessionService,
       dashboardController: dashboardController,
       autoCareController: autoCareController,
       automationController: automationController,

@@ -9,8 +9,11 @@ import 'package:storage_keeper/core/theme/app_theme.dart';
 import 'package:storage_keeper/features/file_inbox/domain/file_inbox_models.dart';
 import 'package:storage_keeper/features/file_inbox/domain/inbox_swipe_review_models.dart';
 import 'package:storage_keeper/features/file_inbox/domain/inbox_swipe_review_service.dart';
+import 'package:storage_keeper/features/file_inbox/domain/review_item_grouper.dart';
 import 'package:storage_keeper/features/file_inbox/ui/inbox_swipe_review_controller.dart';
 import 'package:storage_keeper/features/file_inbox/ui/inbox_swipe_review_page.dart';
+import 'package:storage_keeper/features/media_review/data/local_smart_session_service.dart';
+import 'package:storage_keeper/features/media_review/domain/smart_session_models.dart';
 
 class _FakeInboxSwipeReviewService implements InboxSwipeReviewService {
   _FakeInboxSwipeReviewService({
@@ -262,17 +265,17 @@ void main() {
       await tester.tap(find.byTooltip('Close (Esc)'));
       await tester.pumpAndSettle();
 
-      // 2. Digit 1 files receipt.txt into Finance.
+      // 2. Digit 1 stages receipt.txt for Finance (nothing moved yet!).
       await tester.sendKeyEvent(LogicalKeyboardKey.digit1);
       await tester.pumpAndSettle();
-      expect(controller.filedCount, 1);
-      expect(service.filedPaths, <String>[items[0].path]);
+      expect(controller.stagedFiles, hasLength(1));
+      expect(service.filedPaths, isEmpty);
 
-      // 3. ArrowRight keeps holiday.jpg.
+      // 3. ArrowRight stages holiday.jpg as Keep (nothing written yet!).
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
       await tester.pumpAndSettle();
-      expect(controller.keptCount, 1);
-      expect(service.keptPaths, <String>[items[1].path]);
+      expect(controller.stagedKeeps, hasLength(1));
+      expect(service.keptPaths, isEmpty);
 
       // 4. ArrowLeft stages archive.zip in Review Tray (not Recovery yet).
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
@@ -281,28 +284,34 @@ void main() {
       expect(service.trashedPaths, isEmpty);
       expect(controller.undoCount, 3);
 
-      // 5. Multi-step undo: press Z 3 times to undo all 3 actions.
+      // 5. Multi-step undo: press Z 3 times to undo all 3 staged actions.
       await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
       await tester.pumpAndSettle();
       expect(controller.reviewTray, isEmpty);
       expect(controller.currentItem?.path, items[2].path);
+      expect(controller.redoCount, 1);
 
       await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
       await tester.pumpAndSettle();
-      expect(controller.keptCount, 0);
-      expect(service.keptPaths, isEmpty);
+      expect(controller.stagedKeeps, isEmpty);
       expect(controller.currentItem?.path, items[1].path);
 
       await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
       await tester.pumpAndSettle();
-      expect(controller.filedCount, 0);
-      expect(service.filedPaths, isEmpty);
+      expect(controller.stagedFiles, isEmpty);
       expect(controller.currentItem?.path, items[0].path);
+      expect(controller.redoCount, 3);
+
+      // 6. Multi-step redo: press Y to re-apply staged file decision.
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyY);
+      await tester.pumpAndSettle();
+      expect(controller.stagedFiles, hasLength(1));
+      expect(controller.currentItem?.path, items[1].path);
     },
   );
 
   testWidgets(
-    'switches to Grid mode for batch actions and moves Review Tray to Recovery after confirmation',
+    'switches across Single, Grid, and Filmstrip retaining progress and commits via final summary',
     (tester) async {
       tester.view.physicalSize = const Size(1440, 900);
       tester.view.devicePixelRatio = 1.0;
@@ -326,33 +335,56 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Switch to Grid view.
+      // Stage first item as Keep in Single mode.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pumpAndSettle();
+      expect(controller.currentIndex, 1);
+
+      // Switch to Filmstrip view -> progress (index 1, 1 staged keep) is retained.
+      await tester.tap(find.text('Filmstrip'));
+      await tester.pumpAndSettle();
+      expect(controller.viewMode, InboxReviewMode.filmstrip);
+      expect(controller.currentIndex, 1);
+      expect(controller.stagedKeeps, hasLength(1));
+
+      // Switch to Grid view -> progress retained; select remaining & stage removal.
       await tester.tap(find.text('Grid'));
       await tester.pumpAndSettle();
       expect(controller.viewMode, InboxReviewMode.grid);
+      expect(controller.remainingItems, hasLength(2));
 
-      // Select all & remove selected -> stages all 3 in Review Tray.
       await tester.tap(find.text('Select all'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Remove selected'));
       await tester.pumpAndSettle();
-      expect(controller.reviewTray, hasLength(3));
+      expect(controller.reviewTray, hasLength(2));
       expect(service.trashedPaths, isEmpty);
+      expect(service.keptPaths, isEmpty);
 
-      // Confirm Move to Recovery.
-      await tester.tap(find.text('Move to Recovery (3)'));
+      // Open Final Affected-File Summary & Commit.
+      await tester.tap(find.text('Review & Commit (3)').first);
       await tester.pumpAndSettle();
-      expect(find.text('Move 3 files to Recovery?'), findsOneWidget);
+      expect(find.text('Review changes before commit'), findsOneWidget);
+      expect(find.text('3 affected files'), findsOneWidget);
 
-      await tester.tap(find.text('Move to Recovery').last);
+      await tester.tap(find.text('Commit 3 changes'));
       await tester.pumpAndSettle();
-      expect(service.trashedPaths, hasLength(3));
-      expect(controller.reviewTray, isEmpty);
+      expect(service.trashedPaths, hasLength(2));
+      expect(service.keptPaths, hasLength(1));
+      expect(controller.hasStagedChanges, isFalse);
     },
   );
 
-  test('resumes session from exact index, tray, and view mode', () async {
-    final service = _FakeInboxSwipeReviewService();
+  test('resumes session from exact index, staged decisions, and filmstrip mode', () async {
+    final service = _FakeInboxSwipeReviewService(
+      initialFolders: <FavouriteFolderEntry>[
+        FavouriteFolderEntry(
+          path: '/tmp/Finance',
+          label: 'Finance',
+          createdAt: DateTime.utc(2026),
+        ),
+      ],
+    );
     final items = _sampleItems();
 
     final firstSession = InboxSwipeReviewController(
@@ -361,7 +393,9 @@ void main() {
     );
     await firstSession.initialize();
     await firstSession.removeCurrentToTray();
-    firstSession.setViewMode(InboxReviewMode.grid);
+    await firstSession.fileCurrentToFolder(service.folders.first);
+    firstSession.setViewMode(InboxReviewMode.filmstrip);
+    firstSession.setGroupedMode(true);
     await Future<void>.delayed(Duration.zero);
 
     final loaded = await service.loadSessionState();
@@ -372,10 +406,76 @@ void main() {
       availableItems: items,
       resumedSession: loaded,
     );
-    expect(resumed.currentIndex, 1);
-    expect(resumed.currentItem?.path, items[1].path);
+    expect(resumed.currentIndex, 2);
+    expect(resumed.currentItem?.path, items[2].path);
     expect(resumed.reviewTray.map((e) => e.path), <String>[items[0].path]);
-    expect(resumed.viewMode, InboxReviewMode.grid);
+    expect(
+      resumed.stagedFiles.map((e) => e.item.path),
+      <String>[items[1].path],
+    );
+    expect(resumed.viewMode, InboxReviewMode.filmstrip);
+    expect(resumed.isGroupedMode, isTrue);
+  });
+
+  test('groups related items and supports smart sessions', () async {
+    final now = DateTime.utc(2026, 12, 22);
+    final items = <FileInboxItem>[
+      FileInboxItem(
+        path: '/tmp/Pictures/Screenshot_2026.png',
+        name: 'Screenshot_2026.png',
+        folder: '/tmp/Pictures',
+        sourceFolderLabel: 'Pictures',
+        kind: FileInboxKind.photo,
+        sizeBytes: 120000,
+        modifiedAt: now,
+        detectedAt: now,
+      ),
+      FileInboxItem(
+        path: '/tmp/Pictures/IMG_1001.jpg',
+        name: 'IMG_1001.jpg',
+        folder: '/tmp/Pictures',
+        sourceFolderLabel: 'Pictures',
+        kind: FileInboxKind.photo,
+        sizeBytes: 240000,
+        modifiedAt: now,
+        detectedAt: now,
+      ),
+      FileInboxItem(
+        path: '/tmp/Pictures/IMG_1001_edit.jpg',
+        name: 'IMG_1001_edit.jpg',
+        folder: '/tmp/Pictures',
+        sourceFolderLabel: 'Pictures',
+        kind: FileInboxKind.photo,
+        sizeBytes: 210000,
+        modifiedAt: now,
+        detectedAt: now,
+      ),
+    ];
+
+    final groups = ReviewItemGrouper.groupItems(items);
+    final multiGroup = groups.firstWhere((g) => g.isMultiItem);
+    expect(multiGroup.items.map((e) => e.name), containsAll(<String>[
+      'IMG_1001.jpg',
+      'IMG_1001_edit.jpg',
+    ]));
+
+    final controller = InboxSwipeReviewController(
+      service: _FakeInboxSwipeReviewService(),
+      availableItems: items,
+      smartSessionService: LocalSmartSessionService(),
+    );
+    await controller.initialize();
+    await controller.loadSmartSessions();
+    expect(controller.smartSessions, isNotEmpty);
+
+    await controller.startSmartSession(SmartSessionKind.screenshots);
+    expect(controller.activeSmartSession, SmartSessionKind.screenshots);
+    expect(controller.queueItems, hasLength(1));
+    expect(controller.queueItems.first.name, 'Screenshot_2026.png');
+
+    await controller.resetToAllItems();
+    expect(controller.activeSmartSession, isNull);
+    expect(controller.queueItems, hasLength(3));
   });
 
   testWidgets(
@@ -435,8 +535,13 @@ void main() {
       expect(find.text('Move to Screenshots'), findsOneWidget);
       expect(service.filedPaths, isEmpty);
 
-      // Confirming the suggestion files the current item and surfaces the offer.
+      // Confirming the suggestion stages the move; committing executes it and surfaces the offer.
       await tester.tap(find.text('Move to Screenshots'));
+      await tester.pumpAndSettle();
+      expect(controller.stagedFiles, hasLength(1));
+      expect(service.filedPaths, isEmpty);
+
+      await controller.commitStagedDecisions();
       await tester.pumpAndSettle();
       expect(service.filedPaths, <String>[items[0].path]);
       expect(
