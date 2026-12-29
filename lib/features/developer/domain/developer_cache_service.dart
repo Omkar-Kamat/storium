@@ -1,3 +1,4 @@
+import 'package:storage_keeper/core/operations/operation_models.dart';
 import 'package:storage_keeper/core/services/safe_trash_models.dart';
 import 'package:storage_keeper/features/developer/domain/developer_cache_models.dart';
 import 'package:storage_keeper/features/developer/domain/developer_models.dart';
@@ -72,6 +73,20 @@ abstract interface class DeveloperCacheService {
         const <HibernatedProjectRecord>[],
   });
 
+  /// Builds a reviewable [HibernationPlan] for [projects] using the shared
+  /// operation pipeline when available (`DEV-05`).
+  Future<HibernationPlan> prepareHibernationPlan(
+    List<HibernationProjectSummary> projects, {
+    bool confirmedUncommitted = false,
+  });
+
+  /// Executes a reviewed [HibernationPlan] after explicit user approval
+  /// (`DEV-04`, `DEV-05`, `DEV-06`).
+  Future<DeveloperCleanResult> executeHibernationPlan(
+    HibernationPlan plan, {
+    bool confirmedUncommitted = false,
+  });
+
   /// Hibernates [projects] by moving only verified regenerable items to Safe
   /// Trash (Recovery), preserving source code, Git history, configuration,
   /// manifests, lock files, and user-created files.
@@ -89,6 +104,26 @@ abstract interface class DeveloperCacheService {
 
   /// Dismisses a persisted hibernated project record for [repoPath].
   Future<void> dismissHibernatedProject(String repoPath);
+
+  /// Builds a reviewed, ecosystem-specific [WakeProjectPlan] for [manifest]
+  /// (`DEV-08`, `DEV-09`).
+  Future<WakeProjectPlan> buildWakeProjectPlan(
+    HibernatedProjectRecord manifest,
+  );
+
+  /// Executes approved ecosystem-specific restoration commands from [plan]
+  /// and updates the persistent restoration manifest (`DEV-06` to `DEV-09`).
+  ///
+  /// Refuses to execute unless [approved] is `true`.
+  Future<WakeProjectResult> executeWakeProject(
+    WakeProjectPlan plan, {
+    required bool approved,
+    Set<String>? selectedCommandIds,
+  });
+
+  /// Restores a hibernated project from Recovery (batch undo) when available
+  /// and updates its manifest state to `active`.
+  Future<OperationUndoResult> undoHibernation(HibernatedProjectRecord manifest);
 
   /// Executes a supported [command] inside [projectPath] with explicit user
   /// approval.

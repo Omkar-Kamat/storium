@@ -71,7 +71,7 @@ Copied from [V3_ROADMAP.md](V3_ROADMAP.md). All checkboxes start unchecked and m
 
 - [x] Application inventory, removal preview and maintenance improvements.
 - [x] Integrate administrator session into supported maintenance workflows.
-- [ ] Upgrade Project Hibernation and implement Wake Project.
+- [x] Upgrade Project Hibernation and implement Wake Project.
 - [ ] Consolidate Auto Care and legacy automation.
 - [ ] Persistent external-drive profiles and offline catalogue.
 

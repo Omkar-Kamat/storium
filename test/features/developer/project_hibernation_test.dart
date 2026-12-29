@@ -4,9 +4,18 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:storage_keeper/core/database/app_database.dart';
 import 'package:storage_keeper/core/database/models/trash_index_entry.dart';
+import 'package:storage_keeper/core/database/models/unified_index_models.dart';
 import 'package:storage_keeper/core/database/repositories/action_log_repository.dart';
+import 'package:storage_keeper/core/database/repositories/index_volume_repository.dart';
+import 'package:storage_keeper/core/database/repositories/operation_journal_repository.dart';
 import 'package:storage_keeper/core/database/repositories/settings_repository.dart';
 import 'package:storage_keeper/core/database/repositories/trash_index_repository.dart';
+import 'package:storage_keeper/core/database/repositories/unified_index_repository.dart';
+import 'package:storage_keeper/core/operations/index_operation_updater.dart';
+import 'package:storage_keeper/core/operations/operation_file_system.dart';
+import 'package:storage_keeper/core/operations/operation_models.dart';
+import 'package:storage_keeper/core/operations/operation_pipeline.dart';
+import 'package:storage_keeper/core/safety/safety.dart';
 import 'package:storage_keeper/core/services/safe_trash_models.dart';
 import 'package:storage_keeper/core/services/safe_trash_service.dart';
 import 'package:storage_keeper/core/services/settings_service.dart';
@@ -14,6 +23,8 @@ import 'package:storage_keeper/features/dashboard/domain/storage_category.dart';
 import 'package:storage_keeper/features/dashboard/domain/storage_scan_models.dart';
 import 'package:storage_keeper/features/developer/data/dependency_command_runner.dart';
 import 'package:storage_keeper/features/developer/data/local_developer_cache_service.dart';
+import 'package:storage_keeper/features/developer/data/local_developer_repo_service.dart';
+import 'package:storage_keeper/features/developer/data/project_protection_guard.dart';
 import 'package:storage_keeper/features/developer/domain/developer_cache_models.dart';
 import 'package:storage_keeper/features/developer/domain/developer_cache_service.dart';
 import 'package:storage_keeper/features/developer/domain/developer_models.dart';
@@ -122,6 +133,12 @@ class _FakeDevRepoService implements DeveloperRepoService {
         repositories: repos,
         scannedAt: DateTime(2026, 12, 22),
       );
+
+  @override
+  Future<DeveloperScanResult> discoverProjectsFromIndex({
+    List<String> folders = const <String>[],
+  }) =>
+      scanRepositories(folders);
 
   @override
   Future<DeveloperScanResult> scanRepositories(
@@ -443,8 +460,8 @@ void main() {
     await tester.tap(find.text('Hibernate project'));
     await tester.pumpAndSettle();
 
-    // Restoration commands appear after hibernation
-    expect(find.text('Restoration Commands'), findsOneWidget);
+    // Restoration manifests appear after hibernation
+    expect(find.text('Restoration Manifests'), findsOneWidget);
     expect(find.text('flutter build linux --debug'), findsOneWidget);
 
     // Run supported command with explicit approval
@@ -463,6 +480,293 @@ void main() {
       findsOneWidget,
     );
   });
+
+  test(
+    'discovers supported projects from shared index with ecosystem, size, and activity (DEV-01, DEV-02)',
+    () async {
+      final indexRepo = SqliteUnifiedIndexRepository(db);
+      final volRepo = SqliteIndexVolumeRepository(db);
+      final nowMs = DateTime(2026, 12, 29).millisecondsSinceEpoch;
+      final vol = await volRepo.upsertVolume(
+        IndexVolume(
+          volumeKey: 'vol-dev-test',
+          mountPath: '/',
+          filesystemType: 'ext4',
+          lastSeenAt: nowMs,
+          createdAt: nowMs,
+          updatedAt: nowMs,
+        ),
+      );
+      final projectDir = Directory('${tempRoot.path}/node_indexed_app')
+        ..createSync(recursive: true);
+      File('${projectDir.path}/package.json').writeAsStringSync('{"name":"x"}');
+      final nodeModules = Directory('${projectDir.path}/node_modules')
+        ..createSync();
+      File('${nodeModules.path}/pkg.js').writeAsStringSync('module.exports={}');
+
+      final rootEntry = await indexRepo.upsertEntry(
+        IndexEntry(
+          volumeId: vol.id!,
+          path: projectDir.path,
+          name: 'node_indexed_app',
+          entryKind: IndexEntryKind.directory,
+          deviceId: 1,
+          inode: 100,
+          modifiedAt: DateTime(2026, 12, 20).millisecondsSinceEpoch,
+          scanGeneration: 1,
+          indexedAt: nowMs,
+        ),
+      );
+      await indexRepo.upsertDirectoryAggregate(
+        IndexDirectoryAggregate(
+          directoryId: rootEntry.id!,
+          volumeId: vol.id!,
+          computedAt: nowMs,
+          logicalSizeBytes: 8192,
+          allocatedSizeBytes: 8192,
+          directFileCount: 1,
+          directDirCount: 1,
+          recursiveFileCount: 2,
+          recursiveDirCount: 1,
+        ),
+      );
+      await indexRepo.upsertEntry(
+        IndexEntry(
+          volumeId: vol.id!,
+          parentId: rootEntry.id,
+          path: '${projectDir.path}/package.json',
+          name: 'package.json',
+          entryKind: IndexEntryKind.file,
+          category: 'code',
+          deviceId: 1,
+          inode: 101,
+          logicalSizeBytes: 128,
+          allocatedSizeBytes: 128,
+          modifiedAt: DateTime(2026, 12, 25).millisecondsSinceEpoch,
+          scanGeneration: 1,
+          indexedAt: nowMs,
+        ),
+      );
+      final nmEntry = await indexRepo.upsertEntry(
+        IndexEntry(
+          volumeId: vol.id!,
+          parentId: rootEntry.id,
+          path: nodeModules.path,
+          name: 'node_modules',
+          entryKind: IndexEntryKind.directory,
+          deviceId: 1,
+          inode: 102,
+          modifiedAt: DateTime(2026, 12, 26).millisecondsSinceEpoch,
+          scanGeneration: 1,
+          indexedAt: nowMs,
+        ),
+      );
+      await indexRepo.upsertDirectoryAggregate(
+        IndexDirectoryAggregate(
+          directoryId: nmEntry.id!,
+          volumeId: vol.id!,
+          computedAt: nowMs,
+          logicalSizeBytes: 4096,
+          allocatedSizeBytes: 4096,
+          directFileCount: 1,
+          recursiveFileCount: 1,
+        ),
+      );
+
+      final repoService = LocalDeveloperRepoService(
+        settingsService: settingsService,
+        unifiedIndexRepository: indexRepo,
+      );
+      final discovered = await repoService.discoverProjectsFromIndex(
+        folders: <String>[tempRoot.path],
+      );
+
+      expect(discovered.repositories, hasLength(1));
+      final repo = discovered.repositories.first;
+      expect(repo.name, 'node_indexed_app');
+      expect(repo.projectType, ProjectType.node);
+      expect(repo.sizeBytes, 8192);
+      expect(repo.regenerableBytes, 4096);
+      expect(repo.regenerableDirs, contains('node_modules'));
+      expect(repo.lastCommitDate, isNotNull);
+    },
+  );
+
+  test(
+    'ProjectProtectionGuard blocks source, config, secrets, and repo data (DEV-03, DEV-04)',
+    () {
+      expect(ProjectProtectionGuard.isProtectedPath('/proj/.git'), isTrue);
+      expect(ProjectProtectionGuard.isProtectedPath('/proj/src/main.dart'), isTrue);
+      expect(ProjectProtectionGuard.isProtectedPath('/proj/lib/app.dart'), isTrue);
+      expect(ProjectProtectionGuard.isProtectedPath('/proj/.env'), isTrue);
+      expect(ProjectProtectionGuard.isProtectedPath('/proj/.env.local'), isTrue);
+      expect(ProjectProtectionGuard.isProtectedPath('/proj/cert.pem'), isTrue);
+      expect(ProjectProtectionGuard.isProtectedPath('/proj/private.key'), isTrue);
+      expect(ProjectProtectionGuard.isProtectedPath('/proj/credentials.json'), isTrue);
+      expect(ProjectProtectionGuard.isProtectedPath('/proj/tsconfig.json'), isTrue);
+      expect(ProjectProtectionGuard.isProtectedPath('/proj/pubspec.yaml'), isTrue);
+
+      final dirtyArtifactDir = Directory('${tempRoot.path}/secret_app/node_modules')
+        ..createSync(recursive: true);
+      File('${dirtyArtifactDir.path}/.env').writeAsStringSync('SECRET=1');
+      expect(
+        ProjectProtectionGuard.isSafeRegenerableArtifact(
+          projectType: ProjectType.node,
+          dirName: 'node_modules',
+          dirPath: dirtyArtifactDir.path,
+        ),
+        isFalse,
+      );
+    },
+  );
+
+  test(
+    'OperationPipeline hibernation plan, manifest states, and Wake Project approval flow (DEV-05 to DEV-09)',
+    () async {
+      final projectDir = Directory('${tempRoot.path}/wake_flutter_app')
+        ..createSync(recursive: true);
+      File('${projectDir.path}/pubspec.yaml').writeAsStringSync('name: wake_app');
+      Directory('${projectDir.path}/lib').createSync();
+      File('${projectDir.path}/lib/main.dart').writeAsStringSync('void main() {}');
+      final dartTool = Directory('${projectDir.path}/.dart_tool')..createSync();
+      File('${dartTool.path}/package_config.json').writeAsStringSync('{}');
+      final buildDir = Directory('${projectDir.path}/build')..createSync();
+      File('${buildDir.path}/app.bin').writeAsBytesSync(List<int>.filled(512, 7));
+
+      final indexRepo = SqliteUnifiedIndexRepository(db);
+      final journalRepo = SqliteOperationJournalRepository(db);
+      final trashRepo = SqliteTrashIndexRepository(db);
+      final actionRepo = SqliteActionLogRepository(db);
+      final safetyPolicy = DefaultSafetyPolicy(
+        settingsService: settingsService,
+        homeDirectoryPath: tempRoot.path,
+      );
+      final pipeline = DefaultOperationPipeline(
+        safetyPolicy: safetyPolicy,
+        fileSystem: LocalOperationFileSystem(),
+        holdingDirectoryPath: holdingDir.path,
+        journalRepository: journalRepo,
+        trashIndexRepository: trashRepo,
+        actionLogRepository: actionRepo,
+        indexUpdater: SqliteIndexOperationUpdater(
+          database: db,
+          indexRepository: indexRepo,
+        ),
+      );
+
+      var failBuild = true;
+      final ranCommands = <String>[];
+      final cacheService = LocalDeveloperCacheService(
+        safeTrashService: safeTrashService,
+        actionLogRepository: actionRepo,
+        settingsService: settingsService,
+        safetyPolicy: safetyPolicy,
+        operationPipeline: pipeline,
+        processRunner: (
+          executable,
+          arguments, {
+          required workingDirectory,
+          environment,
+        }) async {
+          final cmd = '$executable ${arguments.join(' ')}';
+          ranCommands.add(cmd);
+          if (failBuild && cmd.contains('build')) {
+            return const DependencyCommandResult(
+              exitCode: 1,
+              stdout: '',
+              stderr: 'build failed offline',
+            );
+          }
+          return const DependencyCommandResult(
+            exitCode: 0,
+            stdout: 'ok',
+            stderr: '',
+          );
+        },
+      );
+
+      final repo = GitRepoInfo(
+        name: 'wake_flutter_app',
+        path: projectDir.path,
+        projectType: ProjectType.flutterDart,
+        currentBranch: 'main',
+        remoteName: 'origin',
+        remoteUrl: 'https://example.com/wake.git',
+        lastCommitDate: DateTime(2026, 6, 2),
+        uncommittedCount: 0,
+        unpushedCommits: 0,
+        commitsBehind: 0,
+        sizeBytes: 4096,
+        regenerableBytes: 512,
+        regenerableDirs: const <String>['.dart_tool', 'build'],
+      );
+      final artifacts = await cacheService.scanProjectArtifacts(<GitRepoInfo>[repo]);
+      final summaries = cacheService.buildProjectSummaries(
+        repos: <GitRepoInfo>[repo],
+        artifacts: artifacts,
+      );
+      expect(summaries.single.state, ProjectHibernationState.active);
+
+      // Prepare & execute reviewable HibernationPlan via OperationPipeline
+      final plan = await cacheService.prepareHibernationPlan(summaries);
+      expect(plan.operationId, isNotNull);
+      expect(plan.hasBlockingIssues, isFalse);
+      expect(plan.includedArtifacts, hasLength(2));
+
+      final cleanResult = await cacheService.executeHibernationPlan(plan);
+      expect(cleanResult.operationIds, hasLength(1));
+      expect(dartTool.existsSync(), isFalse);
+      expect(buildDir.existsSync(), isFalse);
+      expect(File('${projectDir.path}/lib/main.dart').existsSync(), isTrue);
+
+      final manifests = await cacheService.loadHibernatedProjects();
+      expect(manifests, hasLength(1));
+      final manifest = manifests.single;
+      expect(manifest.state, ProjectHibernationState.hibernated);
+      expect(manifest.operationId, plan.operationId);
+
+      // Wake Project refuses without explicit approval
+      final wakePlan = await cacheService.buildWakeProjectPlan(manifest);
+      expect(wakePlan.supportedCommands.length, 2);
+      await expectLater(
+        () => cacheService.executeWakeProject(wakePlan, approved: false),
+        throwsA(isA<SafetyPolicyException>()),
+      );
+      expect(ranCommands, isEmpty);
+
+      // First Wake attempt: pub get succeeds, build fails -> partiallyRestored
+      final partialResult = await cacheService.executeWakeProject(
+        wakePlan,
+        approved: true,
+      );
+      expect(partialResult.updatedState, ProjectHibernationState.partiallyRestored);
+      expect(partialResult.succeededCount, 1);
+      expect(partialResult.failedCount, 1);
+
+      final partialSummaries = cacheService.buildProjectSummaries(
+        repos: <GitRepoInfo>[repo],
+        artifacts: const <ProjectArtifact>[],
+        hibernatedRecords: await cacheService.loadHibernatedProjects(),
+      );
+      expect(
+        partialSummaries.single.state,
+        ProjectHibernationState.partiallyRestored,
+      );
+
+      // Second Wake attempt: remaining command succeeds -> active
+      failBuild = false;
+      final retryPlan = await cacheService.buildWakeProjectPlan(
+        partialResult.manifest,
+      );
+      final completeResult = await cacheService.executeWakeProject(
+        retryPlan,
+        approved: true,
+        selectedCommandIds: const <String>{'flutter_build_debug'},
+      );
+      expect(completeResult.updatedState, ProjectHibernationState.active);
+      expect(await cacheService.loadHibernatedProjects(), isEmpty);
+    },
+  );
 }
 
 class _FakeWidgetHibernationService implements DeveloperCacheService {
@@ -640,6 +944,84 @@ class _FakeWidgetHibernationService implements DeveloperCacheService {
   @override
   Future<void> dismissHibernatedProject(String repoPath) async {
     _records.removeWhere((r) => r.repoPath == repoPath);
+  }
+
+  @override
+  Future<HibernationPlan> prepareHibernationPlan(
+    List<HibernationProjectSummary> projects, {
+    bool confirmedUncommitted = false,
+  }) async {
+    return HibernationPlan(
+      projects: projects,
+      includedArtifacts: projects.expand((p) => p.artifacts).toList(),
+      blockedProjects: const <HibernationProjectSummary>[],
+      protectedCategories: const <String>[],
+      totalRecoverableBytes: projects.fold<int>(
+        0,
+        (s, p) => s + p.recoverableBytes,
+      ),
+      retentionDays: 7,
+    );
+  }
+
+  @override
+  Future<DeveloperCleanResult> executeHibernationPlan(
+    HibernationPlan plan, {
+    bool confirmedUncommitted = false,
+  }) =>
+      hibernateProjects(
+        plan.projects,
+        confirmedUncommitted: confirmedUncommitted,
+      );
+
+  @override
+  Future<WakeProjectPlan> buildWakeProjectPlan(
+    HibernatedProjectRecord manifest,
+  ) async {
+    return WakeProjectPlan(
+      manifest: manifest,
+      steps: manifest.effectiveSteps,
+      supportedCommands: manifest.restorationCommands
+          .where((c) => c.isSupported)
+          .toList(growable: false),
+      manualSteps: const <RestorationCommand>[],
+      canUndoFromRecovery: manifest.operationId != null,
+    );
+  }
+
+  @override
+  Future<WakeProjectResult> executeWakeProject(
+    WakeProjectPlan plan, {
+    required bool approved,
+    Set<String>? selectedCommandIds,
+  }) async {
+    final results = <RestorationRunResult>[];
+    for (final cmd in plan.supportedCommands) {
+      if (selectedCommandIds == null || selectedCommandIds.contains(cmd.id)) {
+        results.add(await runRestorationCommand(plan.manifest.repoPath, cmd));
+      }
+    }
+    _records.removeWhere((r) => r.repoPath == plan.manifest.repoPath);
+    return WakeProjectResult(
+      manifest: plan.manifest.copyWith(state: ProjectHibernationState.active),
+      commandResults: results,
+      updatedState: ProjectHibernationState.active,
+    );
+  }
+
+  @override
+  Future<OperationUndoResult> undoHibernation(
+    HibernatedProjectRecord manifest,
+  ) async {
+    _records.removeWhere((r) => r.repoPath == manifest.repoPath);
+    return const OperationUndoResult(
+      operationId: 'fake',
+      supported: true,
+      revertedCount: 1,
+      skippedCount: 0,
+      failedCount: 0,
+      indexUpdated: false,
+    );
   }
 
   @override

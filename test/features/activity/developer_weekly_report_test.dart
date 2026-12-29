@@ -47,6 +47,12 @@ class _FakeDevRepoService implements DeveloperRepoService {
   Future<void> saveScanFolders(List<String> folders) async {}
 
   @override
+  Future<DeveloperScanResult> discoverProjectsFromIndex({
+    List<String> folders = const <String>[],
+  }) =>
+      scanRepositories(folders);
+
+  @override
   Future<DeveloperScanResult> scanRepositories(
     List<String> folders, {
     DeveloperScanProgressCallback? onProgress,

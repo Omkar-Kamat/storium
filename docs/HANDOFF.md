@@ -1139,3 +1139,19 @@ lib/
   - `python3 -m unittest discover -s test/helper`: all 9 helper tests passing.
   - `flutter build linux --debug --no-pub`: built `build/linux/x64/debug/bundle/storage_keeper` cleanly.
 - **Next:** Prompt 31 (Project Hibernation).
+
+## V3 Entry 30 — 2026-12-29 (Project Hibernation & Wake Project)
+
+- **Status:** Upgraded Project Hibernation and implemented Wake Project (`DEV-01` to `DEV-10`) on `v3/develop`:
+  - **Shared-Index Project Discovery (`DEV-01`, `DEV-02`):** Added [`discoverProjectsFromIndex`](../lib/features/developer/data/local_developer_repo_service.dart) to [`LocalDeveloperRepoService`](../lib/features/developer/data/local_developer_repo_service.dart) using `UnifiedIndexRepository` (`.git` directories and ecosystem manifests `pubspec.yaml`, `package.json`, `Cargo.toml`, `go.mod`, `pom.xml`, `build.gradle`, `pyproject.toml`, `requirements.txt`), surfacing ecosystem, storage size, last activity, and verified regenerable directories, with isolate fallback only for unindexed folders.
+  - **Verified Regenerable Items & Strict Protection (`DEV-03`, `DEV-04`):** Added [`ProjectTypeDetector.isVerifiedRegenerableForProject`](../lib/features/developer/data/project_type_detector.dart) and [`ProjectProtectionGuard`](../lib/features/developer/data/project_protection_guard.dart) to enforce protection of source code, configuration, manifests/lockfiles, secrets (`.env*`, `*.pem`, `*.key`, `credentials.*`, `secrets.*`, SSH keys), symlinks, and repository data (`.git`, `.hg`, `.svn`).
+  - **Reviewable Hibernation Plan, Persistent Manifest & States (`DEV-05` to `DEV-07`):** Wired `OperationPipeline` and `OperationScheduler` into [`LocalDeveloperCacheService`](../lib/features/developer/data/local_developer_cache_service.dart) and [`lib/main.dart`](../lib/main.dart), added `ProjectHibernationState` (`active`, `hibernated`, `partiallyRestored`), `HibernatedArtifactRecord`, `RestorationStepState`, `HibernationPlan` (`prepareHibernationPlan` / `executeHibernationPlan` / `undoHibernation`), and persisted per-step manifest state in [`developer_cache_models.dart`](../lib/features/developer/domain/developer_cache_models.dart).
+  - **Wake Project & Explicit Approval (`DEV-08`, `DEV-09`):** Added `buildWakeProjectPlan` and `executeWakeProject` (refusing execution without `approved: true`, tracking step outcomes, and transitioning `hibernated` -> `partiallyRestored` -> `active`), plus state filter chips, Wake Project review dialog, and plain-language notices (*"Waking may need network access, installed tools, and available packages. Project Hibernation is not a backup."*) in [`ProjectHibernationView`](../lib/features/developer/ui/project_hibernation_view.dart) and [`DeveloperCacheController`](../lib/features/developer/ui/developer_cache_controller.dart).
+  - **Labs Preserved (`DEV-10`):** Kept existing developer tools in `LabsPage` and `DeveloperPage` without adding new ones.
+  - **Tests:** Expanded [`test/features/developer/project_hibernation_test.dart`](../test/features/developer/project_hibernation_test.dart) and updated test fakes across developer/activity/automation tests to verify `DEV-01`–`DEV-09`.
+  - **Updated [`docs/V3_PROGRESS.md`](V3_PROGRESS.md) and [`docs/V3_ROADMAP.md`](V3_ROADMAP.md):** Checked off `Upgrade Project Hibernation and implement Wake Project`.
+- **Verification:**
+  - `flutter analyze --no-pub`: 0 issues.
+  - `flutter test -j 2 --no-pub`: all 483 tests passing.
+  - `flutter build linux --debug --no-pub`: built `build/linux/x64/debug/bundle/storage_keeper` cleanly.
+- **Next:** Prompt 32 (unified Auto Care).

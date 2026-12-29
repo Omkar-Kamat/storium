@@ -323,6 +323,8 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
     settingsService: settingsService,
     unifiedIndexRepository: unifiedIndexRepository,
     safetyPolicy: safetyPolicy,
+    operationPipeline: operationPipeline,
+    operationScheduler: operationScheduler,
   );
   final dependencyManagerService = LocalDependencyManagerService(
     actionLogRepository: actionLogRepository,

@@ -7,6 +7,9 @@ import 'package:storage_keeper/core/database/models/trash_index_entry.dart';
 import 'package:storage_keeper/core/database/models/unified_index_models.dart';
 import 'package:storage_keeper/core/database/repositories/action_log_repository.dart';
 import 'package:storage_keeper/core/database/repositories/unified_index_repository.dart';
+import 'package:storage_keeper/core/operations/operation_models.dart';
+import 'package:storage_keeper/core/operations/operation_pipeline.dart';
+import 'package:storage_keeper/core/operations/operation_scheduler.dart';
 import 'package:storage_keeper/core/safety/safety.dart';
 import 'package:storage_keeper/core/services/safe_trash_models.dart';
 import 'package:storage_keeper/core/services/safe_trash_service.dart';
@@ -14,13 +17,14 @@ import 'package:storage_keeper/core/services/settings_service.dart';
 import 'package:storage_keeper/features/developer/data/artifact_catalog.dart';
 import 'package:storage_keeper/features/developer/data/dependency_command_runner.dart';
 import 'package:storage_keeper/features/developer/data/docker_inspector.dart';
+import 'package:storage_keeper/features/developer/data/project_protection_guard.dart';
 import 'package:storage_keeper/features/developer/data/project_type_detector.dart';
 import 'package:storage_keeper/features/developer/domain/developer_cache_models.dart';
 import 'package:storage_keeper/features/developer/domain/developer_cache_service.dart';
 import 'package:storage_keeper/features/developer/domain/developer_models.dart';
 
 /// Pure-Dart implementation of [DeveloperCacheService] backed by
-/// [SafeTrashService] and [DockerInspector].
+/// [SafeTrashService], [OperationPipeline], and [DockerInspector].
 class LocalDeveloperCacheService implements DeveloperCacheService {
   /// Creates a [LocalDeveloperCacheService].
   LocalDeveloperCacheService({
@@ -32,6 +36,8 @@ class LocalDeveloperCacheService implements DeveloperCacheService {
     String? homeDirectory,
     UnifiedIndexRepository? unifiedIndexRepository,
     SafetyPolicy? safetyPolicy,
+    OperationPipeline? operationPipeline,
+    OperationScheduler? operationScheduler,
   }) : this._(
           safeTrashService: safeTrashService,
           actionLogRepository: actionLogRepository,
@@ -41,6 +47,8 @@ class LocalDeveloperCacheService implements DeveloperCacheService {
           homeDirectory: homeDirectory,
           unifiedIndexRepository: unifiedIndexRepository,
           safetyPolicy: safetyPolicy,
+          operationPipeline: operationPipeline,
+          operationScheduler: operationScheduler,
         );
 
   LocalDeveloperCacheService._({
@@ -52,6 +60,8 @@ class LocalDeveloperCacheService implements DeveloperCacheService {
     this._homeDirectory,
     this._unifiedIndexRepository,
     SafetyPolicy? safetyPolicy,
+    this._operationPipeline,
+    this._operationScheduler,
   })  : _dockerInspector = dockerInspector ?? const DockerInspector(),
         _processRunner = processRunner ?? defaultDependencyProcessRunner,
         _safetyPolicy = safetyPolicy ??
@@ -70,6 +80,9 @@ class LocalDeveloperCacheService implements DeveloperCacheService {
   final String? _homeDirectory;
   final UnifiedIndexRepository? _unifiedIndexRepository;
   final SafetyPolicy _safetyPolicy;
+  final OperationPipeline? _operationPipeline;
+  final OperationScheduler? _operationScheduler;
+  final Map<String, OperationPlan> _preparedPlans = <String, OperationPlan>{};
 
   String get _resolvedHome =>
       _homeDirectory ?? Platform.environment['HOME'] ?? '';
@@ -130,8 +143,12 @@ class LocalDeveloperCacheService implements DeveloperCacheService {
             continue;
           }
           final dirName = child.name;
-          if (dirName == '.git' ||
-              !ProjectTypeDetector.isRegenerableDirectory(dirName)) {
+          if (!ProjectProtectionGuard.isSafeRegenerableArtifact(
+            projectType: repo.projectType,
+            dirName: dirName,
+            dirPath: child.path,
+            inspectContents: Directory(child.path).existsSync(),
+          )) {
             continue;
           }
           final agg = child.id == null ? null : aggByDirId[child.id!];
@@ -497,6 +514,7 @@ class LocalDeveloperCacheService implements DeveloperCacheService {
               dirNames,
             )
           : (record?.restorationCommands ?? const <RestorationCommand>[]);
+      final state = _computeProjectState(record);
 
       summaries.add(
         HibernationProjectSummary(
@@ -509,6 +527,7 @@ class LocalDeveloperCacheService implements DeveloperCacheService {
           gitStatusWarnings: List<String>.unmodifiable(warnings),
           restorationCommands: List<RestorationCommand>.unmodifiable(commands),
           hibernatedRecord: record,
+          state: state,
         ),
       );
     }
@@ -523,43 +542,223 @@ class LocalDeveloperCacheService implements DeveloperCacheService {
     return summaries;
   }
 
+  static ProjectHibernationState _computeProjectState(
+    HibernatedProjectRecord? record,
+  ) {
+    if (record == null) {
+      return ProjectHibernationState.active;
+    }
+    if (record.state == ProjectHibernationState.active) {
+      return ProjectHibernationState.active;
+    }
+    final steps = record.effectiveSteps;
+    final supportedSteps =
+        steps.where((s) => s.command.isSupported).toList(growable: false);
+    final succeededSteps = supportedSteps
+        .where((s) => s.status == RestorationStepStatus.succeeded)
+        .length;
+
+    if (supportedSteps.isNotEmpty && succeededSteps == supportedSteps.length) {
+      return ProjectHibernationState.active;
+    }
+
+    // Check if any or all removed directories have been restored on disk.
+    var existingDirs = 0;
+    for (final dirName in record.removedDirNames) {
+      final path = _joinPath(record.repoPath, dirName);
+      if (Directory(path).existsSync()) {
+        existingDirs++;
+      }
+    }
+
+    if (record.removedDirNames.isNotEmpty &&
+        existingDirs == record.removedDirNames.length) {
+      return ProjectHibernationState.active;
+    }
+    if (succeededSteps > 0 ||
+        existingDirs > 0 ||
+        record.state == ProjectHibernationState.partiallyRestored) {
+      return ProjectHibernationState.partiallyRestored;
+    }
+    return ProjectHibernationState.hibernated;
+  }
+
   @override
-  Future<DeveloperCleanResult> hibernateProjects(
+  Future<HibernationPlan> prepareHibernationPlan(
     List<HibernationProjectSummary> projects, {
+    bool confirmedUncommitted = false,
+  }) async {
+    final retentionDays = await getDevArtifactRetentionDays();
+    final includedProjects = <HibernationProjectSummary>[];
+    final includedArtifacts = <ProjectArtifact>[];
+    final blockedProjects = <HibernationProjectSummary>[];
+    final warnings = <String>[];
+
+    for (final project in projects) {
+      if (project.hasUncommittedChanges && !confirmedUncommitted) {
+        blockedProjects.add(project);
+        warnings.add(
+          '${project.repo.name} blocked: uncommitted changes require explicit confirmation.',
+        );
+        continue;
+      }
+      final safeArtifacts = <ProjectArtifact>[];
+      for (final item in project.artifacts) {
+        if (ProjectProtectionGuard.isSafeRegenerableArtifact(
+          projectType: item.projectType,
+          dirName: item.dirName,
+          dirPath: item.path,
+        )) {
+          safeArtifacts.add(item);
+        } else {
+          warnings.add(
+            'Skipped ${item.repoName}/${item.dirName}: failed protection or verification check.',
+          );
+        }
+      }
+      if (safeArtifacts.isEmpty) {
+        continue;
+      }
+      includedProjects.add(project);
+      includedArtifacts.addAll(safeArtifacts);
+    }
+
+    String? operationId;
+    var hasBlockingIssues = false;
+    final pipeline = _operationPipeline;
+    if (pipeline != null && includedArtifacts.isNotEmpty) {
+      final request = OperationRequest(
+        kind: PipelineOperationKind.trash,
+        entryPoint: SafetyEntryPoint.labs,
+        items: includedArtifacts
+            .map(
+              (item) => OperationRequestItem(
+                sourcePath: item.path,
+                retentionDays: retentionDays,
+                actionType: 'project_hibernation',
+              ),
+            )
+            .toList(growable: false),
+      );
+      final opPlan = await pipeline.preparePlan(request);
+      final checks = await pipeline.runChecks(opPlan);
+      operationId = opPlan.operationId;
+      _preparedPlans[opPlan.operationId] = opPlan;
+      if (!checks.passed) {
+        hasBlockingIssues = true;
+        for (final issue in checks.blockingIssues) {
+          warnings.add(issue.message);
+        }
+      }
+      for (final warning in checks.warnings) {
+        warnings.add(warning.message);
+      }
+    }
+
+    final totalBytes = includedArtifacts.fold<int>(
+      0,
+      (sum, item) => sum + item.sizeBytes,
+    );
+
+    return HibernationPlan(
+      projects: List<HibernationProjectSummary>.unmodifiable(includedProjects),
+      includedArtifacts: List<ProjectArtifact>.unmodifiable(includedArtifacts),
+      blockedProjects: List<HibernationProjectSummary>.unmodifiable(
+        blockedProjects,
+      ),
+      protectedCategories: ProjectProtectionGuard.protectedCategories,
+      totalRecoverableBytes: totalBytes,
+      retentionDays: retentionDays,
+      operationId: operationId,
+      hasBlockingIssues: hasBlockingIssues,
+      warnings: List<String>.unmodifiable(warnings),
+    );
+  }
+
+  @override
+  Future<DeveloperCleanResult> executeHibernationPlan(
+    HibernationPlan plan, {
     bool confirmedUncommitted = false,
   }) async {
     await _safetyPolicy.ensureWritable(
       entryPoint: SafetyEntryPoint.labs,
       operation: SafetyOperationKind.hibernation,
     );
-    final retentionDays = await getDevArtifactRetentionDays();
+
     final trashed = <TrashIndexEntry>[];
     final failures = <DeveloperCleanFailure>[];
     final hibernatedRecords = <HibernatedProjectRecord>[];
+    final operationIds = <String>[];
     var freedBytes = 0;
 
-    for (final project in projects) {
-      if (project.hasUncommittedChanges && !confirmedUncommitted) {
-        failures.add(
-          DeveloperCleanFailure(
-            label: project.repo.name,
-            path: project.repo.path,
-            reason:
-                'Blocked: project has uncommitted changes. Explicit confirmation required.',
-          ),
+    for (final blocked in plan.blockedProjects) {
+      failures.add(
+        DeveloperCleanFailure(
+          label: blocked.repo.name,
+          path: blocked.repo.path,
+          reason:
+              'Blocked: project has uncommitted changes. Explicit confirmation required.',
+        ),
+      );
+    }
+
+    if (plan.includedArtifacts.isEmpty) {
+      return DeveloperCleanResult(
+        cleanedCount: 0,
+        freedBytes: 0,
+        trashedEntries: trashed,
+        failures: failures,
+        retentionDaysUsed: plan.retentionDays,
+      );
+    }
+
+    final pipeline = _operationPipeline;
+    final opId = plan.operationId;
+    final preparedOpPlan = opId == null ? null : _preparedPlans.remove(opId);
+
+    final removedPathsByOutcome = <String, int?>{};
+    if (pipeline != null && preparedOpPlan != null) {
+      final approval = OperationApproval(
+        userApproved: true,
+        approvedAtUtc: DateTime.now().toUtc(),
+        summary:
+            'Hibernate ${plan.projects.length} project(s) (${plan.includedArtifacts.length} regenerable items)',
+      );
+      final OperationExecutionResult execResult;
+      if (_operationScheduler != null) {
+        final handle = _operationScheduler.submitPlan(
+          preparedOpPlan,
+          approval: approval,
         );
-        continue;
+        execResult = await handle.result;
+      } else {
+        execResult = await pipeline.executePlan(
+          preparedOpPlan,
+          approval: approval,
+        );
       }
-
-      if (project.artifacts.isEmpty) {
-        continue;
+      operationIds.add(execResult.operationId);
+      for (final outcome in execResult.stepOutcomes) {
+        if (outcome.status == OperationStepStatus.committed) {
+          removedPathsByOutcome[outcome.sourcePath] = outcome.trashIndexId;
+        } else if (outcome.status == OperationStepStatus.failed ||
+            outcome.status == OperationStepStatus.skipped) {
+          failures.add(
+            DeveloperCleanFailure(
+              label: _baseName(outcome.sourcePath),
+              path: outcome.sourcePath,
+              reason: outcome.errorMessage ?? 'Hibernation step failed.',
+            ),
+          );
+        }
       }
-
-      var projectFreed = 0;
-      final removedDirNames = <String>[];
-      for (final item in project.artifacts) {
-        if (_isProtectedGitOrSourcePath(item.path) ||
-            !ProjectTypeDetector.isRegenerableDirectory(item.dirName)) {
+    } else {
+      for (final item in plan.includedArtifacts) {
+        if (!ProjectProtectionGuard.isSafeRegenerableArtifact(
+          projectType: item.projectType,
+          dirName: item.dirName,
+          dirPath: item.path,
+        )) {
           failures.add(
             DeveloperCleanFailure(
               label: '${item.repoName}/${item.dirName}',
@@ -573,13 +772,11 @@ class LocalDeveloperCacheService implements DeveloperCacheService {
         try {
           final entry = await _safeTrashService.moveToHolding(
             item.path,
-            retentionDays: retentionDays,
+            retentionDays: plan.retentionDays,
             entryPoint: SafetyEntryPoint.labs,
           );
           trashed.add(entry);
-          freedBytes += item.sizeBytes;
-          projectFreed += item.sizeBytes;
-          removedDirNames.add(item.dirName);
+          removedPathsByOutcome[item.path] = entry.id;
         } catch (error) {
           failures.add(
             DeveloperCleanFailure(
@@ -590,24 +787,74 @@ class LocalDeveloperCacheService implements DeveloperCacheService {
           );
         }
       }
+    }
 
-      if (removedDirNames.isNotEmpty) {
-        final commands = ArtifactCatalog.restorationCommandsForProject(
-          project.repo.projectType,
-          removedDirNames,
-        );
-        hibernatedRecords.add(
-          HibernatedProjectRecord(
-            repoPath: project.repo.path,
-            repoName: project.repo.name,
-            projectType: project.repo.projectType,
-            hibernatedAt: DateTime.now(),
-            freedBytes: projectFreed,
-            removedDirNames: List<String>.unmodifiable(removedDirNames),
-            restorationCommands: List<RestorationCommand>.unmodifiable(commands),
-          ),
-        );
+    // Build restoration manifests per project for removed items.
+    final artifactsByProject = <String, List<ProjectArtifact>>{};
+    for (final item in plan.includedArtifacts) {
+      if (removedPathsByOutcome.containsKey(item.path)) {
+        artifactsByProject
+            .putIfAbsent(item.repoPath, () => <ProjectArtifact>[])
+            .add(item);
       }
+    }
+
+    var succeededCount = 0;
+    for (final project in plan.projects) {
+      final removedItems = artifactsByProject[project.repo.path];
+      if (removedItems == null || removedItems.isEmpty) {
+        continue;
+      }
+      succeededCount += removedItems.length;
+      final projectFreed = removedItems.fold<int>(
+        0,
+        (sum, item) => sum + item.sizeBytes,
+      );
+      freedBytes += projectFreed;
+      final removedDirNames =
+          removedItems.map((i) => i.dirName).toList(growable: false);
+      final commands = ArtifactCatalog.restorationCommandsForProject(
+        project.repo.projectType,
+        removedDirNames,
+      );
+      final steps = commands
+          .map(
+            (c) => RestorationStepState(
+              command: c,
+              status: c.isSupported
+                  ? RestorationStepStatus.pending
+                  : RestorationStepStatus.manual,
+            ),
+          )
+          .toList(growable: false);
+      final manifestItems = removedItems
+          .map(
+            (i) => HibernatedArtifactRecord(
+              dirName: i.dirName,
+              path: i.path,
+              kind: i.kind,
+              sizeBytes: i.sizeBytes,
+              trashEntryId: removedPathsByOutcome[i.path],
+            ),
+          )
+          .toList(growable: false);
+
+      hibernatedRecords.add(
+        HibernatedProjectRecord(
+          repoPath: project.repo.path,
+          repoName: project.repo.name,
+          projectType: project.repo.projectType,
+          hibernatedAt: DateTime.now(),
+          freedBytes: projectFreed,
+          removedDirNames: List<String>.unmodifiable(removedDirNames),
+          restorationCommands: List<RestorationCommand>.unmodifiable(commands),
+          operationId: operationIds.isNotEmpty ? operationIds.first : null,
+          removedItems: List<HibernatedArtifactRecord>.unmodifiable(
+            manifestItems,
+          ),
+          restorationSteps: List<RestorationStepState>.unmodifiable(steps),
+        ),
+      );
     }
 
     if (hibernatedRecords.isNotEmpty) {
@@ -615,12 +862,184 @@ class LocalDeveloperCacheService implements DeveloperCacheService {
     }
 
     return DeveloperCleanResult(
-      cleanedCount: trashed.length,
+      cleanedCount: trashed.isNotEmpty ? trashed.length : succeededCount,
       freedBytes: freedBytes,
       trashedEntries: trashed,
       failures: failures,
-      retentionDaysUsed: retentionDays,
+      retentionDaysUsed: plan.retentionDays,
       hibernatedProjects: hibernatedRecords,
+      operationIds: operationIds,
+    );
+  }
+
+  @override
+  Future<DeveloperCleanResult> hibernateProjects(
+    List<HibernationProjectSummary> projects, {
+    bool confirmedUncommitted = false,
+  }) async {
+    await _safetyPolicy.ensureWritable(
+      entryPoint: SafetyEntryPoint.labs,
+      operation: SafetyOperationKind.hibernation,
+    );
+    final plan = await prepareHibernationPlan(
+      projects,
+      confirmedUncommitted: confirmedUncommitted,
+    );
+    return executeHibernationPlan(
+      plan,
+      confirmedUncommitted: confirmedUncommitted,
+    );
+  }
+
+  @override
+  Future<WakeProjectPlan> buildWakeProjectPlan(
+    HibernatedProjectRecord manifest,
+  ) async {
+    final steps = manifest.effectiveSteps;
+    final supported = steps
+        .where((s) => s.command.isSupported)
+        .map((s) => s.command)
+        .toList(growable: false);
+    final manual = steps
+        .where((s) => !s.command.isSupported)
+        .map((s) => s.command)
+        .toList(growable: false);
+    final warnings = <String>[
+      if (!Directory(manifest.repoPath).existsSync())
+        'Project folder not found: ${manifest.repoPath}',
+    ];
+    return WakeProjectPlan(
+      manifest: manifest,
+      steps: steps,
+      supportedCommands: supported,
+      manualSteps: manual,
+      canUndoFromRecovery: manifest.operationId != null,
+      warnings: warnings,
+    );
+  }
+
+  @override
+  Future<WakeProjectResult> executeWakeProject(
+    WakeProjectPlan plan, {
+    required bool approved,
+    Set<String>? selectedCommandIds,
+  }) async {
+    if (!approved) {
+      throw const SafetyPolicyException(
+        code: SafetyViolationCode.explicitApprovalRequired,
+        message: 'Explicit user approval is required before running Wake Project commands.',
+      );
+    }
+    await _safetyPolicy.ensureWritable(
+      entryPoint: SafetyEntryPoint.labs,
+      operation: SafetyOperationKind.hibernation,
+      targetPath: plan.manifest.repoPath,
+    );
+
+    final now = DateTime.now();
+    final updatedSteps = List<RestorationStepState>.from(plan.steps);
+    final results = <RestorationRunResult>[];
+
+    for (var i = 0; i < updatedSteps.length; i++) {
+      final step = updatedSteps[i];
+      if (!step.command.isSupported) {
+        continue;
+      }
+      if (selectedCommandIds != null &&
+          !selectedCommandIds.contains(step.command.id)) {
+        continue;
+      }
+      final runResult = await runRestorationCommand(
+        plan.manifest.repoPath,
+        step.command,
+      );
+      results.add(runResult);
+      updatedSteps[i] = step.copyWith(
+        status: runResult.succeeded
+            ? RestorationStepStatus.succeeded
+            : RestorationStepStatus.failed,
+        lastRunAt: DateTime.now(),
+        lastError: runResult.succeeded
+            ? null
+            : (runResult.missingTool
+                ? 'Tool not found: ${step.command.executable}'
+                : (runResult.stderr.trim().isNotEmpty
+                    ? runResult.stderr.trim()
+                    : 'Exited with code ${runResult.exitCode}')),
+      );
+    }
+
+    final supported = updatedSteps
+        .where((s) => s.command.isSupported)
+        .toList(growable: false);
+    final succeededCount = supported
+        .where((s) => s.status == RestorationStepStatus.succeeded)
+        .length;
+
+    final ProjectHibernationState nextState;
+    if (supported.isNotEmpty && succeededCount == supported.length) {
+      nextState = ProjectHibernationState.active;
+    } else if (succeededCount > 0) {
+      nextState = ProjectHibernationState.partiallyRestored;
+    } else {
+      nextState = plan.manifest.state;
+    }
+
+    final updatedManifest = plan.manifest.copyWith(
+      state: nextState,
+      restorationSteps: List<RestorationStepState>.unmodifiable(updatedSteps),
+      lastWakeAttemptAt: now,
+    );
+
+    if (nextState == ProjectHibernationState.active) {
+      await dismissHibernatedProject(plan.manifest.repoPath);
+    } else {
+      await _persistHibernatedRecords(<HibernatedProjectRecord>[updatedManifest]);
+    }
+
+    return WakeProjectResult(
+      manifest: updatedManifest,
+      commandResults: List<RestorationRunResult>.unmodifiable(results),
+      updatedState: nextState,
+    );
+  }
+
+  @override
+  Future<OperationUndoResult> undoHibernation(
+    HibernatedProjectRecord manifest,
+  ) async {
+    await _safetyPolicy.ensureWritable(
+      entryPoint: SafetyEntryPoint.labs,
+      operation: SafetyOperationKind.restore,
+      targetPath: manifest.repoPath,
+    );
+
+    final pipeline = _operationPipeline;
+    final opId = manifest.operationId;
+    if (pipeline != null && opId != null) {
+      final undoResult = await pipeline.undoBatch(opId);
+      if (undoResult.revertedCount > 0 && undoResult.failedCount == 0) {
+        await dismissHibernatedProject(manifest.repoPath);
+      }
+      return undoResult;
+    }
+
+    final result = await _safeTrashService.undoLast();
+    final undone = result.status == TrashUndoStatus.undone;
+    if (undone) {
+      await dismissHibernatedProject(manifest.repoPath);
+    }
+    return OperationUndoResult(
+      operationId: opId ?? 'safe-trash-undo',
+      supported: true,
+      revertedCount: undone ? 1 : 0,
+      skippedCount: 0,
+      failedCount: undone ? 0 : 1,
+      indexUpdated: false,
+      reason: result.message,
+      failures: undone || result.message == null
+          ? const <String>[]
+          : <String>[result.message!],
     );
   }
 
@@ -789,15 +1208,15 @@ Future<List<ProjectArtifact>> _scanProjectArtifactsInIsolate(
     }
 
     for (final dirName in candidateNames) {
-      if (dirName == '.git' ||
-          !ProjectTypeDetector.isRegenerableDirectory(dirName)) {
-        continue;
-      }
       final fullPath = _joinPath(repo.path, dirName);
-      final dir = Directory(fullPath);
-      if (!dir.existsSync()) {
+      if (!ProjectProtectionGuard.isSafeRegenerableArtifact(
+        projectType: repo.projectType,
+        dirName: dirName,
+        dirPath: fullPath,
+      )) {
         continue;
       }
+      final dir = Directory(fullPath);
 
       final stats = _measureDirectory(dir);
       final containsUntracked = _hasUntrackedFiles(repo.path, dirName);
