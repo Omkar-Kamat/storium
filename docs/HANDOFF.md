@@ -1005,3 +1005,17 @@ lib/
   - `flutter test -j 2 --no-pub`: all 431 tests passing.
   - `flutter build linux --debug --no-pub`: built `build/linux/x64/debug/bundle/storage_keeper` cleanly.
 - **Next:** Prompt 22 (duplicate engine).
+
+## V3 Entry 21 — 2026-12-29 (Optimised Exact Duplicate & Photo Similarity Engine)
+
+- **Status:** Optimised the duplicate detection engine (`DUP-01` to `DUP-05`, `DUP-10`, `DUP-11`) on `v3/develop` without modifying UI screens:
+  - **Multi-Orientation & Visually Tolerant Perceptual Matching ([`PerceptualHasher`](../lib/features/cleanup/data/perceptual_hash.dart), [`PhotoFingerprint`](../lib/features/cleanup/domain/duplicate_models.dart)):** Upgraded `fingerprintsFromPixels` to compute `0°`, `90°`, `180°`, and `270°` bidirectional `dHash` + `dHashVertical` and a `4x4` RGB `colorSignature` from a single `32x32` area-downsampled pass; upgraded `_hashWithFfmpeg` to decode `32x32` RGB24 concurrently with `ffprobe` so JPEG/WebP/HEIC/BMP/TIFF images use the exact same perceptual pipeline as PNGs; upgraded `combinedSimilarity` with fast integer rotation pre-filtering and brightness/contrast-normalized `4x4` color pattern + mean color scoring.
+  - **Revalidated Cached Fingerprint Reuse (`DUP-05`):** Added `v2:` fingerprint serialization (`encodeFingerprint` / `tryDecodeFingerprint`), implemented [`PerceptualMediaAnalysisDelegate`](../lib/features/cleanup/data/perceptual_media_analysis_delegate.dart), and wired it into `DefaultLazyAnalysisService` in [`lib/main.dart`](../lib/main.dart) so [`LocalDuplicateService`](../lib/features/cleanup/data/local_duplicate_service.dart) reuses valid cached `partialHash`, `sha256`, `perceptualHash`, and `mediaWidth`/`mediaHeight` after identity revalidation (`sizeBytes`, `mtime`, `inode`, `deviceId`, `changedAt`), decoding only uncached/stale images in a background `Isolate.run`.
+  - **Pre-Modification Revalidation & Exact/Similar Separation (`DUP-01` to `DUP-03`, `DUP-10`, `DUP-11`):** Recorded scanned candidate identity, SHA-256, and exact-group peers during `scanDuplicates`, and updated `moveToSafeTrash` to revalidate on-disk identity, SHA-256 (when recorded), and at least one intact surviving exact peer right before moving any file to Safe Trash. Kept `exactGroups` and `similarPhotoGroups` strictly separate with no automatic removal of similar photos.
+  - **Tests & Benchmarks ([`test/features/cleanup/duplicates_test.dart`](../test/features/cleanup/duplicates_test.dart)):** Added tests for 90°/180°/270° rotated and brightness/contrast/warm-tinted photos, false-positive rejection, `moveToSafeTrash` pre-removal revalidation, `LazyAnalysisService` cached fingerprint reuse/invalidation, and a fixture benchmark (cold scan `87ms`, warm cached scan `15ms`, 1,000-photo clustering `253ms`, 100% precision/recall on 10 exact + 10 partial-collision + 4x4 similar + 8 unrelated fixtures).
+  - **Updated [`docs/V3_PROGRESS.md`](V3_PROGRESS.md):** Checked off `Optimise exact duplicate detection and photo similarity`.
+- **Verification:**
+  - `flutter analyze --no-pub`: 0 issues.
+  - `flutter test -j 2 --no-pub`: all 435 tests passing.
+  - `flutter build linux --debug --no-pub`: built `build/linux/x64/debug/bundle/storage_keeper` cleanly.
+- **Next:** Prompt 23 (Best Copy).

@@ -46,6 +46,8 @@ class PhotoFingerprint {
     required this.dHash,
     this.dHashVertical = 0,
     this.colorSignature,
+    this.rotatedDHashes,
+    this.rotatedDHashVerticals,
   });
 
   /// Absolute file path on disk.
@@ -77,6 +79,14 @@ class PhotoFingerprint {
 
   /// Optional 4x4 RGB color signature (48 bytes) for color-aware matching.
   final Uint8List? colorSignature;
+
+  /// Optional 64-bit horizontal `dHash` values for 90°, 180°, and 270° CW
+  /// rotations.
+  final List<int>? rotatedDHashes;
+
+  /// Optional 64-bit vertical `dHash` values for 90°, 180°, and 270° CW
+  /// rotations.
+  final List<int>? rotatedDHashVerticals;
 
   /// Total pixel count (`width * height`).
   int get pixelCount => width * height;

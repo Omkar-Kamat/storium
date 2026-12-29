@@ -40,6 +40,7 @@ import 'package:storage_keeper/features/automation/data/systemd_scheduler_servic
 import 'package:storage_keeper/features/automation/ui/automation_controller.dart';
 import 'package:storage_keeper/features/cleanup/data/local_cleanup_service.dart';
 import 'package:storage_keeper/features/cleanup/data/local_duplicate_service.dart';
+import 'package:storage_keeper/features/cleanup/data/perceptual_media_analysis_delegate.dart';
 import 'package:storage_keeper/features/dashboard/data/default_attention_feed_engine.dart';
 import 'package:storage_keeper/features/dashboard/data/providers/downloads_recommendation_provider.dart';
 import 'package:storage_keeper/features/dashboard/data/providers/smart_cleanup_recommendation_provider.dart';
@@ -244,6 +245,7 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
     database: database,
     indexRepository: unifiedIndexRepository,
     coordinator: indexScanCoordinator,
+    mediaDelegate: const PerceptualMediaAnalysisDelegate(),
   );
   final indexWatcher = InotifyFilesystemWatcher();
   final storageScanner = SharedIndexStorageScanner(

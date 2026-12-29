@@ -10,6 +10,7 @@ import 'package:storage_keeper/core/scanner/enumeration_models.dart';
 import 'package:storage_keeper/core/scanner/index_scan_coordinator.dart';
 import 'package:storage_keeper/core/scanner/lazy_analysis_service.dart';
 import 'package:storage_keeper/core/scanner/parallel_directory_enumerator.dart';
+import 'package:storage_keeper/core/scanner/posix_lstat.dart';
 import 'package:storage_keeper/core/services/protected_location_checker.dart';
 import 'package:storage_keeper/core/services/safe_trash_service.dart';
 import 'package:storage_keeper/core/services/settings_service.dart';
@@ -48,6 +49,10 @@ class LocalDuplicateService implements DuplicateService {
 
   /// Optional V3 lazy analysis service for revalidated fingerprint reuse (CON-02).
   final LazyAnalysisService? lazyAnalysisService;
+
+  final PosixLstat _lstat = PosixLstat();
+  final Map<String, _ScannedCandidateRecord> _lastScanRecords =
+      <String, _ScannedCandidateRecord>{};
 
   static const Set<String> _imageExtensions = <String>{
     '.png',
@@ -136,21 +141,31 @@ class LocalDuplicateService implements DuplicateService {
       protectedLocationsRepository,
       settingsService: settingsService,
     );
+    final removalSet = paths.toSet();
 
     for (final path in paths) {
-      final protectedMatch = checker.check(
-        path,
-      );
+      final protectedMatch = checker.check(path);
       if (protectedMatch != null) {
         failures.add(
           CleanupFailure(path: path, reason: protectedMatch.reason),
         );
         continue;
       }
+
+      final revalidationError = _revalidateBeforeRemoval(
+        path: path,
+        removalSet: removalSet,
+      );
+      if (revalidationError != null) {
+        failures.add(CleanupFailure(path: path, reason: revalidationError));
+        continue;
+      }
+
       try {
         final entry = await safeTrashService.moveToHolding(path);
         movedEntries.add(entry);
         recoveredBytes += entry.sizeBytes;
+        _lastScanRecords.remove(path);
       } catch (error) {
         failures.add(CleanupFailure(path: path, reason: error.toString()));
       }
@@ -164,6 +179,92 @@ class LocalDuplicateService implements DuplicateService {
       failures: failures,
       completedAt: DateTime.now().toUtc(),
     );
+  }
+
+  String? _revalidateBeforeRemoval({
+    required String path,
+    required Set<String> removalSet,
+  }) {
+    final record = _lastScanRecords[path];
+    if (record == null) {
+      return null;
+    }
+
+    if (!_matchesRecordedIdentity(path, record)) {
+      return 'File changed on disk since duplicate scan; rescan before removing.';
+    }
+
+    if (record.kind == DuplicateKind.exact) {
+      if (record.sha256 != null) {
+        final currentSha = DefaultLazyAnalysisService.computeSha256Sync(path);
+        if (currentSha != record.sha256) {
+          return 'File content changed since exact duplicate verification; rescan before removing.';
+        }
+      }
+
+      final survivingPeers = record.exactGroupPeers
+          .where((peer) => peer != path && !removalSet.contains(peer))
+          .toList(growable: false);
+      if (survivingPeers.isNotEmpty) {
+        var hasIntactPeer = false;
+        for (final peer in survivingPeers) {
+          final peerRecord = _lastScanRecords[peer];
+          if (peerRecord != null && _matchesRecordedIdentity(peer, peerRecord)) {
+            if (peerRecord.sha256 != null) {
+              final peerSha = DefaultLazyAnalysisService.computeSha256Sync(peer);
+              if (peerSha == peerRecord.sha256) {
+                hasIntactPeer = true;
+                break;
+              }
+            } else if (_filesAreByteIdenticalSync(
+              path,
+              peer,
+              Uint8List(65536),
+              Uint8List(65536),
+            )) {
+              hasIntactPeer = true;
+              break;
+            }
+          }
+        }
+        if (!hasIntactPeer) {
+          return 'Kept copy changed or is no longer available; rescan before removing.';
+        }
+      }
+    }
+
+    return null;
+  }
+
+  bool _matchesRecordedIdentity(String path, _ScannedCandidateRecord record) {
+    final stat = _lstat.lstat(path);
+    if (stat != null) {
+      if (stat.kind != EnumeratedEntryKind.file) {
+        return false;
+      }
+      if (stat.logicalSizeBytes != record.sizeBytes ||
+          stat.modifiedAtMs != record.modifiedAtMs) {
+        return false;
+      }
+      if (record.inode != null &&
+          record.inode != 0 &&
+          stat.inode != 0 &&
+          stat.inode != record.inode) {
+        return false;
+      }
+      return true;
+    }
+
+    try {
+      final fStat = FileStat.statSync(path);
+      if (fStat.type != FileSystemEntityType.file) {
+        return false;
+      }
+      return fStat.size == record.sizeBytes &&
+          fStat.modified.millisecondsSinceEpoch == record.modifiedAtMs;
+    } on FileSystemException {
+      return false;
+    }
   }
 
   @override
@@ -285,11 +386,13 @@ class LocalDuplicateService implements DuplicateService {
       cursor = page.nextCursor;
     }
 
+    final sha256ByPath = <String, String>{};
     final exactGroups = lazyAnalysisService != null
         ? await _findExactDuplicatesLazy(
             candidates: candidates,
             indexEntriesByPath: indexEntriesByPath,
             analysisService: lazyAnalysisService!,
+            sha256ByPathOut: sha256ByPath,
           )
         : await Isolate.run(() => _findExactDuplicatesSync(candidates));
 
@@ -306,35 +409,22 @@ class LocalDuplicateService implements DuplicateService {
         .where((img) => !excludedExactPaths.contains(img.path))
         .toList(growable: false);
 
-    final photoFingerprints = await Isolate.run(() async {
-      final fps = <PhotoFingerprint>[];
-      for (final img in filteredImages) {
-        final decoded = await PerceptualHasher.hashFile(img.path);
-        if (decoded == null) {
-          continue;
-        }
-        fps.add(
-          PhotoFingerprint(
-            path: img.path,
-            name: img.name,
-            folderPath: img.folderPath,
-            sizeBytes: img.sizeBytes,
-            modifiedAt: img.modifiedAt,
-            width: decoded.width,
-            height: decoded.height,
-            dHash: decoded.dHash,
-            dHashVertical: decoded.dHashVertical,
-            colorSignature: decoded.colorSignature,
-          ),
-        );
-      }
-      return fps;
-    });
+    final photoFingerprints = await _computePhotoFingerprints(
+      filteredImages: filteredImages,
+      indexEntriesByPath: indexEntriesByPath,
+    );
 
     final similarGroups = _clusterSimilarPhotos(
       photoFingerprints: photoFingerprints,
       excludedExactPaths: excludedExactPaths,
       similarityPercent: similarityPercent,
+    );
+
+    _recordScanCandidates(
+      exactGroups: exactGroups,
+      similarGroups: similarGroups,
+      sha256ByPath: sha256ByPath,
+      indexEntriesByPath: indexEntriesByPath,
     );
 
     stopwatch.stop();
@@ -352,10 +442,146 @@ class LocalDuplicateService implements DuplicateService {
     );
   }
 
+  Future<List<PhotoFingerprint>> _computePhotoFingerprints({
+    required List<_RawFileEntry> filteredImages,
+    required Map<String, IndexEntry> indexEntriesByPath,
+  }) async {
+    final fps = <PhotoFingerprint>[];
+    final uncached = <_RawFileEntry>[];
+
+    final analysisService = lazyAnalysisService;
+    if (analysisService != null) {
+      for (final img in filteredImages) {
+        final indexEntry = indexEntriesByPath[img.path];
+        if (indexEntry == null) {
+          uncached.add(img);
+          continue;
+        }
+        try {
+          final res = await analysisService.analyzeEntry(
+            indexEntry,
+            kinds: const <LazyAnalysisKind>{
+              LazyAnalysisKind.perceptualHash,
+              LazyAnalysisKind.mediaMetadata,
+            },
+          );
+          final encoded = res.analysis.perceptualHash;
+          final width = res.analysis.mediaWidth ?? 0;
+          final height = res.analysis.mediaHeight ?? 0;
+          final decoded = encoded != null
+              ? PerceptualHasher.tryDecodeFingerprint(
+                  encoded,
+                  width: width,
+                  height: height,
+                )
+              : null;
+          if (decoded != null && decoded.width > 0 && decoded.height > 0) {
+            fps.add(
+              PhotoFingerprint(
+                path: img.path,
+                name: img.name,
+                folderPath: img.folderPath,
+                sizeBytes: img.sizeBytes,
+                modifiedAt: img.modifiedAt,
+                width: decoded.width,
+                height: decoded.height,
+                dHash: decoded.dHash,
+                dHashVertical: decoded.dHashVertical,
+                colorSignature: decoded.colorSignature,
+                rotatedDHashes: decoded.rotatedDHashes,
+                rotatedDHashVerticals: decoded.rotatedDHashVerticals,
+              ),
+            );
+            continue;
+          }
+        } catch (_) {
+          // Fall through to isolate decoding if file changed or is unreadable.
+        }
+        uncached.add(img);
+      }
+    } else {
+      uncached.addAll(filteredImages);
+    }
+
+    if (uncached.isNotEmpty) {
+      final decodedList = await Isolate.run(() async {
+        final results = <PhotoFingerprint>[];
+        for (final img in uncached) {
+          final decoded = await PerceptualHasher.hashFile(img.path);
+          if (decoded == null) {
+            continue;
+          }
+          results.add(
+            PhotoFingerprint(
+              path: img.path,
+              name: img.name,
+              folderPath: img.folderPath,
+              sizeBytes: img.sizeBytes,
+              modifiedAt: img.modifiedAt,
+              width: decoded.width,
+              height: decoded.height,
+              dHash: decoded.dHash,
+              dHashVertical: decoded.dHashVertical,
+              colorSignature: decoded.colorSignature,
+              rotatedDHashes: decoded.rotatedDHashes,
+              rotatedDHashVerticals: decoded.rotatedDHashVerticals,
+            ),
+          );
+        }
+        return results;
+      });
+      fps.addAll(decodedList);
+    }
+
+    return fps;
+  }
+
+  void _recordScanCandidates({
+    required List<DuplicateGroup> exactGroups,
+    required List<DuplicateGroup> similarGroups,
+    required Map<String, String> sha256ByPath,
+    required Map<String, IndexEntry> indexEntriesByPath,
+  }) {
+    _lastScanRecords.clear();
+    for (final group in exactGroups) {
+      final peers = group.items.map((item) => item.path).toSet();
+      for (final item in group.items) {
+        final stat = _lstat.lstat(item.path);
+        _lastScanRecords[item.path] = _ScannedCandidateRecord(
+          path: item.path,
+          kind: DuplicateKind.exact,
+          sizeBytes: stat?.logicalSizeBytes ?? item.sizeBytes,
+          modifiedAtMs:
+              stat?.modifiedAtMs ?? item.modifiedAt.millisecondsSinceEpoch,
+          inode: stat?.inode ?? indexEntriesByPath[item.path]?.inode,
+          sha256: sha256ByPath[item.path],
+          exactGroupPeers: peers,
+        );
+      }
+    }
+    for (final group in similarGroups) {
+      for (final item in group.items) {
+        if (_lastScanRecords.containsKey(item.path)) {
+          continue;
+        }
+        final stat = _lstat.lstat(item.path);
+        _lastScanRecords[item.path] = _ScannedCandidateRecord(
+          path: item.path,
+          kind: DuplicateKind.similarPhoto,
+          sizeBytes: stat?.logicalSizeBytes ?? item.sizeBytes,
+          modifiedAtMs:
+              stat?.modifiedAtMs ?? item.modifiedAt.millisecondsSinceEpoch,
+          inode: stat?.inode ?? indexEntriesByPath[item.path]?.inode,
+        );
+      }
+    }
+  }
+
   static Future<List<DuplicateGroup>> _findExactDuplicatesLazy({
     required List<_RawFileEntry> candidates,
     required Map<String, IndexEntry> indexEntriesByPath,
     required LazyAnalysisService analysisService,
+    Map<String, String>? sha256ByPathOut,
   }) async {
     final bySize = <int, List<_RawFileEntry>>{};
     for (final file in candidates) {
@@ -407,6 +633,7 @@ class LocalDuplicateService implements DuplicateService {
           if (sha == null) {
             continue;
           }
+          sha256ByPathOut?[file.path] = sha;
           final key = '${file.sizeBytes}:$sha';
           (bySha[key] ??= <_RawFileEntry>[]).add(file);
         } catch (_) {
@@ -534,35 +761,22 @@ class LocalDuplicateService implements DuplicateService {
     final filteredImages = imageCandidates
         .where((img) => !excludedExactPaths.contains(img.path))
         .toList(growable: false);
-    final photoFingerprints = await Isolate.run(() async {
-      final fps = <PhotoFingerprint>[];
-      for (final img in filteredImages) {
-        final decoded = await PerceptualHasher.hashFile(img.path);
-        if (decoded == null) {
-          continue;
-        }
-        fps.add(
-          PhotoFingerprint(
-            path: img.path,
-            name: img.name,
-            folderPath: img.folderPath,
-            sizeBytes: img.sizeBytes,
-            modifiedAt: img.modifiedAt,
-            width: decoded.width,
-            height: decoded.height,
-            dHash: decoded.dHash,
-            dHashVertical: decoded.dHashVertical,
-            colorSignature: decoded.colorSignature,
-          ),
-        );
-      }
-      return fps;
-    });
+    final photoFingerprints = await _computePhotoFingerprints(
+      filteredImages: filteredImages,
+      indexEntriesByPath: const <String, IndexEntry>{},
+    );
 
     final similarGroups = _clusterSimilarPhotos(
       photoFingerprints: photoFingerprints,
       excludedExactPaths: excludedExactPaths,
       similarityPercent: similarityPercent,
+    );
+
+    _recordScanCandidates(
+      exactGroups: exactGroups,
+      similarGroups: similarGroups,
+      sha256ByPath: const <String, String>{},
+      indexEntriesByPath: const <String, IndexEntry>{},
     );
 
     stopwatch.stop();
@@ -818,6 +1032,9 @@ class LocalDuplicateService implements DuplicateService {
           dHashB: candidate.dHash,
           dHashVB: candidate.dHashVertical,
           colorB: candidate.colorSignature,
+          rotatedDHashesA: anchor.rotatedDHashes,
+          rotatedDHashVerticalsA: anchor.rotatedDHashVerticals,
+          minThresholdHint: similarityPercent,
         );
         if (similarity >= similarityPercent) {
           assigned[j] = true;
@@ -1043,4 +1260,24 @@ class _SimilarMember {
 
   final PhotoFingerprint photo;
   final int similarity;
+}
+
+class _ScannedCandidateRecord {
+  const _ScannedCandidateRecord({
+    required this.path,
+    required this.kind,
+    required this.sizeBytes,
+    required this.modifiedAtMs,
+    this.inode,
+    this.sha256,
+    this.exactGroupPeers = const <String>{},
+  });
+
+  final String path;
+  final DuplicateKind kind;
+  final int sizeBytes;
+  final int modifiedAtMs;
+  final int? inode;
+  final String? sha256;
+  final Set<String> exactGroupPeers;
 }

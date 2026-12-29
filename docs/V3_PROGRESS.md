@@ -50,7 +50,7 @@ Copied from [V3_ROADMAP.md](V3_ROADMAP.md). All checkboxes start unchecked and m
 - [x] Interactive treemap with drill-down and list synchronisation.
 - [x] Snapshot comparison and historical delta attribution.
 - [x] Application-aware Smart Cleanup and deduplicated previews.
-- [ ] Optimise exact duplicate detection and photo similarity.
+- [x] Optimise exact duplicate detection and photo similarity.
 - [ ] Upgrade Best Copy comparison and reasoning.
 - [ ] Implement intelligent Home and Quick Care.
 
