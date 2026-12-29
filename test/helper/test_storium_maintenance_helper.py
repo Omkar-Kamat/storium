@@ -260,6 +260,101 @@ class MaintenanceHelperTests(unittest.TestCase):
             self.assertFalse((log_dir / "syslog.1").exists())
             self.assertFalse((log_dir / "syslog.gz").exists())
 
+    def test_spoofed_caller_same_uid_different_sender_rejected(self) -> None:
+        self.identities[":1.99"] = helper.CallerIdentity(
+            sender=":1.99",
+            uid=1000,
+            pid=4242,
+            proc_starttime="12345",
+            logind_session_id="c1",
+        )
+        sid, _ = self.svc.open_session(
+            sender=":1.10",
+            mode="per_session",
+            inactivity_timeout_minutes=15,
+            allowed_operations=["apt.refresh"],
+            plan_digest="abc",
+            lock_on_screen_lock=True,
+        )
+        with self.assertRaises(helper.HelperError) as ctx:
+            self.svc.execute_operation(
+                sender=":1.99",
+                session_id=sid,
+                operation_id="apt.refresh",
+                payload_json="{}",
+            )
+        self.assertTrue(ctx.exception.dbus_error.endswith("AccessDenied"))
+
+    def test_hard_max_lifetime_cannot_be_extended_by_activity(self) -> None:
+        sid, _ = self.svc.open_session(
+            sender=":1.10",
+            mode="per_session",
+            inactivity_timeout_minutes=15,
+            allowed_operations=["apt.refresh"],
+            plan_digest="abc",
+            lock_on_screen_lock=True,
+        )
+        # Keep activity every 10 minutes up to 50 minutes (still valid).
+        for _ in range(5):
+            self.clock.advance(600)
+            code, _, _ = self.svc.execute_operation(
+                sender=":1.10",
+                session_id=sid,
+                operation_id="apt.refresh",
+                payload_json="{}",
+            )
+            self.assertEqual(code, 0)
+        # Advance 10 more minutes -> 60 minutes hard cap reached even though
+        # inactivity timeout (15 min) has not elapsed since last operation.
+        self.clock.advance(600)
+        with self.assertRaises(helper.HelperError) as ctx:
+            self.svc.execute_operation(
+                sender=":1.10",
+                session_id=sid,
+                operation_id="apt.refresh",
+                payload_json="{}",
+            )
+        self.assertTrue(ctx.exception.dbus_error.endswith("SessionExpired"))
+
+    def test_system_flatpak_operations_and_argument_validation(self) -> None:
+        sid, _ = self.svc.open_session(
+            sender=":1.10",
+            mode="per_session",
+            inactivity_timeout_minutes=15,
+            allowed_operations=["flatpak.update", "flatpak.uninstall_unused"],
+            plan_digest="fp",
+            lock_on_screen_lock=True,
+        )
+        c1, _, _ = self.svc.execute_operation(
+            sender=":1.10",
+            session_id=sid,
+            operation_id="flatpak.update",
+            payload_json=json.dumps({"packages": ["org.gimp.GIMP"]}),
+        )
+        c2, _, _ = self.svc.execute_operation(
+            sender=":1.10",
+            session_id=sid,
+            operation_id="flatpak.uninstall_unused",
+            payload_json="{}",
+        )
+        self.assertEqual((c1, c2), (0, 0))
+        self.assertIn(
+            ["/usr/bin/flatpak", "update", "--system", "-y", "--noninteractive", "--", "org.gimp.GIMP"],
+            self.calls,
+        )
+        self.assertIn(
+            ["/usr/bin/flatpak", "uninstall", "--system", "--unused", "-y", "--noninteractive"],
+            self.calls,
+        )
+        for bad_id in ["--system", "../bad", "org.gimp;rm", ""]:
+            with self.assertRaises(helper.HelperError):
+                self.svc.execute_operation(
+                    sender=":1.10",
+                    session_id=sid,
+                    operation_id="flatpak.update",
+                    payload_json=json.dumps({"packages": [bad_id]}),
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

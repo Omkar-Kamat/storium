@@ -480,5 +480,78 @@ void main() {
       expect(runner.calls.last.$1, 'flatpak');
       await adminService.dispose();
     });
+
+    test(
+        'DefaultAdminSessionService enforces scope changes, preserves session on package lock, blocks Auto Care, and rejects root',
+        () async {
+      final now = DateTime.utc(2026, 12, 29, 12);
+      final settings = _InMemorySettingsService();
+      final adapter = _FakePrivilegedAdapter(nowFn: () => now);
+      final service = DefaultAdminSessionService(
+        settingsService: settings,
+        adapter: adapter,
+        clock: () => now,
+      );
+
+      final updatePlan = MaintenancePlan(
+        summary: 'APT refresh only',
+        requests: const <PrivilegedOperationRequest>[
+          PrivilegedOperationRequest(
+            operationId: PrivilegedOperationId.aptRefresh,
+            label: 'Refresh',
+          ),
+        ],
+      );
+      await service.unlockForPlan(updatePlan);
+      expect(adapter.openCount, 1);
+
+      // Auto Care / background automation cannot obtain, reuse, or extend session.
+      final autoCareUnlock = await service.unlockForPlan(
+        updatePlan,
+        isBackgroundAutomation: true,
+      );
+      expect(autoCareUnlock.state, AdminSessionState.locked);
+      final autoCareExec = await service.executePlanStep(
+        plan: updatePlan,
+        request: updatePlan.requests.first,
+        isBackgroundAutomation: true,
+      );
+      expect(autoCareExec.failureKind, AdminAuthFailureKind.accessDenied);
+      expect(adapter.openCount, 1);
+      expect(adapter.executed, isEmpty);
+
+      // Package lock error returns lockedPackageSystem without invalidating active session.
+      adapter.failExecWith = AdminAuthFailureKind.lockedPackageSystem;
+      final lockedRes = await service.executePlanStep(
+        plan: updatePlan,
+        request: updatePlan.requests.first,
+      );
+      expect(lockedRes.failureKind, AdminAuthFailureKind.lockedPackageSystem);
+      expect(service.currentStatus.state, AdminSessionState.active);
+      adapter.failExecWith = null;
+
+      // Out-of-scope operation in perSession mode triggers a fresh Polkit prompt.
+      final cleanupPlan = MaintenancePlan(
+        summary: 'APT autoremove',
+        requests: const <PrivilegedOperationRequest>[
+          PrivilegedOperationRequest(
+            operationId: PrivilegedOperationId.aptAutoremove,
+            label: 'Autoremove',
+          ),
+        ],
+      );
+      final scopeRes = await service.executePlanStep(
+        plan: cleanupPlan,
+        request: cleanupPlan.requests.first,
+      );
+      expect(scopeRes.isSuccess, isTrue);
+      expect(adapter.openCount, 2);
+
+      // Root guard checks effective UID 0.
+      expect(isRunningAsRoot(effectiveUidProvider: () => 0), isTrue);
+      expect(isRunningAsRoot(effectiveUidProvider: () => 1000), isFalse);
+
+      await service.dispose();
+    });
   });
 }

@@ -75,6 +75,14 @@ import 'package:storage_keeper/features/updates/data/local_update_service.dart';
 import 'package:storage_keeper/features/updates/ui/updates_controller.dart';
 
 Future<void> main(List<String> args) async {
+  if (isRunningAsRoot()) {
+    stderr.writeln(
+      'Storium cannot be run as root (AUTH-06). '
+      'Run Storium as your normal desktop user; administrator tasks use Polkit.',
+    );
+    exit(1);
+  }
+
   final cliOptions = HeadlessCliParser.parse(args);
   if (cliOptions.isHeadless) {
     final exitCode = await const HeadlessTaskRunner().run(cliOptions);

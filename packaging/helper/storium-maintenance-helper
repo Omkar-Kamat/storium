@@ -52,10 +52,12 @@ HARD_MAX_LIFETIME_SECONDS = 3600  # 60 minutes hard cap (120m if 60m timeout)
 MAX_APT_PACKAGES = 500
 MAX_SNAP_NAMES = 200
 MAX_SNAP_REVISIONS = 200
+MAX_FLATPAK_IDS = 200
 
 APT_PACKAGE_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9.+\-:]{0,127}$")
 SNAP_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9\-]{0,63}$")
 SNAP_REVISION_RE = re.compile(r"^[0-9]{1,12}$")
+FLATPAK_ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._\-]{0,254}$")
 
 ALLOWED_OPERATIONS = frozenset(
     {
@@ -65,6 +67,8 @@ ALLOWED_OPERATIONS = frozenset(
         "apt.clean",
         "snap.refresh",
         "snap.remove_revision",
+        "flatpak.update",
+        "flatpak.uninstall_unused",
         "logs.prune_rotated",
         "crash.prune_reports",
         "system.reboot",
@@ -288,6 +292,35 @@ def validate_snap_revisions(targets: Any) -> list[tuple[str, str]]:
                 f"Invalid Snap revision: {revision!r}",
             )
         validated.append((name, revision))
+    return validated
+
+
+def validate_flatpak_ids(packages: Any) -> list[str]:
+    """Validates a list of system Flatpak application/runtime IDs."""
+    if not isinstance(packages, list) or not packages:
+        raise HelperError(
+            "io.github.omkarkamat.storium.Error.InvalidArguments",
+            "packages must be a non-empty list of Flatpak IDs.",
+        )
+    if len(packages) > MAX_FLATPAK_IDS:
+        raise HelperError(
+            "io.github.omkarkamat.storium.Error.InvalidArguments",
+            f"Too many Flatpak IDs (max {MAX_FLATPAK_IDS}).",
+        )
+    validated: list[str] = []
+    for app_id in packages:
+        if (
+            not isinstance(app_id, str)
+            or not app_id
+            or app_id.startswith("-")
+            or ".." in app_id
+            or not FLATPAK_ID_RE.match(app_id)
+        ):
+            raise HelperError(
+                "io.github.omkarkamat.storium.Error.InvalidArguments",
+                f"Invalid Flatpak application ID: {app_id!r}",
+            )
+        validated.append(app_id)
     return validated
 
 
@@ -643,6 +676,26 @@ class MaintenanceService:
                 )
             name, rev = targets[0]
             return ["/usr/bin/snap", "remove", name, f"--revision={rev}"]
+        if operation_id == "flatpak.update":
+            ids = validate_flatpak_ids(payload.get("packages"))
+            return [
+                "/usr/bin/flatpak",
+                "update",
+                "--system",
+                "-y",
+                "--noninteractive",
+                "--",
+                *ids,
+            ]
+        if operation_id == "flatpak.uninstall_unused":
+            return [
+                "/usr/bin/flatpak",
+                "uninstall",
+                "--system",
+                "--unused",
+                "-y",
+                "--noninteractive",
+            ]
         if operation_id in ("logs.prune_rotated", "crash.prune_reports"):
             return None
         if operation_id == "system.reboot":

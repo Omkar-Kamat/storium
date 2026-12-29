@@ -110,6 +110,12 @@ enum PrivilegedOperationId {
   /// `snap remove <name> --revision=<rev>` (disabled revisions only)
   snapRemoveRevision('snap.remove_revision'),
 
+  /// `flatpak update --system -y --noninteractive -- <packages>`
+  flatpakUpdate('flatpak.update'),
+
+  /// `flatpak uninstall --system --unused -y --noninteractive`
+  flatpakUninstallUnused('flatpak.uninstall_unused'),
+
   /// Safe pruning of rotated logs under `/var/log`
   logsPruneRotated('logs.prune_rotated'),
 

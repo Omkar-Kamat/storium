@@ -20,7 +20,14 @@ abstract interface class AdminSessionService {
   Future<void> savePreferences(AdminSessionPreferences preferences);
 
   /// Unlocks (or reuses, if in-scope) an administrator session for [plan].
-  Future<AdminSessionStatus> unlockForPlan(MaintenancePlan plan);
+  ///
+  /// Background automation (such as Auto Care) must pass
+  /// [isBackgroundAutomation] = `true` and is always rejected without
+  /// acquiring, reusing, or extending a session.
+  Future<AdminSessionStatus> unlockForPlan(
+    MaintenancePlan plan, {
+    bool isBackgroundAutomation = false,
+  });
 
   /// Executes a single [request] belonging to [plan].
   Future<PrivilegedExecutionResult> executePlanStep({
@@ -28,6 +35,7 @@ abstract interface class AdminSessionService {
     required PrivilegedOperationRequest request,
     void Function(String line)? onLogLine,
     bool unlockIfNeeded = true,
+    bool isBackgroundAutomation = false,
   });
 
   /// Immediately locks and revokes any active administrator session.
@@ -123,7 +131,19 @@ class DefaultAdminSessionService implements AdminSessionService {
   }
 
   @override
-  Future<AdminSessionStatus> unlockForPlan(MaintenancePlan plan) async {
+  Future<AdminSessionStatus> unlockForPlan(
+    MaintenancePlan plan, {
+    bool isBackgroundAutomation = false,
+  }) async {
+    if (isBackgroundAutomation) {
+      return AdminSessionStatus(
+        state: AdminSessionState.locked,
+        mode: _status.mode,
+        inactivityTimeoutMinutes: _status.inactivityTimeoutMinutes,
+        message:
+            'Background Auto Care cannot open or extend an administrator session.',
+      );
+    }
     final prefs = await loadPreferences();
     final nowUtc = _clock().toUtc();
 
@@ -204,7 +224,16 @@ class DefaultAdminSessionService implements AdminSessionService {
     required PrivilegedOperationRequest request,
     void Function(String line)? onLogLine,
     bool unlockIfNeeded = true,
+    bool isBackgroundAutomation = false,
   }) async {
+    if (isBackgroundAutomation) {
+      return const PrivilegedExecutionResult(
+        exitCode: 126,
+        failureKind: AdminAuthFailureKind.accessDenied,
+        errorMessage:
+            'Background Auto Care cannot acquire, reuse, or extend an administrator session.',
+      );
+    }
     final prefs = await loadPreferences();
     final nowUtc = _clock().toUtc();
 

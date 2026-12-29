@@ -452,6 +452,7 @@ class LocalUpdateService implements UpdateService {
         final refreshOut = await _adminSessionService.executePlanStep(
           plan: maintenancePlan,
           request: planRequests[0],
+          isBackgroundAutomation: entryPoint == SafetyEntryPoint.automation,
           onLogLine: (line) => appendLog(
             line,
             phase: UpdateInstallPhase.installing,
@@ -480,6 +481,7 @@ class LocalUpdateService implements UpdateService {
           final installOut = await _adminSessionService.executePlanStep(
             plan: maintenancePlan,
             request: planRequests[1],
+            isBackgroundAutomation: entryPoint == SafetyEntryPoint.automation,
             onLogLine: (line) => appendLog(
               line,
               phase: UpdateInstallPhase.installing,
@@ -516,6 +518,7 @@ class LocalUpdateService implements UpdateService {
         final snapOut = await _adminSessionService.executePlanStep(
           plan: maintenancePlan,
           request: snapRequest,
+          isBackgroundAutomation: entryPoint == SafetyEntryPoint.automation,
           onLogLine: (line) => appendLog(
             line,
             phase: UpdateInstallPhase.installing,
@@ -934,6 +937,7 @@ class LocalUpdateService implements UpdateService {
           final res = await _adminSessionService.executePlanStep(
             plan: cleanupPlan,
             request: req,
+            isBackgroundAutomation: entryPoint == SafetyEntryPoint.automation,
             onLogLine: (line) {
               logs.add(line);
               emit(UpdateInstallPhase.installing, 'Cleaning: ${option.title}…');

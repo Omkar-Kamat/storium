@@ -471,6 +471,32 @@ class PkexecFallbackAdapter {
           <String>['snap', 'remove', name, '--revision=$rev'],
           true,
         );
+      case PrivilegedOperationId.flatpakUpdate:
+        final raw = (request.payload['packages'] as List<Object?>? ?? const [])
+            .whereType<String>()
+            .toList(growable: false);
+        final ids = UpdateCommandValidator.validateFlatpakIds(raw);
+        if (ids.isEmpty) {
+          throw const FormatException('No Flatpak IDs specified.');
+        }
+        return (
+          'pkexec',
+          <String>['flatpak', 'update', '--system', '-y', '--noninteractive', '--', ...ids],
+          true,
+        );
+      case PrivilegedOperationId.flatpakUninstallUnused:
+        return (
+          'pkexec',
+          const <String>[
+            'flatpak',
+            'uninstall',
+            '--system',
+            '--unused',
+            '-y',
+            '--noninteractive',
+          ],
+          true,
+        );
       case PrivilegedOperationId.logsPruneRotated:
         return (
           'pkexec',
