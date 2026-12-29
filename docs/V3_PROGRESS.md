@@ -58,7 +58,7 @@ Copied from [V3_ROADMAP.md](V3_ROADMAP.md). All checkboxes start unchecked and m
 
 ## Phase 5 — Intelligent file organisation (4 weeks)
 
-- [ ] Upgrade Smart Inbox and batch organisation plans.
+- [x] Upgrade Smart Inbox and batch organisation plans.
 - [ ] Unify swipe, grid and filmstrip review.
 - [ ] Implement Bulk Rename (collisions, cycles, preview, undo).
 - [ ] Implement Universal Quick Look (safe, lazy, existing formats).

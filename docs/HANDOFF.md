@@ -1048,3 +1048,19 @@ lib/
   - `flutter test -j 2 --no-pub`: all 442 tests passing.
   - `flutter build linux --debug --no-pub`: built `build/linux/x64/debug/bundle/storage_keeper` cleanly.
 - **Next:** STOP at Phase 4 exit gate for user approval (precise duplicate verification, honest accounting, explicit confirmation) before Phase 5 (Intelligent file organisation).
+
+## V3 Entry 24 — 2026-12-29 (Smart Inbox & Batch Organisation Plans)
+
+- **Status:** Upgraded the Smart Inbox (`INB-01` to `INB-11`) on `v3/develop`:
+  - **Source Consolidation & Sidecar Grouping (`INB-01`, `INB-02`, `INB-08`):** Added [`InboxSidecarGrouper`](../lib/features/file_inbox/domain/inbox_sidecar_grouper.dart) and updated [`LocalFileInboxService`](../lib/features/file_inbox/data/local_file_inbox_service.dart) and [`FileInboxItem`](../lib/features/file_inbox/domain/file_inbox_models.dart) to keep recognised sidecars and paired files (`.xmp`, `.aae`, `.thm`, `.pp3`, `.dop`, `.on1`, `.cos`, `.srt`, `.vtt`, `.ass`, `.ssa`, `.sub`, `.idx`, `.nfo`, `.lrc`, and RAW+JPEG/HEIC pairs) together with their primary item; added `FileInboxGroupBy` (`none`, `date`, `type`, `source`, `metadata`) in [`FileInboxController`](../lib/features/file_inbox/ui/file_inbox_controller.dart) and [`FileInboxPage`](../lib/features/file_inbox/ui/file_inbox_page.dart).
+  - **Local Learned Filing Suggestions & Folder Creation (`INB-03`, `INB-05`):** Enhanced [`LocalLearnedFilingPreferencesService`](../lib/core/services/learned_filing_preferences_service.dart) to learn from recent local decision history as well as saved preferences; implemented [`InboxBatchService`](../lib/features/file_inbox/domain/inbox_batch_service.dart) and [`LocalInboxBatchService`](../lib/features/file_inbox/data/local_inbox_batch_service.dart) to suggest destinations (applying `DateSubfolderMode` when matching Folder Targets) and compute exact `foldersToCreate` before execution.
+  - **Reviewable Batch Plan, Conflict Resolution & Editing (`INB-04`, `INB-09`, `INB-10`):** Added [`inbox_batch_plan_models.dart`](../lib/features/file_inbox/domain/inbox_batch_plan_models.dart) and [`InboxBatchPlanDialog`](../lib/features/file_inbox/ui/inbox_batch_plan_dialog.dart) supporting per-item editing, rejection/restoration, destination browsing, and pre-execution detection/resolution of on-disk and intra-batch collisions (with aligned sidecar renaming) plus blocking unresolved conflicts.
+  - **Folder Targets, Keyboard Filing, Multi-Select & Drag-and-Drop (`INB-06`, `INB-07`):** Added [`InboxTargetsSidebar`](../lib/features/file_inbox/ui/inbox_targets_sidebar.dart), multi-selection checkboxes/`Ctrl+A`/`Shift+Click`/`1`–`9` keyboard filing in [`FileInboxPage`](../lib/features/file_inbox/ui/file_inbox_page.dart), and `Draggable<List<FileInboxItem>>` rows in [`FileInboxRow`](../lib/features/file_inbox/ui/file_inbox_row.dart).
+  - **Shared Operation Pipeline Execution & Batch Undo (`INB-11`):** Wired [`LocalInboxBatchService`](../lib/features/file_inbox/data/local_inbox_batch_service.dart) in [`lib/main.dart`](../lib/main.dart) to execute approved move batches as single transactional `OperationPipeline` / `OperationScheduler` operations with `undoBatch` support.
+  - **Tests:** Added [`test/features/file_inbox/inbox_batch_organisation_test.dart`](../test/features/file_inbox/inbox_batch_organisation_test.dart) and [`test/features/file_inbox/inbox_v3_ui_test.dart`](../test/features/file_inbox/inbox_v3_ui_test.dart) covering `INB-01` to `INB-11`.
+  - **Updated [`docs/V3_PROGRESS.md`](V3_PROGRESS.md):** Checked off `Upgrade Smart Inbox and batch organisation plans`.
+- **Verification:**
+  - `flutter analyze --no-pub`: 0 issues.
+  - `flutter test -j 2 --no-pub`: all 447 tests passing.
+  - `flutter build linux --debug --no-pub`: built `build/linux/x64/debug/bundle/storage_keeper` cleanly.
+- **Next:** Prompt 26 (unified review).

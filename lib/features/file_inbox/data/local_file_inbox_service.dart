@@ -20,6 +20,7 @@ import '../../media_review/data/media_thumbnail_generator.dart';
 import '../../media_review/domain/media_models.dart';
 import '../domain/file_inbox_models.dart';
 import '../domain/file_inbox_service.dart';
+import '../domain/inbox_sidecar_grouper.dart';
 
 /// Pure-Dart [FileInboxService] backed by SQLite (`inbox_items` and
 /// `reviewed_markers`), [SettingsService], [SafeTrashService], and
@@ -135,7 +136,7 @@ class LocalFileInboxService implements FileInboxService {
     }
 
     return FileInboxSnapshot(
-      items: pending,
+      items: InboxSidecarGrouper.groupItems(pending),
       watchedFolders: watched,
       keptCount: keptCount,
       scannedAt: DateTime.now().toUtc(),
@@ -269,7 +270,7 @@ class LocalFileInboxService implements FileInboxService {
     }
 
     return FileInboxSnapshot(
-      items: pendingItems,
+      items: InboxSidecarGrouper.groupItems(pendingItems),
       watchedFolders: watched,
       keptCount: keptCount,
       scannedAt: now,
@@ -279,20 +280,22 @@ class LocalFileInboxService implements FileInboxService {
   @override
   Future<FileInboxUndoToken> keepInPlace(FileInboxItem item) async {
     final now = DateTime.now().toUtc();
-    await _inboxItemsRepository.markReviewed(
-      item.path,
-      reviewStatus: 'kept',
-      reviewAction: 'keep_in_place',
-      reviewedAt: now,
-    );
-    await _reviewedMarkersRepository.upsert(
-      ReviewedMarkerEntry(
-        path: item.path,
-        markerType: 'inbox',
-        decision: 'kept',
+    for (final file in item.allGroupItems) {
+      await _inboxItemsRepository.markReviewed(
+        file.path,
+        reviewStatus: 'kept',
+        reviewAction: 'keep_in_place',
         reviewedAt: now,
-      ),
-    );
+      );
+      await _reviewedMarkersRepository.upsert(
+        ReviewedMarkerEntry(
+          path: file.path,
+          markerType: 'inbox',
+          decision: 'kept',
+          reviewedAt: now,
+        ),
+      );
+    }
     return FileInboxUndoToken(kind: FileInboxUndoKind.keep, item: item);
   }
 
@@ -317,8 +320,10 @@ class LocalFileInboxService implements FileInboxService {
   Future<void> undoAction(FileInboxUndoToken token) async {
     switch (token.kind) {
       case FileInboxUndoKind.keep:
-        await _inboxItemsRepository.markPending(token.item.path);
-        await _reviewedMarkersRepository.remove(token.item.path);
+        for (final file in token.item.allGroupItems) {
+          await _inboxItemsRepository.markPending(file.path);
+          await _reviewedMarkersRepository.remove(file.path);
+        }
       case FileInboxUndoKind.trash:
         final trashEntry = token.trashEntry;
         if (trashEntry != null) {

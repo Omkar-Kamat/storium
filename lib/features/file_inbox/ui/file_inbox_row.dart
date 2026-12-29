@@ -23,6 +23,9 @@ class FileInboxRow extends StatefulWidget {
     required this.isAudioActive,
     required this.onActivateAudio,
     required this.onDeactivateAudio,
+    this.isSelected = false,
+    this.onToggleSelect,
+    this.dragItemsProvider,
     this.playerFactory = defaultSwipeMediaPlayerFactory,
     super.key,
   });
@@ -53,6 +56,16 @@ class FileInboxRow extends StatefulWidget {
 
   /// Called when the user stops the audio player.
   final VoidCallback onDeactivateAudio;
+
+  /// Whether this row is selected for batch operations (`INB-07`).
+  final bool isSelected;
+
+  /// Called when the user toggles selection on this row (`INB-07`).
+  final VoidCallback? onToggleSelect;
+
+  /// Optional provider returning the list of items to drag when this row is
+  /// dragged onto a Folder Target (`INB-07`).
+  final List<FileInboxItem> Function()? dragItemsProvider;
 
   /// Factory for creating [SwipeMediaPlayer] instances.
   final SwipeMediaPlayerFactory playerFactory;
@@ -120,7 +133,7 @@ class _FileInboxRowState extends State<FileInboxRow> {
     final colorScheme = theme.colorScheme;
     final item = widget.item;
 
-    return AppContextMenuRegion(
+    final rowContent = AppContextMenuRegion(
       itemsBuilder: () => <AppContextMenuItem>[
         AppContextMenuItem(
           label: 'Keep here',
@@ -152,14 +165,27 @@ class _FileInboxRowState extends State<FileInboxRow> {
             vertical: AppSpacing.sm,
           ),
           decoration: BoxDecoration(
-            color: _hovered
-                ? colorScheme.secondaryContainer.withValues(alpha: 0.45)
-                : colorScheme.surface,
+            color: widget.isSelected
+                ? colorScheme.primaryContainer.withValues(alpha: 0.38)
+                : (_hovered
+                      ? colorScheme.secondaryContainer.withValues(alpha: 0.45)
+                      : colorScheme.surface),
             borderRadius: BorderRadius.circular(AppSpacing.controlRadius),
-            border: Border.all(color: colorScheme.outlineVariant),
+            border: Border.all(
+              color: widget.isSelected
+                  ? colorScheme.primary
+                  : colorScheme.outlineVariant,
+            ),
           ),
           child: Row(
             children: [
+              if (widget.onToggleSelect != null) ...[
+                Checkbox(
+                  value: widget.isSelected,
+                  onChanged: (_) => widget.onToggleSelect!(),
+                ),
+                const SizedBox(width: AppSpacing.xs),
+              ],
               _PreviewBox(
                 bytes: _previewBytes,
                 fallbackIcon: _iconForKind(item.kind),
@@ -171,13 +197,41 @@ class _FileInboxRowState extends State<FileInboxRow> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(
-                      item.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            item.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        if (item.associatedItems.isNotEmpty) ...[
+                          const SizedBox(width: AppSpacing.xs),
+                          Tooltip(
+                            message: item.associatedItems
+                                .map((e) => e.name)
+                                .join(', '),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 1,
+                              ),
+                              decoration: BoxDecoration(
+                                color: colorScheme.secondaryContainer,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Text(
+                                '+${item.associatedItems.length} paired',
+                                style: theme.textTheme.labelSmall,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                     const SizedBox(height: 2),
                     Row(
@@ -224,7 +278,7 @@ class _FileInboxRowState extends State<FileInboxRow> {
               SizedBox(
                 width: 78,
                 child: Text(
-                  ByteFormatter.format(item.sizeBytes),
+                  ByteFormatter.format(item.totalGroupBytes),
                   textAlign: TextAlign.right,
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: colorScheme.onSurfaceVariant,
@@ -253,6 +307,49 @@ class _FileInboxRowState extends State<FileInboxRow> {
           ),
         ),
       ),
+    );
+
+    if (widget.dragItemsProvider == null) {
+      return rowContent;
+    }
+
+    final dragItems = widget.dragItemsProvider!();
+    return Draggable<List<FileInboxItem>>(
+      data: dragItems,
+      feedback: Material(
+        elevation: 6,
+        borderRadius: BorderRadius.circular(AppSpacing.controlRadius),
+        child: Container(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.md,
+            vertical: AppSpacing.sm,
+          ),
+          decoration: BoxDecoration(
+            color: colorScheme.primaryContainer,
+            borderRadius: BorderRadius.circular(AppSpacing.controlRadius),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.drive_file_move_outlined,
+                size: 18,
+                color: colorScheme.onPrimaryContainer,
+              ),
+              const SizedBox(width: AppSpacing.xs),
+              Text(
+                dragItems.length == 1
+                    ? item.name
+                    : '${dragItems.length} files',
+                style: theme.textTheme.labelLarge?.copyWith(
+                  color: colorScheme.onPrimaryContainer,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      child: rowContent,
     );
   }
 }

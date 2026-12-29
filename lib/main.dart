@@ -62,6 +62,7 @@ import 'package:storage_keeper/features/external_drives/data/linux_external_driv
 import 'package:storage_keeper/features/external_drives/ui/external_drives_controller.dart';
 import 'package:storage_keeper/features/fast_navigation/data/local_fast_navigation_service.dart';
 import 'package:storage_keeper/features/file_inbox/data/local_file_inbox_service.dart';
+import 'package:storage_keeper/features/file_inbox/data/local_inbox_batch_service.dart';
 import 'package:storage_keeper/features/file_inbox/data/local_inbox_swipe_review_service.dart';
 import 'package:storage_keeper/features/file_inbox/ui/file_inbox_controller.dart';
 import 'package:storage_keeper/features/media_review/data/local_downloads_inbox_service.dart';
@@ -543,9 +544,21 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
     settingsBundleService: settingsBundleService,
     adminSessionService: adminSessionService,
   );
+  final inboxBatchService = LocalInboxBatchService(
+    fileInboxService: fileInboxService,
+    favouriteFoldersRepository: favouriteFoldersRepository,
+    inboxItemsRepository: inboxItemsRepository,
+    reviewedMarkersRepository: reviewedMarkersRepository,
+    operationPipeline: operationPipeline,
+    operationScheduler: operationScheduler,
+    settingsService: settingsService,
+    protectedLocationsRepository: protectedLocationsRepository,
+    learnedFilingPreferencesService: learnedFilingPreferencesService,
+  );
   final fileInboxController = FileInboxController(
     service: fileInboxService,
     externalDrivesController: externalDrivesController,
+    batchService: inboxBatchService,
   );
   final autoCareService = LocalAutoCareService(
     autoCareSettingsRepository: autoCareSettingsRepository,

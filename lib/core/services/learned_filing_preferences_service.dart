@@ -200,10 +200,6 @@ class LocalLearnedFilingPreferencesService
     FilingItemMetadata item,
   ) async {
     final prefs = await preferencesRepository.getAll();
-    if (prefs.isEmpty) {
-      return null;
-    }
-
     final sourceFolder = _parentDir(item.filePath);
     final record = _buildRecord(
       item,
@@ -239,21 +235,128 @@ class LocalLearnedFilingPreferencesService
       }
     }
 
-    if (best == null) {
-      return null;
+    if (best != null) {
+      final destLabel = _basename(_normalizeDirPath(best.destinationPath));
+      final displayPattern = formatPatternDisplay(
+        best.patternType,
+        best.pattern,
+      );
+      return FilingDestinationSuggestion(
+        preference: best,
+        destinationPath: best.destinationPath,
+        destinationLabel: destLabel,
+        reasonLabel: 'Based on your preference for $displayPattern',
+      );
     }
 
-    final destLabel = _basename(_normalizeDirPath(best.destinationPath));
-    final displayPattern = formatPatternDisplay(
-      best.patternType,
-      best.pattern,
+    return _suggestFromRecentHistory(
+      item: item,
+      record: record,
+      sourceFolder: sourceFolder,
     );
-    return FilingDestinationSuggestion(
-      preference: best,
-      destinationPath: best.destinationPath,
-      destinationLabel: destLabel,
-      reasonLabel: 'Based on your preference for $displayPattern',
-    );
+  }
+
+  Future<FilingDestinationSuggestion?> _suggestFromRecentHistory({
+    required FilingItemMetadata item,
+    required FilingDecisionRecord record,
+    required String sourceFolder,
+  }) async {
+    final history = await _loadHistory();
+    if (history.length < 2) {
+      return null;
+    }
+    final dismissed = await _loadDismissedOfferKeys();
+    final candidates = <_PatternCandidate>[];
+
+    if (record.namePattern != null && record.namePattern!.isNotEmpty) {
+      candidates.add(
+        _PatternCandidate(
+          patternType: FilingPatternType.keyword.storageValue,
+          pattern: record.namePattern!,
+          matcher: (h) => h.namePattern == record.namePattern,
+        ),
+      );
+    }
+    if (record.extension.isNotEmpty) {
+      candidates.add(
+        _PatternCandidate(
+          patternType: FilingPatternType.extension.storageValue,
+          pattern: record.extension,
+          matcher: (h) => h.extension == record.extension,
+        ),
+      );
+    }
+    if (record.fileType.isNotEmpty && record.fileType != 'other') {
+      candidates.add(
+        _PatternCandidate(
+          patternType: FilingPatternType.fileType.storageValue,
+          pattern: record.fileType,
+          matcher: (h) => h.fileType == record.fileType,
+        ),
+      );
+    }
+
+    for (final candidate in candidates) {
+      final matching = history.where(candidate.matcher).toList(growable: false);
+      if (matching.length < 2) {
+        continue;
+      }
+      final countsByDest = <String, int>{};
+      DateTime? latestAt;
+      for (final h in matching) {
+        final dest = _normalizeDirPath(h.destinationPath);
+        if (dest.isEmpty || dest == sourceFolder) {
+          continue;
+        }
+        countsByDest[dest] = (countsByDest[dest] ?? 0) + 1;
+        if (latestAt == null || h.recordedAt.isAfter(latestAt)) {
+          latestAt = h.recordedAt;
+        }
+      }
+      if (countsByDest.isEmpty) {
+        continue;
+      }
+      String? topDest;
+      var topCount = 0;
+      for (final entry in countsByDest.entries) {
+        if (entry.value > topCount) {
+          topDest = entry.key;
+          topCount = entry.value;
+        }
+      }
+      if (topDest == null || topCount < 2) {
+        continue;
+      }
+      final ratio = topCount / matching.length;
+      if (ratio < 0.70) {
+        continue;
+      }
+      final offerKey =
+          '${candidate.patternType}:${candidate.pattern}:$topDest';
+      if (dismissed.contains(offerKey)) {
+        continue;
+      }
+      final now = latestAt ?? _clock().toUtc();
+      final displayPattern = formatPatternDisplay(
+        candidate.patternType,
+        candidate.pattern,
+      );
+      return FilingDestinationSuggestion(
+        preference: FilingPreferenceEntry(
+          pattern: candidate.pattern,
+          patternType: candidate.patternType,
+          destinationPath: topDest,
+          usageCount: topCount,
+          lastUsedAt: now,
+          createdAt: now,
+        ),
+        destinationPath: topDest,
+        destinationLabel: _basename(topDest),
+        reasonLabel:
+            'Learned from $topCount recent moves for $displayPattern',
+      );
+    }
+    return null;
   }
 
   @override

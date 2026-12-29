@@ -1,17 +1,23 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/database/models/favourite_folder_entry.dart';
+import '../../../core/services/learned_filing_preferences_models.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/utils/byte_formatter.dart';
 import '../../../core/widgets/widgets.dart';
 import '../../media_review/ui/swipe_media_player.dart';
 import '../domain/file_inbox_models.dart';
+import '../domain/inbox_batch_plan_models.dart';
 import '../domain/inbox_swipe_review_models.dart';
 import '../domain/inbox_swipe_review_service.dart';
 import 'file_inbox_controller.dart';
 import 'file_inbox_folders_dialog.dart';
 import 'file_inbox_row.dart';
+import 'inbox_batch_plan_dialog.dart';
 import 'inbox_swipe_review_controller.dart';
 import 'inbox_swipe_review_page.dart';
+import 'inbox_targets_sidebar.dart';
 
 /// Unified V2 File Inbox screen replacing separate media libraries and the
 /// Downloads inbox.
@@ -39,7 +45,10 @@ class FileInboxPage extends StatefulWidget {
 
 class _FileInboxPageState extends State<FileInboxPage> {
   final TextEditingController _searchController = TextEditingController();
+  final FocusNode _searchFocusNode = FocusNode();
+  final FocusNode _pageFocusNode = FocusNode();
   InboxSwipeSessionState? _savedSession;
+  bool _showTargetsSidebar = true;
 
   @override
   void initState() {
@@ -98,7 +107,105 @@ class _FileInboxPageState extends State<FileInboxPage> {
   @override
   void dispose() {
     _searchController.dispose();
+    _searchFocusNode.dispose();
+    _pageFocusNode.dispose();
     super.dispose();
+  }
+
+  Future<void> _openBatchPlan({
+    List<FileInboxItem>? items,
+    FavouriteFolderEntry? forcedTarget,
+  }) async {
+    final ctrl = widget.controller;
+    final plan = await ctrl.buildBatchPlan(
+      items: items,
+      forcedTarget: forcedTarget,
+    );
+    if (!mounted || plan == null) {
+      return;
+    }
+    final approved = await showDialog<InboxBatchPlan>(
+      context: context,
+      builder: (_) => InboxBatchPlanDialog(
+        initialPlan: plan,
+        controller: ctrl,
+      ),
+    );
+    if (!mounted || approved == null) {
+      return;
+    }
+    final result = await ctrl.executeBatchPlan(approved);
+    if (!mounted || result == null) {
+      return;
+    }
+    final parts = <String>[];
+    if (result.movedCount > 0) {
+      parts.add('${result.movedCount} moved');
+    }
+    if (result.keptCount > 0) {
+      parts.add('${result.keptCount} kept');
+    }
+    if (result.trashedCount > 0) {
+      parts.add('${result.trashedCount} moved to Recovery');
+    }
+    final summary = parts.isEmpty ? 'Batch plan applied.' : parts.join(', ');
+    showAppToast(
+      context: context,
+      message: summary,
+      onUndo: result.supportsBatchUndo ? ctrl.undoLastBatch : null,
+    );
+  }
+
+  Future<void> _handleTargetAction(
+    FavouriteFolderEntry target,
+    List<FileInboxItem> droppedItems,
+  ) async {
+    final ctrl = widget.controller;
+    final items = droppedItems.isNotEmpty ? droppedItems : ctrl.selectedItems;
+    if (items.isEmpty) {
+      return;
+    }
+    await _openBatchPlan(items: items, forcedTarget: target);
+  }
+
+  KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent || _searchFocusNode.hasFocus) {
+      return KeyEventResult.ignored;
+    }
+    final ctrl = widget.controller;
+    final key = event.logicalKey;
+
+    if (HardwareKeyboard.instance.isControlPressed &&
+        key == LogicalKeyboardKey.keyA) {
+      ctrl.selectAllVisible();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.escape && ctrl.selectedPaths.isNotEmpty) {
+      ctrl.clearSelection();
+      return KeyEventResult.handled;
+    }
+
+    if (ctrl.batchService != null && ctrl.selectedItems.isNotEmpty) {
+      final numberIndex = _numberKeyIndex(key);
+      if (numberIndex != null && numberIndex < ctrl.folderTargets.length) {
+        _handleTargetAction(ctrl.folderTargets[numberIndex], ctrl.selectedItems);
+        return KeyEventResult.handled;
+      }
+    }
+    return KeyEventResult.ignored;
+  }
+
+  int? _numberKeyIndex(LogicalKeyboardKey key) {
+    if (key == LogicalKeyboardKey.digit1) return 0;
+    if (key == LogicalKeyboardKey.digit2) return 1;
+    if (key == LogicalKeyboardKey.digit3) return 2;
+    if (key == LogicalKeyboardKey.digit4) return 3;
+    if (key == LogicalKeyboardKey.digit5) return 4;
+    if (key == LogicalKeyboardKey.digit6) return 5;
+    if (key == LogicalKeyboardKey.digit7) return 6;
+    if (key == LogicalKeyboardKey.digit8) return 7;
+    if (key == LogicalKeyboardKey.digit9) return 8;
+    return null;
   }
 
   Future<void> _openFoldersDialog() async {
@@ -162,37 +269,81 @@ class _FileInboxPageState extends State<FileInboxPage> {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
 
-    return AnimatedBuilder(
-      animation: widget.controller,
-      builder: (context, _) {
-        final ctrl = widget.controller;
-        final counts = ctrl.filterCounts;
-        final items = ctrl.visibleItems;
+    return Focus(
+      focusNode: _pageFocusNode,
+      onKeyEvent: _handleKeyEvent,
+      child: AnimatedBuilder(
+        animation: widget.controller,
+        builder: (context, _) {
+          final ctrl = widget.controller;
+          final counts = ctrl.filterCounts;
+          final items = ctrl.visibleItems;
+          final hasBatchService = ctrl.batchService != null;
 
-        return Padding(
-          padding: const EdgeInsets.all(AppSpacing.lg),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _buildHeader(context, ctrl, theme, colorScheme),
-              if (ctrl.errorMessage != null) ...[
-                const SizedBox(height: AppSpacing.sm),
-                _ErrorBanner(message: ctrl.errorMessage!),
+          return Padding(
+            padding: const EdgeInsets.all(AppSpacing.lg),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _buildHeader(context, ctrl, theme, colorScheme),
+                if (ctrl.errorMessage != null) ...[
+                  const SizedBox(height: AppSpacing.sm),
+                  _ErrorBanner(message: ctrl.errorMessage!),
+                ],
+                if (ctrl.pendingPreferenceOffer != null) ...[
+                  const SizedBox(height: AppSpacing.sm),
+                  _PreferenceOfferBanner(
+                    offer: ctrl.pendingPreferenceOffer!,
+                    onAccept: () =>
+                        ctrl.acceptPreferenceOffer(ctrl.pendingPreferenceOffer!),
+                    onDismiss: () => ctrl.dismissPreferenceOffer(
+                      ctrl.pendingPreferenceOffer!,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: AppSpacing.md),
+                _buildFilterAndSortBar(context, ctrl, counts, theme),
+                if (hasBatchService && ctrl.selectedPaths.isNotEmpty) ...[
+                  const SizedBox(height: AppSpacing.sm),
+                  _SelectionActionBar(
+                    selectedCount: ctrl.selectedPaths.length,
+                    isBusy: ctrl.isExecutingBatch,
+                    onPlanSelected: () => _openBatchPlan(items: ctrl.selectedItems),
+                    onSelectAll: ctrl.selectAllVisible,
+                    onClearSelection: ctrl.clearSelection,
+                  ),
+                ],
+                if (ctrl.isScanning || ctrl.isExecutingBatch) ...[
+                  const SizedBox(height: AppSpacing.sm),
+                  const LinearProgressIndicator(minHeight: 2),
+                ],
+                const SizedBox(height: AppSpacing.md),
+                Expanded(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (hasBatchService && _showTargetsSidebar) ...[
+                        InboxTargetsSidebar(
+                          targets: ctrl.folderTargets,
+                          selectedCount: ctrl.selectedPaths.length,
+                          isBusy: ctrl.isExecutingBatch,
+                          onFileItems: _handleTargetAction,
+                          onAddFolder: ctrl.pickAndAddFolderTarget,
+                          onRemoveTarget: ctrl.removeFolderTarget,
+                        ),
+                        const SizedBox(width: AppSpacing.md),
+                      ],
+                      Expanded(
+                        child: _buildBody(context, ctrl, items),
+                      ),
+                    ],
+                  ),
+                ),
               ],
-              const SizedBox(height: AppSpacing.md),
-              _buildFilterAndSortBar(context, ctrl, counts, theme),
-              if (ctrl.isScanning) ...[
-                const SizedBox(height: AppSpacing.sm),
-                const LinearProgressIndicator(minHeight: 2),
-              ],
-              const SizedBox(height: AppSpacing.md),
-              Expanded(
-                child: _buildBody(context, ctrl, items),
-              ),
-            ],
-          ),
-        );
-      },
+            ),
+          );
+        },
+      ),
     );
   }
 
@@ -229,6 +380,31 @@ class _FileInboxPageState extends State<FileInboxPage> {
           spacing: AppSpacing.sm,
           runSpacing: AppSpacing.xs,
           children: [
+            if (ctrl.batchService != null) ...[
+              FilledButton.tonalIcon(
+                onPressed: ctrl.visibleItems.isEmpty || ctrl.isExecutingBatch
+                    ? null
+                    : _openBatchPlan,
+                icon: const Icon(Icons.auto_fix_high_rounded, size: 18),
+                label: Text(
+                  ctrl.selectedPaths.isNotEmpty
+                      ? 'Plan batch (${ctrl.selectedPaths.length})'
+                      : 'Plan batch',
+                ),
+              ),
+              IconButton(
+                tooltip: _showTargetsSidebar
+                    ? 'Hide Folder Targets'
+                    : 'Show Folder Targets',
+                onPressed: () =>
+                    setState(() => _showTargetsSidebar = !_showTargetsSidebar),
+                icon: Icon(
+                  _showTargetsSidebar
+                      ? Icons.view_sidebar_rounded
+                      : Icons.view_sidebar_outlined,
+                ),
+              ),
+            ],
             if (widget.swipeReviewService != null &&
                 (_savedSession != null || ctrl.allItems.isNotEmpty)) ...[
               if (_savedSession != null)
@@ -300,6 +476,7 @@ class _FileInboxPageState extends State<FileInboxPage> {
           width: 220,
           child: TextField(
             controller: _searchController,
+            focusNode: _searchFocusNode,
             onChanged: ctrl.setSearchQuery,
             decoration: InputDecoration(
               hintText: 'Search name or folder',
@@ -344,6 +521,34 @@ class _FileInboxPageState extends State<FileInboxPage> {
                     (sort) => DropdownMenuItem<FileInboxSort>(
                       value: sort,
                       child: Text('Sort: ${sort.label}'),
+                    ),
+                  )
+                  .toList(growable: false),
+            ),
+          ),
+        ),
+        DropdownButtonHideUnderline(
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.compact),
+            decoration: BoxDecoration(
+              border: Border.all(
+                color: theme.colorScheme.outlineVariant,
+              ),
+              borderRadius: BorderRadius.circular(AppSpacing.controlRadius),
+            ),
+            child: DropdownButton<FileInboxGroupBy>(
+              value: ctrl.groupBy,
+              isDense: true,
+              onChanged: (value) {
+                if (value != null) {
+                  ctrl.setGroupBy(value);
+                }
+              },
+              items: FileInboxGroupBy.values
+                  .map(
+                    (group) => DropdownMenuItem<FileInboxGroupBy>(
+                      value: group,
+                      child: Text('Group: ${group.label}'),
                     ),
                   )
                   .toList(growable: false),
@@ -411,25 +616,227 @@ class _FileInboxPageState extends State<FileInboxPage> {
       );
     }
 
-    return ListView.separated(
-      itemCount: items.length,
-      separatorBuilder: (_, _) => const SizedBox(height: AppSpacing.xs),
-      itemBuilder: (context, index) {
-        final item = items[index];
-        return FileInboxRow(
-          key: ValueKey<String>(item.path),
-          item: item,
-          loadPreviewBytes: ctrl.loadPreviewBytes,
-          cachedPreviewBytes: ctrl.cachedPreviewFor(item.path),
-          onKeepInPlace: () => _handleKeepInPlace(item),
-          onMoveToRecovery: () => _handleMoveToRecovery(item),
-          onOpenInFolder: () => ctrl.openInFolder(item),
-          isAudioActive: ctrl.activeAudioPath == item.path,
-          onActivateAudio: () => ctrl.setActiveAudioPath(item.path),
-          onDeactivateAudio: () => ctrl.setActiveAudioPath(null),
-          playerFactory: widget.playerFactory,
+    final hasBatchService = ctrl.batchService != null;
+
+    if (ctrl.groupBy == FileInboxGroupBy.none) {
+      return ListView.separated(
+        itemCount: items.length,
+        separatorBuilder: (_, _) => const SizedBox(height: AppSpacing.xs),
+        itemBuilder: (context, index) =>
+            _buildRow(ctrl, items[index], hasBatchService),
+      );
+    }
+
+    final groups = ctrl.groupedItems;
+    return ListView.builder(
+      itemCount: groups.length,
+      itemBuilder: (context, groupIdx) {
+        final group = groups[groupIdx];
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _GroupHeader(
+              group: group,
+              onSelectGroup: hasBatchService
+                  ? () => ctrl.selectGroup(group)
+                  : null,
+              onPlanGroup: hasBatchService
+                  ? () => _openBatchPlan(items: group.items)
+                  : null,
+            ),
+            const SizedBox(height: AppSpacing.xs),
+            for (final item in group.items) ...[
+              _buildRow(ctrl, item, hasBatchService),
+              const SizedBox(height: AppSpacing.xs),
+            ],
+            const SizedBox(height: AppSpacing.sm),
+          ],
         );
       },
+    );
+  }
+
+  Widget _buildRow(
+    FileInboxController ctrl,
+    FileInboxItem item,
+    bool hasBatchService,
+  ) {
+    return FileInboxRow(
+      key: ValueKey<String>(item.path),
+      item: item,
+      loadPreviewBytes: ctrl.loadPreviewBytes,
+      cachedPreviewBytes: ctrl.cachedPreviewFor(item.path),
+      onKeepInPlace: () => _handleKeepInPlace(item),
+      onMoveToRecovery: () => _handleMoveToRecovery(item),
+      onOpenInFolder: () => ctrl.openInFolder(item),
+      isAudioActive: ctrl.activeAudioPath == item.path,
+      onActivateAudio: () => ctrl.setActiveAudioPath(item.path),
+      onDeactivateAudio: () => ctrl.setActiveAudioPath(null),
+      isSelected: ctrl.isSelected(item.path),
+      onToggleSelect: hasBatchService
+          ? () => ctrl.toggleSelection(
+              item.path,
+              range: HardwareKeyboard.instance.isShiftPressed,
+            )
+          : null,
+      dragItemsProvider: hasBatchService
+          ? () => ctrl.isSelected(item.path) && ctrl.selectedItems.isNotEmpty
+                ? ctrl.selectedItems
+                : <FileInboxItem>[item]
+          : null,
+      playerFactory: widget.playerFactory,
+    );
+  }
+}
+
+class _GroupHeader extends StatelessWidget {
+  const _GroupHeader({
+    required this.group,
+    this.onSelectGroup,
+    this.onPlanGroup,
+  });
+
+  final FileInboxGroup group;
+  final VoidCallback? onSelectGroup;
+  final VoidCallback? onPlanGroup;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.compact,
+        vertical: AppSpacing.xs,
+      ),
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.55),
+        borderRadius: BorderRadius.circular(AppSpacing.controlRadius),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              '${group.label} · ${group.items.length} '
+              '(${ByteFormatter.format(group.totalBytes)})',
+              style: theme.textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          if (onSelectGroup != null)
+            TextButton(
+              onPressed: onSelectGroup,
+              child: const Text('Select group'),
+            ),
+          if (onPlanGroup != null)
+            TextButton(
+              onPressed: onPlanGroup,
+              child: const Text('Plan group'),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SelectionActionBar extends StatelessWidget {
+  const _SelectionActionBar({
+    required this.selectedCount,
+    required this.isBusy,
+    required this.onPlanSelected,
+    required this.onSelectAll,
+    required this.onClearSelection,
+  });
+
+  final int selectedCount;
+  final bool isBusy;
+  final VoidCallback onPlanSelected;
+  final VoidCallback onSelectAll;
+  final VoidCallback onClearSelection;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.md,
+        vertical: AppSpacing.xs,
+      ),
+      decoration: BoxDecoration(
+        color: colorScheme.primaryContainer.withValues(alpha: 0.45),
+        borderRadius: BorderRadius.circular(AppSpacing.controlRadius),
+        border: Border.all(color: colorScheme.primary.withValues(alpha: 0.4)),
+      ),
+      child: Row(
+        children: [
+          Text(
+            '$selectedCount selected · Press 1–9 or drag to a Folder Target',
+            style: theme.textTheme.bodySmall?.copyWith(
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const Spacer(),
+          TextButton(
+            onPressed: isBusy ? null : onSelectAll,
+            child: const Text('Select all'),
+          ),
+          TextButton(
+            onPressed: isBusy ? null : onClearSelection,
+            child: const Text('Clear'),
+          ),
+          const SizedBox(width: AppSpacing.xs),
+          FilledButton.icon(
+            onPressed: isBusy ? null : onPlanSelected,
+            icon: const Icon(Icons.playlist_add_check_rounded, size: 16),
+            label: const Text('Plan selected'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PreferenceOfferBanner extends StatelessWidget {
+  const _PreferenceOfferBanner({
+    required this.offer,
+    required this.onAccept,
+    required this.onDismiss,
+  });
+
+  final FilingPreferenceOffer offer;
+  final VoidCallback onAccept;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.md,
+        vertical: AppSpacing.sm,
+      ),
+      decoration: BoxDecoration(
+        color: colorScheme.secondaryContainer.withValues(alpha: 0.55),
+        borderRadius: BorderRadius.circular(AppSpacing.controlRadius),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.lightbulb_outline_rounded, color: colorScheme.primary),
+          const SizedBox(width: AppSpacing.sm),
+          Expanded(
+            child: Text(
+              '${offer.promptText} (${offer.destinationLabel})',
+              style: theme.textTheme.bodySmall,
+            ),
+          ),
+          TextButton(onPressed: onDismiss, child: const Text('Not now')),
+          const SizedBox(width: AppSpacing.xs),
+          FilledButton.tonal(onPressed: onAccept, child: const Text('Remember')),
+        ],
+      ),
     );
   }
 }
