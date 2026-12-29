@@ -35,6 +35,9 @@ class _FakeExplorerService implements StorageExplorerService {
     String? rootPath,
     String? folderPath,
     StorageCategory? categoryFilter,
+    ExplorerSizeFilter sizeFilter = ExplorerSizeFilter.any,
+    ExplorerAgeFilter ageFilter = ExplorerAgeFilter.any,
+    String? locationFilter,
     String searchQuery = '',
     ExplorerSortField sortField = ExplorerSortField.size,
     ExplorerSortDirection sortDirection = ExplorerSortDirection.descending,
@@ -56,6 +59,13 @@ class _FakeExplorerService implements StorageExplorerService {
       entries: [],
     );
   }
+
+  @override
+  Future<List<ExplorerEntry>> collectFilesForReview(
+    ExplorerEntry entry, {
+    int limit = 200,
+  }) async =>
+      entry.isFolder ? const <ExplorerEntry>[] : <ExplorerEntry>[entry];
 
   @override
   Future<ExplorerPreviewData> loadPreview(ExplorerEntry entry) async =>

@@ -22,6 +22,7 @@ import 'package:storage_keeper/features/activity/ui/activity_page.dart';
 import 'package:storage_keeper/features/auto_care/ui/auto_care_controller.dart';
 import 'package:storage_keeper/features/automation/ui/automation_controller.dart';
 import 'package:storage_keeper/features/dashboard/domain/recommendation_models.dart';
+import 'package:storage_keeper/features/dashboard/domain/storage_category.dart';
 import 'package:storage_keeper/features/dashboard/ui/dashboard_controller.dart';
 import 'package:storage_keeper/features/dashboard/ui/home_controller.dart';
 import 'package:storage_keeper/features/dashboard/ui/home_page.dart';
@@ -33,6 +34,7 @@ import 'package:storage_keeper/features/fast_navigation/data/local_fast_navigati
 import 'package:storage_keeper/features/fast_navigation/domain/fast_navigation_models.dart';
 import 'package:storage_keeper/features/fast_navigation/domain/fast_navigation_service.dart';
 import 'package:storage_keeper/features/fast_navigation/ui/command_palette_dialog.dart';
+import 'package:storage_keeper/features/file_inbox/domain/file_inbox_models.dart';
 import 'package:storage_keeper/features/file_inbox/domain/inbox_swipe_review_service.dart';
 import 'package:storage_keeper/features/file_inbox/ui/file_inbox_controller.dart';
 import 'package:storage_keeper/features/file_inbox/ui/file_inbox_page.dart';
@@ -44,6 +46,7 @@ import 'package:storage_keeper/features/places/ui/places_page.dart';
 import 'package:storage_keeper/features/settings/ui/settings_controller.dart';
 import 'package:storage_keeper/features/settings/ui/settings_page.dart';
 import 'package:storage_keeper/features/storage/domain/smart_cleanup_models.dart';
+import 'package:storage_keeper/features/storage/domain/storage_explorer_models.dart';
 import 'package:storage_keeper/features/storage/ui/recovery_controller.dart';
 import 'package:storage_keeper/features/storage/ui/smart_cleanup_controller.dart';
 import 'package:storage_keeper/features/storage/ui/storage_explorer_controller.dart';
@@ -448,6 +451,21 @@ class _AppShellState extends State<AppShell> {
                   widget.fileInboxController?.addWatchedFolder(drive.mountPath),
                 );
               },
+              onSendToSwipeReview: widget.inboxSwipeReviewService == null
+                  ? null
+                  : _openSwipeReviewFromExplorer,
+              onSendToFileInbox: widget.fileInboxController == null
+                  ? null
+                  : (entry) {
+                      final folderPath =
+                          entry.isFolder ? entry.path : entry.parentPath;
+                      _selectV2Destination(V2Destination.organise);
+                      unawaited(
+                        widget.fileInboxController?.addWatchedFolder(
+                          folderPath,
+                        ),
+                      );
+                    },
               showHibernation:
                   widget.developerController?.scanFolders.isNotEmpty ?? false,
               onManageDevFolders: () =>
@@ -1054,6 +1072,52 @@ class _AppShellState extends State<AppShell> {
         ),
       ),
     );
+  }
+
+  Future<void> _openSwipeReviewFromExplorer(List<ExplorerEntry> entries) async {
+    final swipeService = widget.inboxSwipeReviewService;
+    if (swipeService == null || !mounted) {
+      return;
+    }
+    final now = DateTime.now().toUtc();
+    final items = entries
+        .where((e) => !e.isFolder)
+        .map(
+          (e) => FileInboxItem(
+            path: e.path,
+            name: e.name,
+            folder: e.parentPath,
+            sourceFolderLabel: e.parentPath.split('/').last,
+            kind: switch (e.category) {
+              StorageCategory.images => FileInboxKind.photo,
+              StorageCategory.videos => FileInboxKind.video,
+              StorageCategory.audio => FileInboxKind.audio,
+              StorageCategory.documents => FileInboxKind.document,
+              StorageCategory.archives => FileInboxKind.archive,
+              _ => FileInboxKind.other,
+            },
+            sizeBytes: e.sizeBytes,
+            modifiedAt: e.modifiedAt,
+            detectedAt: now,
+          ),
+        )
+        .toList(growable: false);
+    if (items.isEmpty) {
+      return;
+    }
+    final reviewController = InboxSwipeReviewController(
+      service: swipeService,
+      availableItems: items,
+    );
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => InboxSwipeReviewPage(controller: reviewController),
+      ),
+    );
+    reviewController.dispose();
+    if (mounted) {
+      await widget.storageExplorerController?.load(forceReloadIndex: true);
+    }
   }
 
   SmartCleanupGroup? _parseSmartCleanupGroup(String? name) {

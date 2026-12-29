@@ -284,7 +284,10 @@ class SqliteUnifiedIndexRepository implements UnifiedIndexRepository {
       category: query.category,
       entryKind: query.entryKind,
       minLogicalSizeBytes: query.minLogicalSizeBytes,
+      maxLogicalSizeBytes: query.maxLogicalSizeBytes,
+      minModifiedAt: query.minModifiedAt,
       maxModifiedAt: query.maxModifiedAt,
+      pathPrefix: query.pathPrefix,
       nameContains: query.nameContains,
       freshnessState: query.freshnessState,
       sortBy: query.sortBy,
@@ -303,7 +306,10 @@ class SqliteUnifiedIndexRepository implements UnifiedIndexRepository {
     String? category,
     IndexEntryKind? entryKind,
     int? minLogicalSizeBytes,
+    int? maxLogicalSizeBytes,
+    int? minModifiedAt,
     int? maxModifiedAt,
+    String? pathPrefix,
     String? nameContains,
     IndexFreshnessState? freshnessState,
     IndexKeysetCursor? after,
@@ -340,9 +346,28 @@ class SqliteUnifiedIndexRepository implements UnifiedIndexRepository {
       conditions.add('e.logical_size_bytes >= ?');
       args.add(minLogicalSizeBytes);
     }
+    if (maxLogicalSizeBytes != null) {
+      conditions.add('e.logical_size_bytes <= ?');
+      args.add(maxLogicalSizeBytes);
+    }
+    if (minModifiedAt != null) {
+      conditions.add('e.modified_at >= ?');
+      args.add(minModifiedAt);
+    }
     if (maxModifiedAt != null) {
       conditions.add('e.modified_at <= ?');
       args.add(maxModifiedAt);
+    }
+    if (pathPrefix != null && pathPrefix.trim().isNotEmpty) {
+      final normalized = pathPrefix.trim();
+      if (normalized == '/') {
+        conditions.add("e.path LIKE '/%'");
+      } else {
+        final escaped = _escapeLikePattern(normalized);
+        conditions.add("(e.path = ? OR e.path LIKE ? ESCAPE '\\')");
+        args.add(normalized);
+        args.add('$escaped/%');
+      }
     }
     if (nameContains != null && nameContains.trim().isNotEmpty) {
       final escaped = _escapeLikePattern(nameContains.trim());

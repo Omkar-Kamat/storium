@@ -69,6 +69,9 @@ class _FakeStorageExplorerService implements StorageExplorerService {
     String? rootPath,
     String? folderPath,
     StorageCategory? categoryFilter,
+    ExplorerSizeFilter sizeFilter = ExplorerSizeFilter.any,
+    ExplorerAgeFilter ageFilter = ExplorerAgeFilter.any,
+    String? locationFilter,
     String searchQuery = '',
     ExplorerSortField sortField = ExplorerSortField.size,
     ExplorerSortDirection sortDirection = ExplorerSortDirection.descending,
@@ -95,6 +98,14 @@ class _FakeStorageExplorerService implements StorageExplorerService {
     final filtered = source
         .where((e) => !trashedPaths.contains(e.path))
         .where((e) => categoryFilter == null || e.category == categoryFilter)
+        .where((e) => sizeFilter.matches(e.sizeBytes))
+        .where((e) => ageFilter.matches(e.modifiedAt))
+        .where(
+          (e) =>
+              locationFilter == null ||
+              e.path == locationFilter ||
+              e.path.startsWith('$locationFilter/'),
+        )
         .where(
           (e) =>
               searchQuery.trim().isEmpty ||
@@ -159,6 +170,32 @@ class _FakeStorageExplorerService implements StorageExplorerService {
       totalFileCount: filtered.length,
       isSearchActive: searchQuery.trim().isNotEmpty,
     );
+  }
+
+  @override
+  Future<List<ExplorerEntry>> collectFilesForReview(
+    ExplorerEntry entry, {
+    int limit = 200,
+  }) async {
+    if (!entry.isFolder) {
+      return <ExplorerEntry>[entry];
+    }
+    if (entry.path == '/home/user/Documents') {
+      return <ExplorerEntry>[
+        ExplorerEntry(
+          path: '/home/user/Documents/budget.csv',
+          name: 'budget.csv',
+          parentPath: '/home/user/Documents',
+          kind: ExplorerEntryKind.file,
+          sizeBytes: 4096,
+          modifiedAt: DateTime.utc(2026, 12, 20),
+          category: StorageCategory.documents,
+          extension: 'csv',
+          previewKind: ExplorerPreviewKind.text,
+        ),
+      ];
+    }
+    return _rootEntries.where((e) => !e.isFolder).take(limit).toList();
   }
 
   @override

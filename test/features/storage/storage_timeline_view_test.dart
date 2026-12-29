@@ -31,6 +31,13 @@ class _FakeStorageExplorerService implements StorageExplorerService {
   String? lastNavigatedFolder;
 
   @override
+  Future<List<ExplorerEntry>> collectFilesForReview(
+    ExplorerEntry entry, {
+    int limit = 200,
+  }) async =>
+      entry.isFolder ? const <ExplorerEntry>[] : <ExplorerEntry>[entry];
+
+  @override
   Future<String> resolveRootPath() async => '/home/user';
 
   @override
@@ -38,6 +45,9 @@ class _FakeStorageExplorerService implements StorageExplorerService {
     String? rootPath,
     String? folderPath,
     StorageCategory? categoryFilter,
+    ExplorerSizeFilter sizeFilter = ExplorerSizeFilter.any,
+    ExplorerAgeFilter ageFilter = ExplorerAgeFilter.any,
+    String? locationFilter,
     String searchQuery = '',
     ExplorerSortField sortField = ExplorerSortField.size,
     ExplorerSortDirection sortDirection = ExplorerSortDirection.descending,

@@ -429,6 +429,7 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
   final storageExplorerService = LocalStorageExplorerService(
     scanCacheRepository: scanCacheRepository,
     unifiedIndexRepository: unifiedIndexRepository,
+    indexScanSessionRepository: indexScanSessionRepository,
     protectedLocationsRepository: protectedLocationsRepository,
     safeTrashService: safeTrashService,
     settingsService: settingsService,

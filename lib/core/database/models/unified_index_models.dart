@@ -681,7 +681,10 @@ class IndexEntryQuery {
     this.category,
     this.entryKind,
     this.minLogicalSizeBytes,
+    this.maxLogicalSizeBytes,
+    this.minModifiedAt,
     this.maxModifiedAt,
+    this.pathPrefix,
     this.nameContains,
     this.freshnessState,
     this.sortBy = IndexSortField.logicalSizeDesc,
@@ -706,8 +709,17 @@ class IndexEntryQuery {
   /// Minimum logical file size in bytes.
   final int? minLogicalSizeBytes;
 
+  /// Maximum logical file size in bytes.
+  final int? maxLogicalSizeBytes;
+
+  /// Minimum modification timestamp in epoch ms.
+  final int? minModifiedAt;
+
   /// Maximum modification timestamp in epoch ms.
   final int? maxModifiedAt;
+
+  /// Restrict to entries at or beneath this normalized path prefix.
+  final String? pathPrefix;
 
   /// Case-insensitive substring match against entry name.
   final String? nameContains;

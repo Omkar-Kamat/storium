@@ -24,6 +24,9 @@ class StorageExplorerController extends ChangeNotifier {
   ExplorerEntry? _selectedEntry;
   ExplorerPreviewData? _previewData;
   StorageCategory? _selectedCategory;
+  ExplorerSizeFilter _sizeFilter = ExplorerSizeFilter.any;
+  ExplorerAgeFilter _ageFilter = ExplorerAgeFilter.any;
+  String? _locationFilter;
   ExplorerSortField _sortField = ExplorerSortField.size;
   ExplorerSortDirection _sortDirection = ExplorerSortDirection.descending;
   String _searchQuery = '';
@@ -47,6 +50,23 @@ class StorageExplorerController extends ChangeNotifier {
 
   /// Active category filter, or `null` for all categories.
   StorageCategory? get selectedCategory => _selectedCategory;
+
+  /// Active size filter (EXP-05).
+  ExplorerSizeFilter get sizeFilter => _sizeFilter;
+
+  /// Active age filter (EXP-05).
+  ExplorerAgeFilter get ageFilter => _ageFilter;
+
+  /// Active location path filter, or `null` for current scope.
+  String? get locationFilter => _locationFilter;
+
+  /// Whether any category, size, age, location, or search filter is active.
+  bool get hasActiveFilters =>
+      _selectedCategory != null ||
+      _sizeFilter != ExplorerSizeFilter.any ||
+      _ageFilter != ExplorerAgeFilter.any ||
+      (_locationFilter != null && _locationFilter!.trim().isNotEmpty) ||
+      _searchQuery.trim().isNotEmpty;
 
   /// Active sort field.
   ExplorerSortField get sortField => _sortField;
@@ -104,6 +124,9 @@ class StorageExplorerController extends ChangeNotifier {
         rootPath: _rootPath,
         folderPath: _currentPath,
         categoryFilter: _selectedCategory,
+        sizeFilter: _sizeFilter,
+        ageFilter: _ageFilter,
+        locationFilter: _locationFilter,
         searchQuery: _searchQuery,
         sortField: _sortField,
         sortDirection: _sortDirection,
@@ -187,6 +210,55 @@ class StorageExplorerController extends ChangeNotifier {
     }
     _searchQuery = query;
     await load();
+  }
+
+  /// Updates the size filter and refreshes (EXP-05).
+  Future<void> setSizeFilter(ExplorerSizeFilter filter) async {
+    if (filter == _sizeFilter) {
+      return;
+    }
+    _sizeFilter = filter;
+    await load();
+  }
+
+  /// Updates the age filter and refreshes (EXP-05).
+  Future<void> setAgeFilter(ExplorerAgeFilter filter) async {
+    if (filter == _ageFilter) {
+      return;
+    }
+    _ageFilter = filter;
+    await load();
+  }
+
+  /// Updates the location filter and refreshes (EXP-05).
+  Future<void> setLocationFilter(String? locationPath) async {
+    final normalized =
+        (locationPath != null && locationPath.trim().isNotEmpty)
+            ? locationPath.trim()
+            : null;
+    if (normalized == _locationFilter) {
+      return;
+    }
+    _locationFilter = normalized;
+    await load();
+  }
+
+  /// Clears all active category, size, age, location, and search filters.
+  Future<void> clearAllFilters() async {
+    _selectedCategory = null;
+    _sizeFilter = ExplorerSizeFilter.any;
+    _ageFilter = ExplorerAgeFilter.any;
+    _locationFilter = null;
+    _searchQuery = '';
+    await load();
+  }
+
+  /// Collects indexed files for [entry] to send to a review workflow (EXP-06).
+  Future<List<ExplorerEntry>> collectFilesForReview(
+    ExplorerEntry entry, {
+    int limit = 200,
+  }) {
+    return _service.collectFilesForReview(entry, limit: limit);
   }
 
   /// Updates the sort field and optional direction.
