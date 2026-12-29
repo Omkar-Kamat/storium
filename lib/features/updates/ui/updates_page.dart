@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:storage_keeper/core/auth/admin_session_models.dart';
 import 'package:storage_keeper/core/theme/app_spacing.dart';
 import 'package:storage_keeper/core/widgets/widgets.dart';
 import 'package:storage_keeper/features/updates/domain/update_models.dart';
@@ -138,6 +139,20 @@ class _UpdatesPageState extends State<UpdatesPage> {
                       ClipRRect(
                         borderRadius: BorderRadius.circular(999),
                         child: const LinearProgressIndicator(minHeight: 6),
+                      ),
+                    ],
+                    if (controller.adminSessionStatus != null &&
+                        (controller.adminSessionStatus!.state ==
+                                AdminSessionState.active ||
+                            controller.adminSessionStatus!.state ==
+                                AdminSessionState.expired ||
+                            controller.adminSessionStatus!.state ==
+                                AdminSessionState.revoked)) ...[
+                      const SizedBox(height: AppSpacing.md),
+                      _AdminSessionBanner(
+                        status: controller.adminSessionStatus!,
+                        onLockNow: () =>
+                            unawaited(controller.lockAdminSession()),
                       ),
                     ],
                     if (controller.showRestartBanner) ...[
@@ -689,6 +704,78 @@ class _HonestRevertNotice extends StatelessWidget {
               ),
             ),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AdminSessionBanner extends StatelessWidget {
+  const _AdminSessionBanner({
+    required this.status,
+    required this.onLockNow,
+  });
+
+  final AdminSessionStatus status;
+  final VoidCallback onLockNow;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final isActive = status.state == AdminSessionState.active;
+
+    final title = switch (status.state) {
+      AdminSessionState.active => 'Admin session active',
+      AdminSessionState.expired => 'Admin session expired',
+      AdminSessionState.revoked => 'Admin session locked',
+      _ => 'Admin session',
+    };
+
+    final detail = switch (status.state) {
+      AdminSessionState.active =>
+        'Reusing your administrator approval for supported system maintenance (${status.inactivityTimeoutMinutes} min inactivity limit).',
+      AdminSessionState.expired || AdminSessionState.revoked =>
+        status.message ?? 'Unlock again when you run system maintenance.',
+      _ => status.message ?? '',
+    };
+
+    return AppCard(
+      child: Row(
+        children: [
+          Icon(
+            isActive ? Icons.verified_user_outlined : Icons.lock_outline,
+            color: isActive ? colorScheme.primary : colorScheme.onSurfaceVariant,
+          ),
+          const SizedBox(width: AppSpacing.sm),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: theme.textTheme.titleSmall,
+                ),
+                if (detail.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    detail,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          if (isActive) ...[
+            const SizedBox(width: AppSpacing.sm),
+            OutlinedButton.icon(
+              onPressed: onLockNow,
+              icon: const Icon(Icons.lock_outline, size: 16),
+              label: const Text('Lock now'),
+            ),
+          ],
         ],
       ),
     );

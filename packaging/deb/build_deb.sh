@@ -22,6 +22,11 @@ mkdir -p "${STAGE_DIR}/usr/bin"
 mkdir -p "${STAGE_DIR}/usr/share/applications"
 mkdir -p "${STAGE_DIR}/usr/share/metainfo"
 mkdir -p "${STAGE_DIR}/usr/share/icons/hicolor/scalable/apps"
+mkdir -p "${STAGE_DIR}/usr/libexec/storium"
+mkdir -p "${STAGE_DIR}/usr/share/polkit-1/actions"
+mkdir -p "${STAGE_DIR}/usr/share/dbus-1/system.d"
+mkdir -p "${STAGE_DIR}/usr/share/dbus-1/system-services"
+mkdir -p "${STAGE_DIR}/lib/systemd/system"
 mkdir -p "${DIST_DIR}"
 
 cp -a "${BUNDLE_DIR}/." "${STAGE_DIR}/opt/storage_keeper/"
@@ -34,6 +39,16 @@ install -m 0644 "${ROOT_DIR}/linux/packaging/io.github.omkarkamat.storium.metain
   "${STAGE_DIR}/usr/share/metainfo/io.github.omkarkamat.storium.metainfo.xml"
 install -m 0644 "${ROOT_DIR}/linux/packaging/storium.svg" \
   "${STAGE_DIR}/usr/share/icons/hicolor/scalable/apps/storage_keeper.svg"
+install -m 0755 "${ROOT_DIR}/packaging/helper/storium-maintenance-helper" \
+  "${STAGE_DIR}/usr/libexec/storium/storium-maintenance-helper"
+install -m 0644 "${ROOT_DIR}/packaging/helper/io.github.omkarkamat.storium.policy" \
+  "${STAGE_DIR}/usr/share/polkit-1/actions/io.github.omkarkamat.storium.policy"
+install -m 0644 "${ROOT_DIR}/packaging/helper/io.github.omkarkamat.storium.Maintenance.conf" \
+  "${STAGE_DIR}/usr/share/dbus-1/system.d/io.github.omkarkamat.storium.Maintenance.conf"
+install -m 0644 "${ROOT_DIR}/packaging/helper/io.github.omkarkamat.storium.Maintenance.service" \
+  "${STAGE_DIR}/usr/share/dbus-1/system-services/io.github.omkarkamat.storium.Maintenance.service"
+install -m 0644 "${ROOT_DIR}/packaging/helper/storium-maintenance.service" \
+  "${STAGE_DIR}/lib/systemd/system/storium-maintenance.service"
 
 for size in 48 64 128 256 512; do
   mkdir -p "${STAGE_DIR}/usr/share/icons/hicolor/${size}x${size}/apps"
@@ -54,7 +69,7 @@ Installed-Size: ${INSTALLED_SIZE}
 Maintainer: Omkar Kamat <https://github.com/Omkar-Kamat/storium>
 Homepage: https://github.com/Omkar-Kamat/storium
 Depends: libgtk-3-0t64 | libgtk-3-0, libglib2.0-0t64 | libglib2.0-0, libmpv2 | libmpv1, libgl1, libgles2, libegl1, libstdc++6
-Recommends: ffmpeg, libnotify-bin, xdg-utils, pkexec | policykit-1
+Recommends: ffmpeg, libnotify-bin, xdg-utils, pkexec | policykit-1, python3-gi
 Description: Clean, organise, and maintain your Ubuntu storage safely
  Storium (storage_keeper) is a local-first Ubuntu desktop application built
  around Clean, Organise, and Maintain. It surfaces plain-language recommendations

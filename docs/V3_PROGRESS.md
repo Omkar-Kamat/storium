@@ -28,10 +28,10 @@ Copied from [V3_ROADMAP.md](V3_ROADMAP.md). All checkboxes start unchecked and m
 
 - [x] Implement central safety policy, read-only mode and operation revalidation.
 - [x] Implement transactional journals, recoverable steps and batch undo.
-- [ ] Consolidate privileged system operations behind restricted adapters.
-- [ ] Implement Polkit-backed approved-session/batch authorisation.
+- [x] Consolidate privileged system operations behind restricted adapters.
+- [x] Implement Polkit-backed approved-session/batch authorisation.
 - [x] Add global operation scheduling, priorities and conflict prevention.
-- [ ] Test authentication expiry, revocation, invalid requests, crashes and interrupted operations.
+- [x] Test authentication expiry, revocation, invalid requests, crashes and interrupted operations.
 
 **Exit gate:** Supported actions reuse authorised sessions; migrated file modifications use central safety checks; interrupted operations are recoverable or accurately reported; security tests pass. Do not ship an unrestricted root helper.
 

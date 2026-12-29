@@ -8,6 +8,7 @@ import 'package:storage_keeper/app/database_migration_error_screen.dart';
 import 'package:storage_keeper/app/shell/app_shell.dart';
 import 'package:storage_keeper/app/shell/method_channel_system_tray_service.dart';
 import 'package:storage_keeper/app/shell/v2_destination.dart';
+import 'package:storage_keeper/core/auth/auth.dart';
 import 'package:storage_keeper/core/database/database.dart';
 import 'package:storage_keeper/core/operations/operations.dart';
 import 'package:storage_keeper/core/safety/safety.dart';
@@ -247,15 +248,20 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
     safetyPolicy: safetyPolicy,
   );
 
+  final adminSessionService = DefaultAdminSessionService(
+    settingsService: settingsService,
+  );
   final updateService = LocalUpdateService(
     settingsService: settingsService,
     actionLogRepository: actionLogRepository,
     cleanupService: cleanupService,
     safetyPolicy: safetyPolicy,
+    adminSessionService: adminSessionService,
   );
   final updatesController = UpdatesController(
     service: updateService,
     notificationService: notificationService,
+    adminSessionService: adminSessionService,
   );
 
   final developerService = LocalDeveloperRepoService(
@@ -481,6 +487,7 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
     learnedPreferencesService: learnedFilingPreferencesService,
     fileManagerIntegrationService: fileManagerIntegrationService,
     settingsBundleService: settingsBundleService,
+    adminSessionService: adminSessionService,
   );
   final fileInboxController = FileInboxController(
     service: fileInboxService,

@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:storage_keeper/core/auth/auth.dart';
 import 'package:storage_keeper/core/database/models/filing_preference_entry.dart';
 import 'package:storage_keeper/core/services/file_manager_integration_service.dart';
 import 'package:storage_keeper/core/services/learned_filing_preferences_service.dart';
@@ -18,6 +19,7 @@ class SettingsController extends ChangeNotifier {
     this._learnedPreferencesService,
     this._fileManagerIntegrationService,
     this._settingsBundleService,
+    this._adminSessionService,
   });
 
   final DesktopNotificationService _notificationService;
@@ -26,6 +28,10 @@ class SettingsController extends ChangeNotifier {
   final LearnedFilingPreferencesService? _learnedPreferencesService;
   final FileManagerIntegrationService? _fileManagerIntegrationService;
   final SettingsBundleService? _settingsBundleService;
+  final AdminSessionService? _adminSessionService;
+
+  AdminSessionPreferences _adminSessionPreferences =
+      const AdminSessionPreferences();
 
   NotificationPreferences _notifications = const NotificationPreferences();
   bool _trayEnabled = true;
@@ -76,6 +82,13 @@ class SettingsController extends ChangeNotifier {
   /// Whether settings export/import is connected.
   bool get supportsSettingsBundle => _settingsBundleService != null;
 
+  /// Whether administrator session preferences are connected.
+  bool get supportsAdminSession => _adminSessionService != null;
+
+  /// Current administrator session preferences.
+  AdminSessionPreferences get adminSessionPreferences =>
+      _adminSessionPreferences;
+
   /// Whether a settings export or import is currently in progress.
   bool get isBundleBusy => _isBundleBusy;
 
@@ -118,6 +131,10 @@ class SettingsController extends ChangeNotifier {
       }
       if (_fileManagerIntegrationService != null) {
         _fileManagerStatus = await _fileManagerIntegrationService.getStatus();
+      }
+      if (_adminSessionService != null) {
+        _adminSessionPreferences =
+            await _adminSessionService.loadPreferences();
       }
       _hasLoaded = true;
     } finally {
@@ -162,6 +179,15 @@ class SettingsController extends ChangeNotifier {
     _devArtifactRetentionDays = days;
     notifyListeners();
     await _safeTrashService?.setDevArtifactRetentionDays(days);
+  }
+
+  /// Updates administrator session preferences and persists them.
+  Future<void> updateAdminSessionPreferences(
+    AdminSessionPreferences preferences,
+  ) async {
+    _adminSessionPreferences = preferences;
+    notifyListeners();
+    await _adminSessionService?.savePreferences(preferences);
   }
 
   /// Updates an existing learned filing preference and refreshes the list.

@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:storage_keeper/core/auth/auth.dart';
 import 'package:storage_keeper/core/database/models/action_log_entry.dart';
 import 'package:storage_keeper/core/database/repositories/action_log_repository.dart';
 import 'package:storage_keeper/core/safety/safety.dart';
@@ -26,11 +27,17 @@ class LocalUpdateService implements UpdateService {
     DeveloperToolchainService? developerToolchainService,
     DateTime Function()? clock,
     SafetyPolicy? safetyPolicy,
+    AdminSessionService? adminSessionService,
   })  : _developerToolchainService = developerToolchainService ??
             DeveloperToolchainService(commandRunner: _commandRunner),
         _clock = clock ?? DateTime.now,
         _safetyPolicy = safetyPolicy ??
-            DefaultSafetyPolicy(settingsService: _settingsService);
+            DefaultSafetyPolicy(settingsService: _settingsService),
+        _adminSessionService = adminSessionService ??
+            DefaultAdminSessionService(
+              settingsService: _settingsService,
+              commandRunner: _commandRunner,
+            );
 
   /// Settings key storing the last update check UTC timestamp.
   static const String lastCheckedAtKey = 'updates_last_checked_at';
@@ -52,6 +59,7 @@ class LocalUpdateService implements UpdateService {
   final DeveloperToolchainService _developerToolchainService;
   final DateTime Function() _clock;
   final SafetyPolicy _safetyPolicy;
+  final AdminSessionService _adminSessionService;
 
   @override
   Future<DateTime?> getLastCheckedAt() {
@@ -379,28 +387,72 @@ class LocalUpdateService implements UpdateService {
       emit(phase: phase, stepLabel: stepLabel, source: source);
     }
 
-    if (aptUpdates.isNotEmpty) {
-      try {
-        final aptPackages = UpdateCommandValidator.validateAptPackages(
-          aptUpdates.map((u) => u.packageName),
-        );
+    if (aptUpdates.isNotEmpty || snapUpdates.isNotEmpty) {
+      final planRequests = <PrivilegedOperationRequest>[];
+      List<String>? validatedAptPackages;
+      List<String>? validatedSnapNames;
 
+      if (aptUpdates.isNotEmpty) {
+        try {
+          validatedAptPackages = UpdateCommandValidator.validateAptPackages(
+            aptUpdates.map((u) => u.packageName),
+          );
+          planRequests.add(
+            const PrivilegedOperationRequest(
+              operationId: PrivilegedOperationId.aptRefresh,
+              label: 'Refresh APT package index',
+            ),
+          );
+          planRequests.add(
+            PrivilegedOperationRequest(
+              operationId: PrivilegedOperationId.aptUpgrade,
+              label: 'Upgrade ${validatedAptPackages.length} APT package(s)',
+              payload: <String, Object?>{'packages': validatedAptPackages},
+            ),
+          );
+        } on FormatException catch (error) {
+          lastFailureKind = UpdateFailureKind.commandFailed;
+          lastErrorMessage = error.message;
+          failedIds.addAll(aptUpdates.map((u) => u.id));
+        }
+      }
+
+      if (snapUpdates.isNotEmpty) {
+        try {
+          validatedSnapNames = UpdateCommandValidator.validateSnapNames(
+            snapUpdates.map((u) => u.packageName),
+          );
+          planRequests.add(
+            PrivilegedOperationRequest(
+              operationId: PrivilegedOperationId.snapRefresh,
+              label: 'Update ${validatedSnapNames.length} Snap package(s)',
+              payload: <String, Object?>{'snaps': validatedSnapNames},
+            ),
+          );
+        } on FormatException catch (error) {
+          lastFailureKind = UpdateFailureKind.commandFailed;
+          lastErrorMessage = error.message;
+          failedIds.addAll(snapUpdates.map((u) => u.id));
+        }
+      }
+
+      final maintenancePlan = MaintenancePlan(
+        requests: planRequests,
+        summary: 'Install selected system and Snap updates',
+      );
+
+      if (validatedAptPackages != null) {
         const refreshLabel = 'Refreshing APT package index…';
         emit(
           phase: UpdateInstallPhase.authenticating,
           stepLabel: 'Requesting administrator authentication for APT…',
           source: UpdateSource.system,
         );
-        logs.add('> pkexec env DEBIAN_FRONTEND=noninteractive apt-get update');
-        final refreshOut = await _commandRunner.runStreaming(
-          'pkexec',
-          const <String>[
-            'env',
-            'DEBIAN_FRONTEND=noninteractive',
-            'apt-get',
-            'update',
-          ],
-          onLine: (line) => appendLog(
+        logs.add('> apt-get update');
+        final refreshOut = await _adminSessionService.executePlanStep(
+          plan: maintenancePlan,
+          request: planRequests[0],
+          onLogLine: (line) => appendLog(
             line,
             phase: UpdateInstallPhase.installing,
             stepLabel: refreshLabel,
@@ -408,115 +460,80 @@ class LocalUpdateService implements UpdateService {
           ),
         );
 
-        if (refreshOut.exitCode != 0) {
-          final classified = UpdateErrorClassifier.classify(
-            refreshOut,
-            logs: logs,
-            usedPkexec: true,
-          );
-          lastFailureKind = classified.kind;
-          lastErrorMessage = classified.message;
+        if (!refreshOut.isSuccess) {
+          lastFailureKind = _mapAuthFailureKind(refreshOut.failureKind);
+          lastErrorMessage = refreshOut.errorMessage ?? 'APT refresh failed.';
           failedIds.addAll(aptUpdates.map((u) => u.id));
-          if (classified.kind == UpdateFailureKind.authenticationCancelled) {
+          if (lastFailureKind == UpdateFailureKind.authenticationCancelled) {
             cancelled = true;
           }
         } else {
           completedSteps++;
           final installLabel =
-              'Installing ${aptPackages.length} system package(s)…';
+              'Installing ${validatedAptPackages.length} system package(s)…';
           emit(
             phase: UpdateInstallPhase.installing,
             stepLabel: installLabel,
             source: UpdateSource.system,
           );
-          final args = <String>[
-            'env',
-            'DEBIAN_FRONTEND=noninteractive',
-            'apt-get',
-            'install',
-            '-y',
-            '--only-upgrade',
-            '--',
-            ...aptPackages,
-          ];
-          logs.add('> pkexec ${args.join(' ')}');
-          final installOut = await _commandRunner.runStreaming(
-            'pkexec',
-            args,
-            onLine: (line) => appendLog(
+          logs.add('> apt-get install -y --only-upgrade -- ${validatedAptPackages.join(' ')}');
+          final installOut = await _adminSessionService.executePlanStep(
+            plan: maintenancePlan,
+            request: planRequests[1],
+            onLogLine: (line) => appendLog(
               line,
               phase: UpdateInstallPhase.installing,
               stepLabel: installLabel,
               source: UpdateSource.system,
             ),
           );
-          if (installOut.exitCode == 0) {
+          if (installOut.isSuccess) {
             completedSteps++;
             succeededIds.addAll(aptUpdates.map((u) => u.id));
           } else {
-            final classified = UpdateErrorClassifier.classify(
-              installOut,
-              logs: logs,
-              usedPkexec: true,
-            );
-            lastFailureKind = classified.kind;
-            lastErrorMessage = classified.message;
+            lastFailureKind = _mapAuthFailureKind(installOut.failureKind);
+            lastErrorMessage = installOut.errorMessage ?? 'APT upgrade failed.';
             failedIds.addAll(aptUpdates.map((u) => u.id));
-            if (classified.kind == UpdateFailureKind.authenticationCancelled) {
+            if (lastFailureKind == UpdateFailureKind.authenticationCancelled) {
               cancelled = true;
             }
           }
         }
-      } on FormatException catch (error) {
-        lastFailureKind = UpdateFailureKind.commandFailed;
-        lastErrorMessage = error.message;
-        failedIds.addAll(aptUpdates.map((u) => u.id));
       }
-    }
 
-    if (!cancelled && snapUpdates.isNotEmpty) {
-      try {
-        final snapNames = UpdateCommandValidator.validateSnapNames(
-          snapUpdates.map((u) => u.packageName),
-        );
-        final snapLabel = 'Updating ${snapNames.length} Snap package(s)…';
+      if (!cancelled && validatedSnapNames != null) {
+        final snapLabel =
+            'Updating ${validatedSnapNames.length} Snap package(s)…';
         emit(
           phase: UpdateInstallPhase.authenticating,
           stepLabel: 'Requesting administrator authentication for Snap…',
           source: UpdateSource.snap,
         );
-        final args = <String>['snap', 'refresh', '--', ...snapNames];
-        logs.add('> pkexec ${args.join(' ')}');
-        final snapOut = await _commandRunner.runStreaming(
-          'pkexec',
-          args,
-          onLine: (line) => appendLog(
+        logs.add('> snap refresh -- ${validatedSnapNames.join(' ')}');
+        final snapRequest = planRequests.lastWhere(
+          (r) => r.operationId == PrivilegedOperationId.snapRefresh,
+        );
+        final snapOut = await _adminSessionService.executePlanStep(
+          plan: maintenancePlan,
+          request: snapRequest,
+          onLogLine: (line) => appendLog(
             line,
             phase: UpdateInstallPhase.installing,
             stepLabel: snapLabel,
             source: UpdateSource.snap,
           ),
         );
-        if (snapOut.exitCode == 0) {
+        if (snapOut.isSuccess) {
           completedSteps++;
           succeededIds.addAll(snapUpdates.map((u) => u.id));
         } else {
-          final classified = UpdateErrorClassifier.classify(
-            snapOut,
-            logs: logs,
-            usedPkexec: true,
-          );
-          lastFailureKind = classified.kind;
-          lastErrorMessage = classified.message;
+          lastFailureKind = _mapAuthFailureKind(snapOut.failureKind);
+          lastErrorMessage = snapOut.errorMessage ?? 'Snap refresh failed.';
           failedIds.addAll(snapUpdates.map((u) => u.id));
-          if (classified.kind == UpdateFailureKind.authenticationCancelled) {
+          if (lastFailureKind == UpdateFailureKind.authenticationCancelled) {
             cancelled = true;
           }
         }
-      } on FormatException catch (error) {
-        lastFailureKind = UpdateFailureKind.commandFailed;
-        lastErrorMessage = error.message;
-        failedIds.addAll(snapUpdates.map((u) => u.id));
       }
     }
 
@@ -887,6 +904,15 @@ class LocalUpdateService implements UpdateService {
       );
     }
 
+    final cleanupPlanRequests = <PrivilegedOperationRequest>[
+      for (final option in options)
+        ..._privilegedRequestsForCleanup(option),
+    ];
+    final cleanupPlan = MaintenancePlan(
+      requests: cleanupPlanRequests,
+      summary: 'Run post-update system cleanup',
+    );
+
     for (final option in options) {
       if (cancelled) {
         failedKinds.add(option.kind);
@@ -900,6 +926,39 @@ class LocalUpdateService implements UpdateService {
         'Cleaning: ${option.title}…',
       );
 
+      final privRequests = _privilegedRequestsForCleanup(option);
+      if (privRequests.isNotEmpty) {
+        var stepFailed = false;
+        for (final req in privRequests) {
+          logs.add('> ${req.operationId.wireId}');
+          final res = await _adminSessionService.executePlanStep(
+            plan: cleanupPlan,
+            request: req,
+            onLogLine: (line) {
+              logs.add(line);
+              emit(UpdateInstallPhase.installing, 'Cleaning: ${option.title}…');
+            },
+          );
+          if (!res.isSuccess) {
+            stepFailed = true;
+            lastFailureKind = _mapAuthFailureKind(res.failureKind);
+            lastErrorMessage = res.errorMessage ?? 'Cleanup failed.';
+            if (lastFailureKind == UpdateFailureKind.authenticationCancelled) {
+              cancelled = true;
+            }
+            break;
+          }
+        }
+        if (stepFailed) {
+          failedKinds.add(option.kind);
+        } else {
+          completedSteps++;
+          completedKinds.add(option.kind);
+          reclaimedBytes += option.estimatedBytes;
+        }
+        continue;
+      }
+
       final (executable, args) = _cleanupCommandFor(option);
       logs.add('> $executable ${args.join(' ')}');
 
@@ -912,54 +971,6 @@ class LocalUpdateService implements UpdateService {
         },
       );
 
-      if (out.exitCode == 0 &&
-          option.kind == PostUpdateCleanupKind.oldSnapRevisions &&
-          option.snapRevisions.length > 1) {
-        var snapFailed = false;
-        for (final rev in option.snapRevisions.skip(1)) {
-          if (!UpdateCommandValidator.isValidSnapName(rev.name) ||
-              !UpdateCommandValidator.isValidSnapRevision(rev.revision)) {
-            continue;
-          }
-          final extraArgs = <String>[
-            'snap',
-            'remove',
-            rev.name,
-            '--revision=${rev.revision}',
-          ];
-          logs.add('> pkexec ${extraArgs.join(' ')}');
-          final extraOut = await _commandRunner.runStreaming(
-            'pkexec',
-            extraArgs,
-            onLine: (line) {
-              logs.add(line);
-              emit(
-                UpdateInstallPhase.installing,
-                'Cleaning: ${option.title}…',
-              );
-            },
-          );
-          if (extraOut.exitCode != 0) {
-            final classified = UpdateErrorClassifier.classify(
-              extraOut,
-              logs: logs,
-              usedPkexec: true,
-            );
-            lastFailureKind = classified.kind;
-            lastErrorMessage = classified.message;
-            snapFailed = true;
-            if (classified.kind == UpdateFailureKind.authenticationCancelled) {
-              cancelled = true;
-            }
-            break;
-          }
-        }
-        if (snapFailed) {
-          failedKinds.add(option.kind);
-          continue;
-        }
-      }
-
       if (out.exitCode == 0) {
         completedSteps++;
         completedKinds.add(option.kind);
@@ -968,14 +979,10 @@ class LocalUpdateService implements UpdateService {
         final classified = UpdateErrorClassifier.classify(
           out,
           logs: logs,
-          usedPkexec: option.requiresAdmin,
         );
         lastFailureKind = classified.kind;
         lastErrorMessage = classified.message;
         failedKinds.add(option.kind);
-        if (classified.kind == UpdateFailureKind.authenticationCancelled) {
-          cancelled = true;
-        }
       }
     }
 
@@ -1045,89 +1052,86 @@ class LocalUpdateService implements UpdateService {
     );
   }
 
+  static List<PrivilegedOperationRequest> _privilegedRequestsForCleanup(
+    PostUpdateCleanupOption option,
+  ) {
+    return switch (option.kind) {
+      PostUpdateCleanupKind.autoremoveOldPackages => const <PrivilegedOperationRequest>[
+          PrivilegedOperationRequest(
+            operationId: PrivilegedOperationId.aptAutoremove,
+            label: 'Remove unused APT packages',
+          ),
+        ],
+      PostUpdateCleanupKind.aptPackageCache => const <PrivilegedOperationRequest>[
+          PrivilegedOperationRequest(
+            operationId: PrivilegedOperationId.aptClean,
+            label: 'Clean APT package cache',
+          ),
+        ],
+      PostUpdateCleanupKind.oldSnapRevisions => option.snapRevisions
+          .where(
+            (rev) =>
+                UpdateCommandValidator.isValidSnapName(rev.name) &&
+                UpdateCommandValidator.isValidSnapRevision(rev.revision),
+          )
+          .map(
+            (rev) => PrivilegedOperationRequest(
+              operationId: PrivilegedOperationId.snapRemoveRevision,
+              label: 'Remove ${rev.name} rev ${rev.revision}',
+              payload: <String, Object?>{
+                'targets': <Map<String, Object?>>[
+                  <String, Object?>{'name': rev.name, 'revision': rev.revision},
+                ],
+              },
+            ),
+          )
+          .toList(growable: false),
+      PostUpdateCleanupKind.oldSystemLogs => const <PrivilegedOperationRequest>[
+          PrivilegedOperationRequest(
+            operationId: PrivilegedOperationId.logsPruneRotated,
+            label: 'Prune rotated system logs',
+          ),
+        ],
+      PostUpdateCleanupKind.systemCrashReports => const <PrivilegedOperationRequest>[
+          PrivilegedOperationRequest(
+            operationId: PrivilegedOperationId.crashPruneReports,
+            label: 'Prune system crash reports',
+          ),
+        ],
+      PostUpdateCleanupKind.unusedFlatpakRuntimes =>
+        const <PrivilegedOperationRequest>[],
+    };
+  }
+
+  static UpdateFailureKind _mapAuthFailureKind(AdminAuthFailureKind kind) {
+    return switch (kind) {
+      AdminAuthFailureKind.cancelled ||
+      AdminAuthFailureKind.agentUnavailable ||
+      AdminAuthFailureKind.sessionExpired ||
+      AdminAuthFailureKind.sessionRevoked ||
+      AdminAuthFailureKind.accessDenied =>
+        UpdateFailureKind.authenticationCancelled,
+      AdminAuthFailureKind.lockedPackageSystem =>
+        UpdateFailureKind.lockedPackageSystem,
+      AdminAuthFailureKind.interruptedDownload =>
+        UpdateFailureKind.interruptedDownload,
+      _ => UpdateFailureKind.commandFailed,
+    };
+  }
+
   static (String, List<String>) _cleanupCommandFor(
     PostUpdateCleanupOption option,
   ) {
     return switch (option.kind) {
-      PostUpdateCleanupKind.autoremoveOldPackages => (
-          'pkexec',
-          const <String>[
-            'env',
-            'DEBIAN_FRONTEND=noninteractive',
-            'apt-get',
-            'autoremove',
-            '--purge',
-            '-y',
-          ],
-        ),
-      PostUpdateCleanupKind.aptPackageCache => (
-          'pkexec',
-          const <String>[
-            'env',
-            'DEBIAN_FRONTEND=noninteractive',
-            'apt-get',
-            'clean',
-          ],
-        ),
       PostUpdateCleanupKind.unusedFlatpakRuntimes => (
           'flatpak',
           const <String>['uninstall', '--unused', '-y', '--noninteractive'],
         ),
-      PostUpdateCleanupKind.oldSnapRevisions => option.snapRevisions.isNotEmpty
-          ? (
-              'pkexec',
-              <String>[
-                'snap',
-                'remove',
-                option.snapRevisions.first.name,
-                '--revision=${option.snapRevisions.first.revision}',
-              ],
-            )
-          : ('snap', const <String>['list', '--all']),
-      PostUpdateCleanupKind.oldSystemLogs => (
-          'pkexec',
-          const <String>[
-            'find',
-            '/var/log',
-            '-maxdepth',
-            '3',
-            '-type',
-            'f',
-            '(',
-            '-name',
-            '*.gz',
-            '-o',
-            '-name',
-            '*.old',
-            '-o',
-            '-regex',
-            r'.*\.[0-9]+$',
-            ')',
-            '-delete',
-          ],
+      PostUpdateCleanupKind.oldSnapRevisions => (
+          'snap',
+          const <String>['list', '--all'],
         ),
-      PostUpdateCleanupKind.systemCrashReports => (
-          'pkexec',
-          const <String>[
-            'find',
-            '/var/crash',
-            '-maxdepth',
-            '1',
-            '-type',
-            'f',
-            '(',
-            '-name',
-            '*.crash',
-            '-o',
-            '-name',
-            '*.upload',
-            '-o',
-            '-name',
-            '*.uploaded',
-            ')',
-            '-delete',
-          ],
-        ),
+      _ => ('true', const <String>[]),
     };
   }
 
@@ -1153,13 +1157,22 @@ class LocalUpdateService implements UpdateService {
 
   @override
   Future<void> requestSystemRestart() async {
-    final output = await _commandRunner.run(
-      'systemctl',
-      const <String>['reboot'],
+    const req = PrivilegedOperationRequest(
+      operationId: PrivilegedOperationId.systemReboot,
+      label: 'Restart system',
     );
-    if (output.exitCode != 0) {
+    final plan = MaintenancePlan(
+      requests: const <PrivilegedOperationRequest>[req],
+      summary: 'Restart computer to apply updates',
+    );
+    final result = await _adminSessionService.executePlanStep(
+      plan: plan,
+      request: req,
+    );
+    if (!result.isSuccess) {
       throw StateError(
-        _errorMessage('Unable to restart system', output),
+        result.errorMessage ??
+            'Unable to restart system (exit ${result.exitCode}).',
       );
     }
   }
