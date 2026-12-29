@@ -1,8 +1,11 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/database/models/trash_index_entry.dart';
+import '../../../core/preview/domain/quick_look_models.dart';
+import '../../../core/preview/ui/quick_look_dialog.dart';
 import '../../../core/services/safe_trash_models.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/utils/byte_formatter.dart';
@@ -104,9 +107,11 @@ class _RecoveryViewState extends State<RecoveryView> {
         final controller = widget.controller;
         final summary = controller.spaceSummary;
 
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
+        return Focus(
+          onKeyEvent: (node, event) => _handleKeyEvent(event, controller),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
             StatRow(
               items: <StatRowItem>[
                 StatRowItem(
@@ -164,6 +169,7 @@ class _RecoveryViewState extends State<RecoveryView> {
                       : _buildActiveList(context, controller),
             ),
           ],
+          ),
         );
       },
     );
@@ -329,9 +335,66 @@ class _RecoveryViewState extends State<RecoveryView> {
                 ? null
                 : () => controller.toggleSelection(item.id!),
             onRestore: () => unawaited(controller.restoreItem(item)),
+            onQuickLook: () {
+              final selected = controller.selectedItems;
+              final list = selected.isNotEmpty ? selected : items;
+              final idx = list
+                  .indexWhere((e) => e.holdingPath == item.holdingPath)
+                  .clamp(0, list.isEmpty ? 0 : list.length - 1);
+              unawaited(_openQuickLook(items: list, initialIndex: idx));
+            },
           );
         },
       ),
+    );
+  }
+
+  KeyEventResult _handleKeyEvent(
+    KeyEvent event,
+    RecoveryController controller,
+  ) {
+    if (event is! KeyDownEvent ||
+        event.logicalKey != LogicalKeyboardKey.space) {
+      return KeyEventResult.ignored;
+    }
+    final primaryWidget = FocusManager.instance.primaryFocus?.context?.widget;
+    if (primaryWidget is EditableText) {
+      return KeyEventResult.ignored;
+    }
+    final target = controller.selectedItems.isNotEmpty
+        ? controller.selectedItems
+        : controller.activeItems;
+    if (target.isEmpty) {
+      return KeyEventResult.ignored;
+    }
+    unawaited(_openQuickLook(items: target, initialIndex: 0));
+    return KeyEventResult.handled;
+  }
+
+  Future<void> _openQuickLook({
+    required List<TrashIndexEntry> items,
+    required int initialIndex,
+  }) async {
+    if (items.isEmpty || !mounted) {
+      return;
+    }
+    await showQuickLookDialog(
+      context: context,
+      items: items
+          .map(
+            (entry) => QuickLookItem(
+              path: entry.holdingPath,
+              displayName: _RecoveryEntryRow._baseName(entry.originalPath),
+              sizeBytes: entry.sizeBytes,
+              modifiedAt: entry.deletedAt,
+              categoryLabel: 'Recovery',
+              extraMetadata: <String, String>{
+                'Original path': entry.originalPath,
+              },
+            ),
+          )
+          .toList(growable: false),
+      initialIndex: initialIndex,
     );
   }
 
@@ -468,6 +531,7 @@ class _RecoveryEntryRow extends StatelessWidget {
     required this.isMutating,
     required this.onToggleSelect,
     required this.onRestore,
+    this.onQuickLook,
   });
 
   final TrashIndexEntry entry;
@@ -475,6 +539,7 @@ class _RecoveryEntryRow extends StatelessWidget {
   final bool isMutating;
   final VoidCallback? onToggleSelect;
   final VoidCallback onRestore;
+  final VoidCallback? onQuickLook;
 
   @override
   Widget build(BuildContext context) {
@@ -508,6 +573,14 @@ class _RecoveryEntryRow extends StatelessWidget {
             ByteFormatter.format(entry.sizeBytes),
             style: theme.textTheme.labelMedium,
           ),
+          if (onQuickLook != null) ...[
+            const SizedBox(width: AppSpacing.xs),
+            IconButton(
+              tooltip: 'Quick Look (Space)',
+              onPressed: onQuickLook,
+              icon: const Icon(Icons.visibility_outlined, size: 18),
+            ),
+          ],
           const SizedBox(width: AppSpacing.sm),
           OutlinedButton.icon(
             onPressed: isMutating ? null : onRestore,

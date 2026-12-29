@@ -12,6 +12,8 @@ import 'package:storage_keeper/app/shell/v2_destination.dart';
 import 'package:storage_keeper/core/auth/auth.dart';
 import 'package:storage_keeper/core/database/database.dart';
 import 'package:storage_keeper/core/operations/operations.dart';
+import 'package:storage_keeper/core/preview/data/local_quick_look_service.dart';
+import 'package:storage_keeper/core/preview/data/shared_thumbnail_cache.dart';
 import 'package:storage_keeper/core/safety/safety.dart';
 import 'package:storage_keeper/core/scanner/filesystem_watcher.dart';
 import 'package:storage_keeper/core/scanner/incremental_scan_service.dart';
@@ -472,6 +474,11 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
     quickCareService: quickCareService,
   );
 
+  final sharedThumbnailCache = SharedThumbnailCache();
+  final quickLookService = LocalQuickLookService(
+    thumbnailCache: sharedThumbnailCache,
+  );
+
   final storageExplorerService = LocalStorageExplorerService(
     scanCacheRepository: scanCacheRepository,
     unifiedIndexRepository: unifiedIndexRepository,
@@ -479,6 +486,7 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
     protectedLocationsRepository: protectedLocationsRepository,
     safeTrashService: safeTrashService,
     settingsService: settingsService,
+    quickLookService: quickLookService,
   );
   final externalDrivesController = ExternalDrivesController(
     service: externalDriveService,
@@ -518,6 +526,7 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
     protectedLocationsRepository: protectedLocationsRepository,
     unifiedIndexRepository: unifiedIndexRepository,
     indexScanCoordinator: indexScanCoordinator,
+    thumbnailCache: sharedThumbnailCache,
   );
   final filingPreferencesRepository = SqliteFilingPreferencesRepository(
     database,
@@ -593,6 +602,7 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
     settingsService: settingsService,
     protectedLocationsRepository: protectedLocationsRepository,
     learnedFilingPreferencesService: learnedFilingPreferencesService,
+    quickLookService: quickLookService,
   );
   final smartSessionService = LocalSmartSessionService();
   final bulkRenameService = LocalBulkRenameService(
@@ -668,6 +678,7 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
       fastNavigationService: fastNavigationService,
       operationJournalService: operationJournalService,
       batchMoveRunner: batchMoveRunner,
+      quickLookService: quickLookService,
       workspacePreferencesService: workspacePreferencesService,
       windowGeometryBridge: windowGeometryBridge,
     ),

@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:storage_keeper/app/shell/app_shell.dart';
 import 'package:storage_keeper/app/shell/v2_destination.dart';
+import 'package:storage_keeper/core/preview/domain/quick_look_service.dart';
+import 'package:storage_keeper/core/preview/ui/quick_look_service_scope.dart';
 import 'package:storage_keeper/core/services/feature_flag_service.dart';
 import 'package:storage_keeper/core/services/operation_journal_service.dart';
 import 'package:storage_keeper/core/services/resumable_batch_move_runner.dart';
@@ -67,6 +69,7 @@ class StorageKeeperApp extends StatelessWidget {
     this.batchMoveRunner,
     this.workspacePreferencesService,
     this.windowGeometryBridge,
+    this.quickLookService,
     super.key,
   });
 
@@ -166,9 +169,12 @@ class StorageKeeperApp extends StatelessWidget {
   /// Optional bridge restoring and observing native desktop window geometry.
   final WindowGeometryBridge? windowGeometryBridge;
 
+  /// Optional shared Quick Look preview service (`QLK-01` to `QLK-08`).
+  final QuickLookService? quickLookService;
+
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
+    final app = MaterialApp(
       title: 'Storage Keeper',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light(),
@@ -207,6 +213,14 @@ class StorageKeeperApp extends StatelessWidget {
         workspacePreferencesService: workspacePreferencesService,
         windowGeometryBridge: windowGeometryBridge,
       ),
+    );
+    final previewService = quickLookService;
+    if (previewService == null) {
+      return app;
+    }
+    return QuickLookServiceScope(
+      service: previewService,
+      child: app,
     );
   }
 }

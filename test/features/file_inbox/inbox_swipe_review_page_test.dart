@@ -3,6 +3,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:storage_keeper/core/database/models/favourite_folder_entry.dart';
 import 'package:storage_keeper/core/database/models/filing_preference_entry.dart';
+import 'package:storage_keeper/core/preview/domain/quick_look_models.dart';
+import 'package:storage_keeper/core/preview/domain/quick_look_service.dart';
+import 'package:storage_keeper/core/preview/ui/quick_look_service_scope.dart';
 import 'package:storage_keeper/core/services/learned_filing_preferences_models.dart';
 import 'package:storage_keeper/core/services/safe_file_mover.dart';
 import 'package:storage_keeper/core/theme/app_theme.dart';
@@ -14,6 +17,47 @@ import 'package:storage_keeper/features/file_inbox/ui/inbox_swipe_review_control
 import 'package:storage_keeper/features/file_inbox/ui/inbox_swipe_review_page.dart';
 import 'package:storage_keeper/features/media_review/data/local_smart_session_service.dart';
 import 'package:storage_keeper/features/media_review/domain/smart_session_models.dart';
+
+class _FakeQuickLookService implements QuickLookService {
+  @override
+  QuickLookMediaKind classify(QuickLookItem item) => QuickLookMediaKind.text;
+
+  @override
+  void clearCache() {}
+
+  @override
+  Uint8List? getCachedThumbnail(
+    String path, {
+    int? sizeBytes,
+    DateTime? modifiedAt,
+  }) =>
+      null;
+
+  @override
+  Future<List<QuickLookOpenWithApp>> listOpenWithApps(String path) async =>
+      const <QuickLookOpenWithApp>[];
+
+  @override
+  Future<QuickLookPreviewPayload> loadPreview(QuickLookItem item) async {
+    return QuickLookPreviewPayload(
+      path: item.path,
+      kind: QuickLookMediaKind.text,
+      textContent: 'Full preview text for ${item.displayName}',
+    );
+  }
+
+  @override
+  Future<Uint8List?> loadThumbnailBytes(QuickLookItem item) async => null;
+
+  @override
+  Future<bool> openDefault(String path) async => true;
+
+  @override
+  Future<bool> openWithApp(String path, QuickLookOpenWithApp app) async => true;
+
+  @override
+  Future<bool> showInFolder(String path) async => true;
+}
 
 class _FakeInboxSwipeReviewService implements InboxSwipeReviewService {
   _FakeInboxSwipeReviewService({
@@ -249,9 +293,12 @@ void main() {
       );
 
       await tester.pumpWidget(
-        MaterialApp(
-          theme: AppTheme.light(),
-          home: InboxSwipeReviewPage(controller: controller),
+        QuickLookServiceScope(
+          service: _FakeQuickLookService(),
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: InboxSwipeReviewPage(controller: controller),
+          ),
         ),
       );
       await tester.pumpAndSettle();
@@ -262,7 +309,7 @@ void main() {
       expect(find.text('Full preview text for receipt.txt'), findsOneWidget);
 
       // Close full-size preview.
-      await tester.tap(find.byTooltip('Close (Esc)'));
+      await tester.tap(find.byTooltip('Close (Space / Esc)'));
       await tester.pumpAndSettle();
 
       // 2. Digit 1 stages receipt.txt for Finance (nothing moved yet!).

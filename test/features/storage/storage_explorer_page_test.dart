@@ -5,6 +5,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:storage_keeper/app/shell/app_shell.dart';
 import 'package:storage_keeper/app/shell/v2_destination.dart';
 import 'package:storage_keeper/core/database/models/trash_index_entry.dart';
+import 'package:storage_keeper/core/preview/domain/quick_look_models.dart';
+import 'package:storage_keeper/core/preview/domain/quick_look_service.dart';
+import 'package:storage_keeper/core/preview/ui/quick_look_dialog.dart';
+import 'package:storage_keeper/core/preview/ui/quick_look_service_scope.dart';
 import 'package:storage_keeper/core/services/safe_trash_models.dart';
 import 'package:storage_keeper/core/theme/app_theme.dart';
 import 'package:storage_keeper/features/dashboard/domain/storage_category.dart';
@@ -247,10 +251,54 @@ class _FakeStorageExplorerService implements StorageExplorerService {
 }
 
 Widget _wrapTestApp(Widget child) {
-  return MaterialApp(
-    theme: AppTheme.light(),
-    home: Scaffold(body: child),
+  return QuickLookServiceScope(
+    service: _FakeQuickLookService(),
+    child: MaterialApp(
+      theme: AppTheme.light(),
+      home: Scaffold(body: child),
+    ),
   );
+}
+
+class _FakeQuickLookService implements QuickLookService {
+  @override
+  QuickLookMediaKind classify(QuickLookItem item) => QuickLookMediaKind.text;
+
+  @override
+  void clearCache() {}
+
+  @override
+  Uint8List? getCachedThumbnail(
+    String path, {
+    int? sizeBytes,
+    DateTime? modifiedAt,
+  }) =>
+      null;
+
+  @override
+  Future<List<QuickLookOpenWithApp>> listOpenWithApps(String path) async =>
+      const <QuickLookOpenWithApp>[];
+
+  @override
+  Future<QuickLookPreviewPayload> loadPreview(QuickLookItem item) async {
+    return QuickLookPreviewPayload(
+      path: item.path,
+      kind: QuickLookMediaKind.text,
+      textContent: 'Preview content for ${item.displayName}',
+    );
+  }
+
+  @override
+  Future<Uint8List?> loadThumbnailBytes(QuickLookItem item) async => null;
+
+  @override
+  Future<bool> openDefault(String path) async => true;
+
+  @override
+  Future<bool> openWithApp(String path, QuickLookOpenWithApp app) async => true;
+
+  @override
+  Future<bool> showInFolder(String path) async => true;
 }
 
 void main() {

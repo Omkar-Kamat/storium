@@ -1,7 +1,10 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/preview/domain/quick_look_models.dart';
+import '../../../core/preview/ui/quick_look_dialog.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/utils/byte_formatter.dart';
 import '../../../core/widgets/app_card.dart';
@@ -164,9 +167,12 @@ class _SmartCleanupViewState extends State<SmartCleanupView> {
         final reviewSummary = controller.summaryFor(SmartCleanupGroup.needsReview);
         final protectedSummary = controller.summaryFor(SmartCleanupGroup.protected);
 
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
+        return Focus(
+          onKeyEvent: (node, event) =>
+              _handleKeyEvent(event, controller, visibleItems),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
             _buildGroupCards(
               context,
               controller,
@@ -272,14 +278,83 @@ class _SmartCleanupViewState extends State<SmartCleanupView> {
                                 : null,
                             onOpenFolder: () =>
                                 unawaited(controller.openContainingFolder(item)),
+                            onQuickLook: () {
+                              final source = controller.selectedPaths.isNotEmpty
+                                  ? visibleItems
+                                      .where((entry) => controller.selectedPaths
+                                          .contains(entry.path))
+                                      .toList(growable: false)
+                                  : visibleItems;
+                              final list = source.isNotEmpty ? source : visibleItems;
+                              final idx = list
+                                  .indexWhere((entry) => entry.path == item.path)
+                                  .clamp(0, list.isEmpty ? 0 : list.length - 1);
+                              unawaited(
+                                _openQuickLookForItems(
+                                  items: list,
+                                  initialIndex: idx,
+                                ),
+                              );
+                            },
                           );
                         },
                       ),
                     ),
             ),
           ],
+          ),
         );
       },
+    );
+  }
+
+  KeyEventResult _handleKeyEvent(
+    KeyEvent event,
+    SmartCleanupController controller,
+    List<SmartCleanupItem> visibleItems,
+  ) {
+    if (event is! KeyDownEvent ||
+        event.logicalKey != LogicalKeyboardKey.space) {
+      return KeyEventResult.ignored;
+    }
+    final primaryWidget = FocusManager.instance.primaryFocus?.context?.widget;
+    if (primaryWidget is EditableText) {
+      return KeyEventResult.ignored;
+    }
+    final selected = visibleItems
+        .where((item) => controller.selectedPaths.contains(item.path))
+        .toList(growable: false);
+    final target = selected.isNotEmpty ? selected : visibleItems;
+    if (target.isEmpty) {
+      return KeyEventResult.ignored;
+    }
+    unawaited(_openQuickLookForItems(items: target, initialIndex: 0));
+    return KeyEventResult.handled;
+  }
+
+  Future<void> _openQuickLookForItems({
+    required List<SmartCleanupItem> items,
+    required int initialIndex,
+  }) async {
+    if (items.isEmpty || !mounted) {
+      return;
+    }
+    await showQuickLookDialog(
+      context: context,
+      items: items
+          .map(
+            (item) => QuickLookItem(
+              path: item.path,
+              displayName: item.name,
+              sizeBytes: item.sizeBytes,
+              categoryLabel: item.group.label,
+              isFolder: item.isFolder,
+              isProtected: item.group == SmartCleanupGroup.protected,
+              extraMetadata: <String, String>{'Reason': item.reason},
+            ),
+          )
+          .toList(growable: false),
+      initialIndex: initialIndex,
     );
   }
 
@@ -542,12 +617,14 @@ class _SmartCleanupRow extends StatelessWidget {
     required this.isSelected,
     required this.onToggleSelect,
     required this.onOpenFolder,
+    this.onQuickLook,
   });
 
   final SmartCleanupItem item;
   final bool isSelected;
   final VoidCallback? onToggleSelect;
   final VoidCallback onOpenFolder;
+  final VoidCallback? onQuickLook;
 
   @override
   Widget build(BuildContext context) {
@@ -635,6 +712,12 @@ class _SmartCleanupRow extends StatelessWidget {
               item.sizeBytes > 0 ? ByteFormatter.format(item.sizeBytes) : 'Protected',
               style: theme.textTheme.bodyMedium,
             ),
+            if (onQuickLook != null)
+              IconButton(
+                tooltip: 'Quick Look (Space)',
+                onPressed: onQuickLook,
+                icon: const Icon(Icons.visibility_outlined, size: 18),
+              ),
             IconButton(
               tooltip: 'Show in folder',
               onPressed: onOpenFolder,

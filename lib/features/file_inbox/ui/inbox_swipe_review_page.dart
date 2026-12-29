@@ -2,6 +2,8 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/database/models/favourite_folder_entry.dart';
+import '../../../core/preview/domain/quick_look_models.dart';
+import '../../../core/preview/ui/quick_look_dialog.dart';
 import '../../../core/services/learned_filing_preferences_models.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/utils/byte_formatter.dart';
@@ -12,7 +14,6 @@ import '../domain/file_inbox_models.dart';
 import '../domain/inbox_swipe_review_models.dart';
 import 'inbox_filmstrip_view.dart';
 import 'inbox_folder_targets_panel.dart';
-import 'inbox_full_preview_dialog.dart';
 import 'inbox_review_tray_panel.dart';
 import 'inbox_swipe_card_view.dart';
 import 'inbox_swipe_review_controller.dart';
@@ -247,35 +248,86 @@ class _InboxSwipeReviewPageState extends State<InboxSwipeReviewPage>
     FileInboxItem item, {
     bool showDecisionButtons = true,
   }) async {
-    final action = await showDialog<InboxPreviewAction>(
+    final ctrl = widget.controller;
+    final selectedItems = ctrl.selectedItems;
+    final sourceItems = selectedItems.isNotEmpty
+        ? selectedItems
+        : (ctrl.remainingItems.isNotEmpty
+            ? ctrl.remainingItems
+            : <FileInboxItem>[item]);
+    final initialIdx = sourceItems
+        .indexWhere((entry) => entry.path == item.path)
+        .clamp(0, sourceItems.length - 1);
+
+    final quickItems = sourceItems
+        .map(
+          (entry) => QuickLookItem(
+            path: entry.path,
+            displayName: entry.name,
+            sizeBytes: entry.sizeBytes,
+            modifiedAt: entry.modifiedAt,
+            categoryLabel: entry.kind.label,
+            parentPath: entry.folder,
+            thumbnailPath: entry.thumbnailPath,
+          ),
+        )
+        .toList(growable: false);
+
+    await showQuickLookDialog(
       context: context,
-      builder: (_) => InboxFullPreviewDialog(
-        item: item,
-        controller: widget.controller,
-        playerFactory: widget.playerFactory,
-        showDecisionButtons: showDecisionButtons,
-      ),
+      items: quickItems,
+      initialIndex: initialIdx,
+      playerFactory: widget.playerFactory,
+      actionsBuilder: showDecisionButtons
+          ? (_, idx) {
+              final target = sourceItems[idx];
+              return <QuickLookAction>[
+                QuickLookAction(
+                  label: 'Remove',
+                  icon: Icons.delete_outline_rounded,
+                  isDestructive: true,
+                  onPressed: (_, _) {
+                    Navigator.of(context).pop();
+                    if (ctrl.viewMode != InboxReviewMode.grid &&
+                        ctrl.currentItem?.path == target.path) {
+                      if (ctrl.viewMode == InboxReviewMode.single) {
+                        _animateDecision(InboxSwipeDecision.removeToTray);
+                      } else {
+                        ctrl.removeCurrentToTray();
+                      }
+                    } else {
+                      ctrl.stageDecisionForItem(
+                        target,
+                        InboxSwipeDecision.removeToTray,
+                      );
+                    }
+                  },
+                ),
+                QuickLookAction(
+                  label: 'Keep',
+                  icon: Icons.check_rounded,
+                  isPrimary: true,
+                  onPressed: (_, _) {
+                    Navigator.of(context).pop();
+                    if (ctrl.viewMode != InboxReviewMode.grid &&
+                        ctrl.currentItem?.path == target.path) {
+                      if (ctrl.viewMode == InboxReviewMode.single) {
+                        _animateDecision(InboxSwipeDecision.keep);
+                      } else {
+                        ctrl.keepCurrent();
+                      }
+                    } else {
+                      ctrl.stageDecisionForItem(
+                        target,
+                        InboxSwipeDecision.keep,
+                      );
+                    }
+                  },
+                ),
+              ];
+            }
+          : null,
     );
-    if (!mounted || action == null) {
-      return;
-    }
-    if (widget.controller.viewMode != InboxReviewMode.grid &&
-        widget.controller.currentItem?.path == item.path) {
-      switch (action) {
-        case InboxPreviewAction.remove:
-          if (widget.controller.viewMode == InboxReviewMode.single) {
-            await _animateDecision(InboxSwipeDecision.removeToTray);
-          } else {
-            await widget.controller.removeCurrentToTray();
-          }
-        case InboxPreviewAction.keep:
-          if (widget.controller.viewMode == InboxReviewMode.single) {
-            await _animateDecision(InboxSwipeDecision.keep);
-          } else {
-            await widget.controller.keepCurrent();
-          }
-      }
-    }
   }
 
   KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
@@ -314,8 +366,14 @@ class _InboxSwipeReviewPageState extends State<InboxSwipeReviewPage>
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.space) {
-      final item = ctrl.currentItem;
-      if (item != null && ctrl.viewMode != InboxReviewMode.grid) {
+      final item = ctrl.viewMode == InboxReviewMode.grid &&
+              ctrl.selectedItems.isNotEmpty
+          ? ctrl.selectedItems.first
+          : (ctrl.currentItem ??
+              (ctrl.remainingItems.isNotEmpty
+                  ? ctrl.remainingItems.first
+                  : null));
+      if (item != null) {
         _openFullPreview(item);
         return KeyEventResult.handled;
       }

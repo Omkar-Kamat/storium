@@ -27,6 +27,7 @@ class FileInboxRow extends StatefulWidget {
     this.onToggleSelect,
     this.dragItemsProvider,
     this.onRename,
+    this.onQuickLook,
     this.playerFactory = defaultSwipeMediaPlayerFactory,
     super.key,
   });
@@ -48,6 +49,9 @@ class FileInboxRow extends StatefulWidget {
 
   /// Called when the user chooses to rename the file (or selected batch).
   final VoidCallback? onRename;
+
+  /// Called when the user opens Quick Look for this item.
+  final VoidCallback? onQuickLook;
 
   /// Called when the user opens the containing folder.
   final VoidCallback onOpenInFolder;
@@ -139,6 +143,12 @@ class _FileInboxRowState extends State<FileInboxRow> {
 
     final rowContent = AppContextMenuRegion(
       itemsBuilder: () => <AppContextMenuItem>[
+        if (widget.onQuickLook != null)
+          AppContextMenuItem(
+            label: 'Quick Look (Space)',
+            icon: Icons.visibility_outlined,
+            onSelected: widget.onQuickLook!,
+          ),
         AppContextMenuItem(
           label: 'Keep here',
           icon: Icons.check_circle_outline,

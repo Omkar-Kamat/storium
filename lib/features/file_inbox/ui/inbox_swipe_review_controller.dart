@@ -524,6 +524,21 @@ class InboxSwipeReviewController extends ChangeNotifier {
     );
   }
 
+  /// Stages [decision] for a specific [item] without advancing the stack index.
+  Future<void> stageDecisionForItem(
+    FileInboxItem item,
+    InboxSwipeDecision decision,
+  ) async {
+    if (_isBusy) {
+      return;
+    }
+    await _stageAction(
+      decision: decision,
+      items: <FileInboxItem>[item],
+      advanceSingleIndex: false,
+    );
+  }
+
   /// Stages all items in [group] as kept in place.
   Future<void> keepGroup(ReviewGroup group) async {
     if (group.items.isEmpty || _isBusy) {

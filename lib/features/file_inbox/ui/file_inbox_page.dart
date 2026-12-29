@@ -4,6 +4,8 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/database/models/favourite_folder_entry.dart';
+import '../../../core/preview/domain/quick_look_models.dart';
+import '../../../core/preview/ui/quick_look_dialog.dart';
 import '../../../core/services/learned_filing_preferences_models.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/utils/byte_formatter.dart';
@@ -198,6 +200,15 @@ class _FileInboxPageState extends State<FileInboxPage> {
       ctrl.clearSelection();
       return KeyEventResult.handled;
     }
+    if (key == LogicalKeyboardKey.space) {
+      final items = ctrl.selectedItems.isNotEmpty
+          ? ctrl.selectedItems
+          : ctrl.visibleItems;
+      if (items.isNotEmpty) {
+        unawaited(_openQuickLook(items: items, initialIndex: 0));
+        return KeyEventResult.handled;
+      }
+    }
 
     if (ctrl.batchService != null && ctrl.selectedItems.isNotEmpty) {
       final numberIndex = _numberKeyIndex(key);
@@ -220,6 +231,58 @@ class _FileInboxPageState extends State<FileInboxPage> {
     if (key == LogicalKeyboardKey.digit8) return 7;
     if (key == LogicalKeyboardKey.digit9) return 8;
     return null;
+  }
+
+  Future<void> _openQuickLook({
+    required List<FileInboxItem> items,
+    required int initialIndex,
+  }) async {
+    if (items.isEmpty || !mounted) {
+      return;
+    }
+    final quickItems = items
+        .map(
+          (item) => QuickLookItem(
+            path: item.path,
+            displayName: item.name,
+            sizeBytes: item.sizeBytes,
+            modifiedAt: item.modifiedAt,
+            categoryLabel: item.kind.label,
+            parentPath: item.folder,
+            thumbnailPath: item.thumbnailPath,
+          ),
+        )
+        .toList(growable: false);
+
+    await showQuickLookDialog(
+      context: context,
+      items: quickItems,
+      initialIndex: initialIndex,
+      playerFactory: widget.playerFactory,
+      actionsBuilder: (_, idx) {
+        final target = items[idx];
+        return <QuickLookAction>[
+          QuickLookAction(
+            label: 'Move to Recovery',
+            icon: Icons.delete_outline,
+            isDestructive: true,
+            onPressed: (_, _) {
+              Navigator.of(context).pop();
+              unawaited(_handleMoveToRecovery(target));
+            },
+          ),
+          QuickLookAction(
+            label: 'Keep here',
+            icon: Icons.check_rounded,
+            isPrimary: true,
+            onPressed: (_, _) {
+              Navigator.of(context).pop();
+              unawaited(_handleKeepInPlace(target));
+            },
+          ),
+        ];
+      },
+    );
   }
 
   Future<void> _openFoldersDialog() async {
@@ -708,6 +771,15 @@ class _FileInboxPageState extends State<FileInboxPage> {
       onKeepInPlace: () => _handleKeepInPlace(item),
       onMoveToRecovery: () => _handleMoveToRecovery(item),
       onOpenInFolder: () => ctrl.openInFolder(item),
+      onQuickLook: () {
+        final items = ctrl.isSelected(item.path) && ctrl.selectedItems.isNotEmpty
+            ? ctrl.selectedItems
+            : ctrl.visibleItems;
+        final idx = items
+            .indexWhere((i) => i.path == item.path)
+            .clamp(0, items.isEmpty ? 0 : items.length - 1);
+        unawaited(_openQuickLook(items: items, initialIndex: idx));
+      },
       onRename: widget.bulkRenameService == null
           ? null
           : () {

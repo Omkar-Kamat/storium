@@ -1,7 +1,10 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/preview/domain/quick_look_models.dart';
+import '../../../core/preview/ui/quick_look_dialog.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/utils/byte_formatter.dart';
 import '../../../core/widgets/app_card.dart';
@@ -52,9 +55,11 @@ class _StorageTimelineViewState extends State<StorageTimelineView> {
       builder: (context, _) {
         final report = widget.controller.report;
 
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
+        return Focus(
+          onKeyEvent: (node, event) => _handleKeyEvent(event, report),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
             _buildControlsRow(context, report),
             if (report != null &&
                 (report.availableVolumes.length > 1 ||
@@ -79,8 +84,64 @@ class _StorageTimelineViewState extends State<StorageTimelineView> {
             ],
             Expanded(child: _buildBody(context, report)),
           ],
+          ),
         );
       },
+    );
+  }
+
+  KeyEventResult _handleKeyEvent(
+    KeyEvent event,
+    StorageTimelineReport? report,
+  ) {
+    if (event is! KeyDownEvent ||
+        event.logicalKey != LogicalKeyboardKey.space ||
+        report == null) {
+      return KeyEventResult.ignored;
+    }
+    final primaryWidget = FocusManager.instance.primaryFocus?.context?.widget;
+    if (primaryWidget is EditableText) {
+      return KeyEventResult.ignored;
+    }
+    final activeList = switch (_fileDiffTab) {
+      _FileDiffTab.added => report.addedFiles,
+      _FileDiffTab.grown => report.grownFiles,
+      _FileDiffTab.removed => report.removedFiles,
+    };
+    if (activeList.isEmpty) {
+      return KeyEventResult.ignored;
+    }
+    unawaited(_openQuickLook(files: activeList, initialIndex: 0));
+    return KeyEventResult.handled;
+  }
+
+  Future<void> _openQuickLook({
+    required List<TimelineFileChange> files,
+    required int initialIndex,
+  }) async {
+    if (files.isEmpty || !mounted) {
+      return;
+    }
+    await showQuickLookDialog(
+      context: context,
+      items: files
+          .map(
+            (file) => QuickLookItem(
+              path: file.path,
+              displayName: file.name,
+              sizeBytes: file.currentBytes > 0
+                  ? file.currentBytes
+                  : file.baselineBytes,
+              categoryLabel: file.category.label,
+              parentPath: file.parentPath,
+              isOffline: !file.existsCurrently,
+              offlineReason: file.existsCurrently
+                  ? null
+                  : 'This file no longer exists at its recorded path.',
+            ),
+          )
+          .toList(growable: false),
+      initialIndex: initialIndex,
     );
   }
 
@@ -897,6 +958,19 @@ class _StorageTimelineViewState extends State<StorageTimelineView> {
                       ),
                     ),
                     const SizedBox(width: AppSpacing.xs),
+                    IconButton(
+                      tooltip: 'Quick Look (Space)',
+                      onPressed: () {
+                        final list = activeList.take(20).toList(growable: false);
+                        final idx = list
+                            .indexWhere((f) => f.path == file.path)
+                            .clamp(0, list.isEmpty ? 0 : list.length - 1);
+                        unawaited(
+                          _openQuickLook(files: list, initialIndex: idx),
+                        );
+                      },
+                      icon: const Icon(Icons.visibility_outlined, size: 16),
+                    ),
                     if (file.existsCurrently)
                       TextButton.icon(
                         onPressed: () {

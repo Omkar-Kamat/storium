@@ -10,6 +10,9 @@ import '../../../core/database/repositories/index_scan_session_repository.dart';
 import '../../../core/database/repositories/protected_locations_repository.dart';
 import '../../../core/database/repositories/scan_cache_repository.dart';
 import '../../../core/database/repositories/unified_index_repository.dart';
+import '../../../core/preview/data/local_quick_look_service.dart';
+import '../../../core/preview/domain/quick_look_models.dart';
+import '../../../core/preview/domain/quick_look_service.dart';
 import '../../../core/services/protected_location_checker.dart';
 import '../../../core/services/safe_trash_models.dart';
 import '../../../core/services/safe_trash_service.dart';
@@ -34,12 +37,13 @@ class LocalStorageExplorerService implements StorageExplorerService {
     this._indexScanSessionRepository,
     this._settingsService,
     this._diskSpaceProvider = const LinuxDiskSpaceProvider(),
+    QuickLookService? quickLookService,
     Future<bool> Function(String directoryPath)? openDirectoryHandler,
-  }) : _openDirectoryHandler = openDirectoryHandler ?? _defaultOpenDirectory;
+  })  : _quickLookService = quickLookService ?? LocalQuickLookService(),
+        _openDirectoryHandler = openDirectoryHandler ?? _defaultOpenDirectory;
 
   static const int _pageSize = 5000;
-  static const int _maxImagePreviewBytes = 5 * 1024 * 1024;
-  static const int _maxTextPreviewBytes = 16 * 1024;
+  final QuickLookService _quickLookService;
 
   static const Set<String> _imageExtensions = <String>{
     'png',
@@ -237,52 +241,54 @@ class LocalStorageExplorerService implements StorageExplorerService {
       );
     }
 
-    final file = File(entry.path);
-    if (!await file.exists()) {
+    final payload = await _quickLookService.loadPreview(
+      QuickLookItem(
+        path: entry.path,
+        displayName: entry.name,
+        sizeBytes: entry.sizeBytes,
+        modifiedAt: entry.modifiedAt,
+        extension: entry.extension,
+        categoryLabel: entry.category.label,
+        parentPath: entry.parentPath,
+        isFolder: entry.isFolder,
+        isProtected: entry.isProtected,
+      ),
+    );
+
+    if (payload.errorMessage != null &&
+        payload.imageBytes == null &&
+        payload.textContent == null) {
       return ExplorerPreviewData(
         path: entry.path,
         kind: ExplorerPreviewKind.none,
-        errorMessage: 'File no longer exists on disk.',
+        errorMessage: payload.errorMessage,
       );
     }
 
-    try {
-      if (entry.previewKind == ExplorerPreviewKind.image) {
-        final length = await file.length();
-        if (length > _maxImagePreviewBytes) {
-          return ExplorerPreviewData(
-            path: entry.path,
-            kind: ExplorerPreviewKind.none,
-            errorMessage: 'Image is larger than 5 MB; inline preview skipped.',
-          );
-        }
-        final bytes = await file.readAsBytes();
-        return ExplorerPreviewData(
-          path: entry.path,
-          kind: ExplorerPreviewKind.image,
-          imageBytes: bytes,
-        );
-      }
-
-      final raf = await file.open();
-      try {
-        final bytes = await raf.read(_maxTextPreviewBytes);
-        final snippet = utf8.decode(bytes, allowMalformed: true);
-        return ExplorerPreviewData(
-          path: entry.path,
-          kind: ExplorerPreviewKind.text,
-          textSnippet: snippet,
-        );
-      } finally {
-        await raf.close();
-      }
-    } on FileSystemException catch (error) {
+    if (payload.kind == QuickLookMediaKind.image &&
+        (payload.imageBytes != null || payload.thumbnailBytes != null)) {
       return ExplorerPreviewData(
         path: entry.path,
-        kind: ExplorerPreviewKind.none,
-        errorMessage: error.message,
+        kind: ExplorerPreviewKind.image,
+        imageBytes: payload.imageBytes ?? payload.thumbnailBytes,
       );
     }
+
+    if ((payload.kind == QuickLookMediaKind.text ||
+            payload.kind == QuickLookMediaKind.pdf) &&
+        payload.textContent != null) {
+      return ExplorerPreviewData(
+        path: entry.path,
+        kind: ExplorerPreviewKind.text,
+        textSnippet: payload.textContent,
+      );
+    }
+
+    return ExplorerPreviewData(
+      path: entry.path,
+      kind: ExplorerPreviewKind.none,
+      errorMessage: payload.errorMessage,
+    );
   }
 
   @override

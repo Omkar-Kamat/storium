@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/preview/domain/quick_look_models.dart';
+import '../../../core/preview/ui/quick_look_dialog.dart';
 import '../../../core/services/workspace_preferences_service.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/utils/byte_formatter.dart';
@@ -732,23 +734,9 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
                       child: Center(
                         child: GestureDetector(
                           onTap: () {},
-                          child: QuickLookDialog(
-                            entry: selectedEntry,
-                            previewData: controller.previewData,
-                            isLoading: controller.isLoadingPreview,
-                            onShowInFolder: () =>
-                                unawaited(_handleShowInFolder(selectedEntry)),
-                            onProtect: selectedEntry.isSystemProtected
-                                ? null
-                                : () => unawaited(
-                                      _handleProtectToggle(selectedEntry),
-                                    ),
-                            onMoveToRecovery: selectedEntry.isProtected
-                                ? null
-                                : () => unawaited(
-                                      _confirmMoveToRecovery(selectedEntry),
-                                    ),
-                            onClose: controller.closeQuickLook,
+                          child: _buildUniversalQuickLook(
+                            controller,
+                            selectedEntry,
                           ),
                         ),
                       ),
@@ -759,6 +747,63 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
           ),
         );
       },
+    );
+  }
+
+  Widget _buildUniversalQuickLook(
+    StorageExplorerController controller,
+    ExplorerEntry selectedEntry,
+  ) {
+    final allEntries = controller.snapshot?.entries ?? const <ExplorerEntry>[];
+    final fileEntries =
+        allEntries.where((entry) => !entry.isFolder).toList(growable: false);
+    final itemsSource =
+        fileEntries.isNotEmpty ? fileEntries : <ExplorerEntry>[selectedEntry];
+    final initialIdx = itemsSource
+        .indexWhere((entry) => entry.path == selectedEntry.path)
+        .clamp(0, itemsSource.length - 1);
+
+    return QuickLookDialog(
+      items: itemsSource
+          .map(
+            (entry) => QuickLookItem(
+              path: entry.path,
+              displayName: entry.name,
+              sizeBytes: entry.sizeBytes,
+              modifiedAt: entry.modifiedAt,
+              extension: entry.extension,
+              categoryLabel: entry.category.label,
+              parentPath: entry.parentPath,
+              isFolder: entry.isFolder,
+              isProtected: entry.isProtected,
+            ),
+          )
+          .toList(growable: false),
+      initialIndex: initialIdx,
+      onIndexChanged: (idx) {
+        if (idx >= 0 && idx < itemsSource.length) {
+          unawaited(controller.selectEntry(itemsSource[idx]));
+        }
+      },
+      actionsBuilder: (_, idx) {
+        final target = itemsSource[idx];
+        return <QuickLookAction>[
+          if (!target.isSystemProtected)
+            QuickLookAction(
+              label: target.isProtected ? 'Unprotect' : 'Protect',
+              icon: target.isProtected ? Icons.shield : Icons.shield_outlined,
+              onPressed: (_, _) => unawaited(_handleProtectToggle(target)),
+            ),
+          if (!target.isProtected)
+            QuickLookAction(
+              label: 'Move to Recovery',
+              icon: Icons.delete_outline,
+              isPrimary: true,
+              onPressed: (_, _) => unawaited(_confirmMoveToRecovery(target)),
+            ),
+        ];
+      },
+      onClose: controller.closeQuickLook,
     );
   }
 

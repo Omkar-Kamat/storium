@@ -9,6 +9,8 @@ import '../../../core/database/repositories/inbox_items_repository.dart';
 import '../../../core/database/repositories/protected_locations_repository.dart';
 import '../../../core/database/repositories/reviewed_markers_repository.dart';
 import '../../../core/database/repositories/unified_index_repository.dart';
+import '../../../core/preview/data/shared_thumbnail_cache.dart';
+import '../../../core/preview/domain/quick_look_models.dart';
 import '../../../core/scanner/enumeration_models.dart';
 import '../../../core/scanner/index_scan_coordinator.dart';
 import '../../../core/scanner/parallel_directory_enumerator.dart';
@@ -36,13 +38,14 @@ class LocalFileInboxService implements FileInboxService {
     this.unifiedIndexRepository,
     this.indexScanCoordinator,
     MediaThumbnailGenerator? thumbnailGenerator,
+    SharedThumbnailCache? thumbnailCache,
     this._defaultHomeDirectory,
-  }) : _thumbnailGenerator =
-            thumbnailGenerator ?? MediaThumbnailGenerator();
+  })  : _thumbnailGenerator = thumbnailGenerator ?? MediaThumbnailGenerator(),
+        _thumbnailCache = thumbnailCache ??
+            SharedThumbnailCache(thumbnailGenerator: thumbnailGenerator);
 
   static const String _keyWatchedFolders = 'file_inbox_watched_folders';
   static const String _legacyMediaFoldersKey = 'media_included_folders';
-  static const int _maxDirectPhotoFallbackBytes = 5 * 1024 * 1024;
 
   final InboxItemsRepository _inboxItemsRepository;
   final ReviewedMarkersRepository _reviewedMarkersRepository;
@@ -56,6 +59,7 @@ class LocalFileInboxService implements FileInboxService {
   /// Optional V3 scan coordinator used to populate unindexed watched folders.
   final IndexScanCoordinator? indexScanCoordinator;
   final MediaThumbnailGenerator _thumbnailGenerator;
+  final SharedThumbnailCache _thumbnailCache;
   final String? _defaultHomeDirectory;
 
   @override
@@ -357,59 +361,27 @@ class LocalFileInboxService implements FileInboxService {
 
   @override
   Future<Uint8List?> loadPreviewBytes(FileInboxItem item) async {
-    if (item.kind != FileInboxKind.photo &&
-        item.kind != FileInboxKind.video &&
-        item.kind != FileInboxKind.audio) {
+    final kind = switch (item.kind) {
+      FileInboxKind.photo => QuickLookMediaKind.image,
+      FileInboxKind.video => QuickLookMediaKind.video,
+      FileInboxKind.audio => QuickLookMediaKind.audio,
+      _ => null,
+    };
+    if (kind == null) {
       return null;
     }
 
-    final existingThumb = item.thumbnailPath;
-    if (existingThumb != null) {
-      final thumbFile = File(existingThumb);
-      if (thumbFile.existsSync()) {
-        return thumbFile.readAsBytes();
-      }
-    }
-
-    final mediaType = switch (item.kind) {
-      FileInboxKind.photo => MediaType.photo,
-      FileInboxKind.video => MediaType.video,
-      FileInboxKind.audio => MediaType.audio,
-      _ => MediaType.photo,
-    };
-
-    final mediaItem = MediaItem(
-      path: item.path,
-      name: item.name,
-      folder: item.folder,
-      type: mediaType,
-      sizeBytes: item.sizeBytes,
-      modifiedAt: item.modifiedAt,
-      dateTaken: item.modifiedAt,
-      indexedAt: item.detectedAt,
-      thumbnailPath: item.thumbnailPath,
+    return _thumbnailCache.getOrLoad(
+      QuickLookItem(
+        path: item.path,
+        displayName: item.name,
+        sizeBytes: item.sizeBytes,
+        modifiedAt: item.modifiedAt,
+        parentPath: item.folder,
+        thumbnailPath: item.thumbnailPath,
+      ),
+      kind,
     );
-
-    final generatedPath =
-        await _thumbnailGenerator.getOrGenerateThumbnail(mediaItem);
-    if (generatedPath != null) {
-      final file = File(generatedPath);
-      if (file.existsSync()) {
-        return file.readAsBytes();
-      }
-    }
-
-    // Pure-Dart fallback for photos if ffmpeg is unavailable in test/runtime.
-    if (item.kind == FileInboxKind.photo &&
-        item.sizeBytes > 0 &&
-        item.sizeBytes <= _maxDirectPhotoFallbackBytes) {
-      final sourceFile = File(item.path);
-      if (sourceFile.existsSync()) {
-        return sourceFile.readAsBytes();
-      }
-    }
-
-    return null;
   }
 
   @override
