@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -6,6 +8,8 @@ import '../../../core/services/learned_filing_preferences_models.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/utils/byte_formatter.dart';
 import '../../../core/widgets/widgets.dart';
+import '../../bulk_rename/domain/bulk_rename_service.dart';
+import '../../bulk_rename/ui/bulk_rename_dialog.dart';
 import '../../media_review/domain/smart_session_service.dart';
 import '../../media_review/ui/swipe_media_player.dart';
 import '../domain/file_inbox_models.dart';
@@ -28,6 +32,7 @@ class FileInboxPage extends StatefulWidget {
     required this.controller,
     this.swipeReviewService,
     this.smartSessionService,
+    this.bulkRenameService,
     this.playerFactory = defaultSwipeMediaPlayerFactory,
     super.key,
   });
@@ -40,6 +45,9 @@ class FileInboxPage extends StatefulWidget {
 
   /// Optional service providing curated Smart Sessions inside the review workspace.
   final SmartSessionService? smartSessionService;
+
+  /// Optional service enabling the Bulk Rename workflow (`REN-01`–`REN-08`).
+  final BulkRenameService? bulkRenameService;
 
   /// Factory creating [SwipeMediaPlayer] instances for inline audio rows.
   final SwipeMediaPlayerFactory playerFactory;
@@ -315,6 +323,13 @@ class _FileInboxPageState extends State<FileInboxPage> {
                     selectedCount: ctrl.selectedPaths.length,
                     isBusy: ctrl.isExecutingBatch,
                     onPlanSelected: () => _openBatchPlan(items: ctrl.selectedItems),
+                    onRenameSelected: widget.bulkRenameService == null
+                        ? null
+                        : () => _openBulkRename(
+                              ctrl.selectedItems
+                                  .map((item) => item.path)
+                                  .toList(growable: false),
+                            ),
                     onSelectAll: ctrl.selectAllVisible,
                     onClearSelection: ctrl.clearSelection,
                   ),
@@ -662,6 +677,24 @@ class _FileInboxPageState extends State<FileInboxPage> {
     );
   }
 
+  Future<void> _openBulkRename(List<String> paths) async {
+    final service = widget.bulkRenameService;
+    if (service == null || paths.isEmpty) {
+      return;
+    }
+    final result = await showBulkRenameDialog(
+      context: context,
+      service: service,
+      paths: paths,
+    );
+    if (!mounted) {
+      return;
+    }
+    if (result != null && result.renamedCount > 0) {
+      await widget.controller.refresh();
+    }
+  }
+
   Widget _buildRow(
     FileInboxController ctrl,
     FileInboxItem item,
@@ -675,6 +708,15 @@ class _FileInboxPageState extends State<FileInboxPage> {
       onKeepInPlace: () => _handleKeepInPlace(item),
       onMoveToRecovery: () => _handleMoveToRecovery(item),
       onOpenInFolder: () => ctrl.openInFolder(item),
+      onRename: widget.bulkRenameService == null
+          ? null
+          : () {
+              final paths =
+                  ctrl.isSelected(item.path) && ctrl.selectedItems.isNotEmpty
+                  ? ctrl.selectedItems.map((i) => i.path).toList(growable: false)
+                  : <String>[item.path];
+              unawaited(_openBulkRename(paths));
+            },
       isAudioActive: ctrl.activeAudioPath == item.path,
       onActivateAudio: () => ctrl.setActiveAudioPath(item.path),
       onDeactivateAudio: () => ctrl.setActiveAudioPath(null),
@@ -753,11 +795,13 @@ class _SelectionActionBar extends StatelessWidget {
     required this.onPlanSelected,
     required this.onSelectAll,
     required this.onClearSelection,
+    this.onRenameSelected,
   });
 
   final int selectedCount;
   final bool isBusy;
   final VoidCallback onPlanSelected;
+  final VoidCallback? onRenameSelected;
   final VoidCallback onSelectAll;
   final VoidCallback onClearSelection;
 
@@ -792,6 +836,14 @@ class _SelectionActionBar extends StatelessWidget {
             onPressed: isBusy ? null : onClearSelection,
             child: const Text('Clear'),
           ),
+          if (onRenameSelected != null) ...[
+            const SizedBox(width: AppSpacing.xs),
+            OutlinedButton.icon(
+              onPressed: isBusy ? null : onRenameSelected,
+              icon: const Icon(Icons.drive_file_rename_outline, size: 16),
+              label: const Text('Rename'),
+            ),
+          ],
           const SizedBox(width: AppSpacing.xs),
           FilledButton.icon(
             onPressed: isBusy ? null : onPlanSelected,

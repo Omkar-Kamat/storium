@@ -26,6 +26,7 @@ class FileInboxRow extends StatefulWidget {
     this.isSelected = false,
     this.onToggleSelect,
     this.dragItemsProvider,
+    this.onRename,
     this.playerFactory = defaultSwipeMediaPlayerFactory,
     super.key,
   });
@@ -44,6 +45,9 @@ class FileInboxRow extends StatefulWidget {
 
   /// Called when the user chooses to move the file to Recovery.
   final VoidCallback onMoveToRecovery;
+
+  /// Called when the user chooses to rename the file (or selected batch).
+  final VoidCallback? onRename;
 
   /// Called when the user opens the containing folder.
   final VoidCallback onOpenInFolder;
@@ -145,6 +149,12 @@ class _FileInboxRowState extends State<FileInboxRow> {
           icon: Icons.folder_open_outlined,
           onSelected: widget.onOpenInFolder,
         ),
+        if (widget.onRename != null)
+          AppContextMenuItem(
+            label: 'Rename...',
+            icon: Icons.drive_file_rename_outline,
+            onSelected: widget.onRename!,
+          ),
         AppContextMenuItem(
           label: 'Move to Recovery',
           icon: Icons.delete_outline,

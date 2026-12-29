@@ -60,7 +60,7 @@ Copied from [V3_ROADMAP.md](V3_ROADMAP.md). All checkboxes start unchecked and m
 
 - [x] Upgrade Smart Inbox and batch organisation plans.
 - [x] Unify swipe, grid and filmstrip review.
-- [ ] Implement Bulk Rename (collisions, cycles, preview, undo).
+- [x] Implement Bulk Rename (collisions, cycles, preview, undo).
 - [ ] Implement Universal Quick Look (safe, lazy, existing formats).
 - [ ] Implement advanced search and deterministic natural-language filters.
 - [ ] Integrate all organisation actions with operation engine.

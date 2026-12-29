@@ -38,6 +38,7 @@ import 'package:storage_keeper/features/automation/data/local_automation_service
 import 'package:storage_keeper/features/automation/data/local_sorting_rule_service.dart';
 import 'package:storage_keeper/features/automation/data/systemd_scheduler_service.dart';
 import 'package:storage_keeper/features/automation/ui/automation_controller.dart';
+import 'package:storage_keeper/features/bulk_rename/data/local_bulk_rename_service.dart';
 import 'package:storage_keeper/features/cleanup/data/local_cleanup_service.dart';
 import 'package:storage_keeper/features/cleanup/data/local_duplicate_service.dart';
 import 'package:storage_keeper/features/cleanup/data/perceptual_media_analysis_delegate.dart';
@@ -67,6 +68,7 @@ import 'package:storage_keeper/features/file_inbox/data/local_inbox_swipe_review
 import 'package:storage_keeper/features/file_inbox/ui/file_inbox_controller.dart';
 import 'package:storage_keeper/features/media_review/data/local_downloads_inbox_service.dart';
 import 'package:storage_keeper/features/media_review/data/local_smart_session_service.dart';
+import 'package:storage_keeper/features/media_review/data/media_metadata_extractor.dart';
 import 'package:storage_keeper/features/places/data/local_places_service.dart';
 import 'package:storage_keeper/features/places/ui/places_controller.dart';
 import 'package:storage_keeper/features/settings/data/local_settings_bundle_service.dart';
@@ -593,6 +595,13 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
     learnedFilingPreferencesService: learnedFilingPreferencesService,
   );
   final smartSessionService = LocalSmartSessionService();
+  final bulkRenameService = LocalBulkRenameService(
+    operationPipeline: operationPipeline,
+    operationScheduler: operationScheduler,
+    safetyPolicy: safetyPolicy,
+    indexRepository: unifiedIndexRepository,
+    metadataExtractor: const MediaMetadataExtractor(),
+  );
 
   final featureFlagService = DefaultFeatureFlagService(settingsService);
   final initialLabsEnabled = await featureFlagService.isEnabled(
@@ -642,6 +651,7 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
       fileInboxController: fileInboxController,
       inboxSwipeReviewService: inboxSwipeReviewService,
       smartSessionService: smartSessionService,
+      bulkRenameService: bulkRenameService,
       dashboardController: dashboardController,
       autoCareController: autoCareController,
       automationController: automationController,

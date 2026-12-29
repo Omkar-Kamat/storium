@@ -12,6 +12,8 @@ import '../../../core/widgets/app_toast.dart';
 import '../../../core/widgets/empty_state.dart';
 import '../../../core/widgets/resizable_split_pane.dart';
 import '../../../core/widgets/stat_row.dart';
+import '../../bulk_rename/domain/bulk_rename_service.dart';
+import '../../bulk_rename/ui/bulk_rename_dialog.dart';
 import '../../dashboard/domain/storage_category.dart';
 import '../../developer/ui/developer_cache_controller.dart';
 import '../../developer/ui/developer_controller.dart';
@@ -77,6 +79,7 @@ class StorageExplorerPage extends StatefulWidget {
     this.smartCleanupController,
     this.timelineController,
     this.recoveryController,
+    this.bulkRenameService,
     this.developerController,
     this.hibernationController,
     this.externalDrivesController,
@@ -103,6 +106,9 @@ class StorageExplorerPage extends StatefulWidget {
 
   /// Optional controller for the V2 Recovery center.
   final RecoveryController? recoveryController;
+
+  /// Optional service enabling the Bulk Rename workflow (`REN-01`–`REN-08`).
+  final BulkRenameService? bulkRenameService;
 
   /// Optional developer controller providing chosen development folders & repos.
   final DeveloperController? developerController;
@@ -448,6 +454,32 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
     }
   }
 
+  Future<void> _handleBulkRename(ExplorerEntry entry) async {
+    final service = widget.bulkRenameService;
+    if (service == null) {
+      return;
+    }
+    final entries = widget.controller.snapshot?.entries ?? const <ExplorerEntry>[];
+    final targetPaths = entry.isFolder
+        ? <String>[entry.path]
+        : entries
+            .where((e) => !e.isFolder && !e.isProtected)
+            .map((e) => e.path)
+            .toList(growable: false);
+    final paths = targetPaths.isEmpty ? <String>[entry.path] : targetPaths;
+    final result = await showBulkRenameDialog(
+      context: context,
+      service: service,
+      paths: paths,
+    );
+    if (!mounted) {
+      return;
+    }
+    if (result != null && result.renamedCount > 0) {
+      await widget.controller.load(forceReloadIndex: true);
+    }
+  }
+
   List<AppContextMenuItem> _buildContextMenuItems(ExplorerEntry entry) {
     return <AppContextMenuItem>[
       if (entry.isFolder)
@@ -488,6 +520,12 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
         isDividerBefore: true,
         onSelected: () => unawaited(_handleShowInFolder(entry)),
       ),
+      if (widget.bulkRenameService != null && !entry.isProtected)
+        AppContextMenuItem(
+          label: 'Bulk rename...',
+          icon: Icons.drive_file_rename_outline,
+          onSelected: () => unawaited(_handleBulkRename(entry)),
+        ),
       AppContextMenuItem(
         label: entry.isSystemProtected
             ? 'System protected'

@@ -21,6 +21,7 @@ import 'package:storage_keeper/features/activity/ui/activity_controller.dart';
 import 'package:storage_keeper/features/activity/ui/activity_page.dart';
 import 'package:storage_keeper/features/auto_care/ui/auto_care_controller.dart';
 import 'package:storage_keeper/features/automation/ui/automation_controller.dart';
+import 'package:storage_keeper/features/bulk_rename/domain/bulk_rename_service.dart';
 import 'package:storage_keeper/features/dashboard/domain/recommendation_models.dart';
 import 'package:storage_keeper/features/dashboard/domain/storage_category.dart';
 import 'package:storage_keeper/features/dashboard/ui/dashboard_controller.dart';
@@ -72,6 +73,7 @@ class AppShell extends StatefulWidget {
     this.fileInboxController,
     this.inboxSwipeReviewService,
     this.smartSessionService,
+    this.bulkRenameService,
     this.dashboardController,
     this.autoCareController,
     this.automationController,
@@ -131,6 +133,9 @@ class AppShell extends StatefulWidget {
 
   /// Optional service providing curated Smart Sessions in the review workspace.
   final SmartSessionService? smartSessionService;
+
+  /// Optional service enabling the Bulk Rename workflow (`REN-01`–`REN-08`).
+  final BulkRenameService? bulkRenameService;
 
   /// Optional controller shared for storage scan triggering.
   final DashboardController? dashboardController;
@@ -447,6 +452,7 @@ class _AppShellState extends State<AppShell> {
               smartCleanupController: widget.smartCleanupController,
               timelineController: widget.storageTimelineController,
               recoveryController: widget.recoveryController,
+              bulkRenameService: widget.bulkRenameService,
               developerController: widget.developerController,
               hibernationController: widget.developerCacheController,
               externalDrivesController: widget.externalDrivesController,
@@ -501,6 +507,7 @@ class _AppShellState extends State<AppShell> {
               controller: widget.fileInboxController!,
               swipeReviewService: widget.inboxSwipeReviewService,
               smartSessionService: widget.smartSessionService,
+              bulkRenameService: widget.bulkRenameService,
             ),
       V2Destination.maintain => UpdatesPage(
         key: const ValueKey(V2Destination.maintain),

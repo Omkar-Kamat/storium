@@ -12,6 +12,7 @@ import 'package:storage_keeper/core/theme/app_theme.dart';
 import 'package:storage_keeper/features/activity/ui/activity_controller.dart';
 import 'package:storage_keeper/features/auto_care/ui/auto_care_controller.dart';
 import 'package:storage_keeper/features/automation/ui/automation_controller.dart';
+import 'package:storage_keeper/features/bulk_rename/domain/bulk_rename_service.dart';
 import 'package:storage_keeper/features/dashboard/ui/dashboard_controller.dart';
 import 'package:storage_keeper/features/dashboard/ui/home_controller.dart';
 import 'package:storage_keeper/features/developer/ui/dependency_manager_controller.dart';
@@ -47,6 +48,7 @@ class StorageKeeperApp extends StatelessWidget {
     this.fileInboxController,
     this.inboxSwipeReviewService,
     this.smartSessionService,
+    this.bulkRenameService,
     this.dashboardController,
     this.autoCareController,
     this.automationController,
@@ -106,6 +108,9 @@ class StorageKeeperApp extends StatelessWidget {
 
   /// Optional service providing curated Smart Sessions in the review workspace.
   final SmartSessionService? smartSessionService;
+
+  /// Optional service enabling the Bulk Rename workflow (`REN-01`–`REN-08`).
+  final BulkRenameService? bulkRenameService;
 
   /// Optional controller wired for storage scan triggering.
   final DashboardController? dashboardController;
@@ -182,6 +187,7 @@ class StorageKeeperApp extends StatelessWidget {
         fileInboxController: fileInboxController,
         inboxSwipeReviewService: inboxSwipeReviewService,
         smartSessionService: smartSessionService,
+        bulkRenameService: bulkRenameService,
         dashboardController: dashboardController,
         autoCareController: autoCareController,
         automationController: automationController,

@@ -269,6 +269,9 @@ class DefaultOperationPipeline implements OperationPipeline {
       );
     }
 
+    final virtualRemoved = <String>{};
+    final virtualCreated = <String>{};
+
     for (final step in plan.steps) {
       // SAF-12: Never automatically purge recoverable personal files.
       if (step.kind == PipelineOperationKind.purge &&
@@ -287,18 +290,25 @@ class DefaultOperationPipeline implements OperationPipeline {
       }
 
       // Skip source existence check during pre-check only if we want to report
-      // sourceMissing cleanly.
-      final srcType = await fileSystem.entityType(step.sourcePath);
-      if (srcType == FileSystemEntityType.notFound) {
-        blocking.add(
-          OperationStepCheckIssue(
-            stepIndex: step.stepIndex,
-            sourcePath: step.sourcePath,
-            code: OperationFailureCode.sourceMissing,
-            message: 'Source no longer exists: ${step.sourcePath}',
-          ),
-        );
-        continue;
+      // sourceMissing cleanly. For intra-batch rename chains/cycles, an earlier
+      // step in the same plan may create the temporary or chained source.
+      final createdEarlier =
+          plan.kind == PipelineOperationKind.rename &&
+          virtualCreated.contains(step.sourcePath) &&
+          !virtualRemoved.contains(step.sourcePath);
+      if (!createdEarlier) {
+        final srcType = await fileSystem.entityType(step.sourcePath);
+        if (srcType == FileSystemEntityType.notFound) {
+          blocking.add(
+            OperationStepCheckIssue(
+              stepIndex: step.stepIndex,
+              sourcePath: step.sourcePath,
+              code: OperationFailureCode.sourceMissing,
+              message: 'Source no longer exists: ${step.sourcePath}',
+            ),
+          );
+          continue;
+        }
       }
 
       // SafetyPolicy check (protected paths, sync folder warning, containment).
@@ -344,8 +354,23 @@ class DefaultOperationPipeline implements OperationPipeline {
       // Never overwrite a conflicting destination file silently.
       if (step.destinationPath != null &&
           step.kind != PipelineOperationKind.purge) {
-        final dstType = await fileSystem.entityType(step.destinationPath!);
-        if (dstType != FileSystemEntityType.notFound &&
+        final destPath = step.destinationPath!;
+        final vacatedSource =
+            step.extraUndoData?['vacated_source'] as String?;
+        final vacatedEarlier =
+            plan.kind == PipelineOperationKind.rename &&
+            ((virtualRemoved.contains(destPath) &&
+                    !virtualCreated.contains(destPath)) ||
+                (vacatedSource != null &&
+                    virtualRemoved.contains(vacatedSource)));
+        final occupiedEarlier =
+            plan.kind == PipelineOperationKind.rename &&
+            virtualCreated.contains(destPath) &&
+            !virtualRemoved.contains(destPath);
+        final dstType = vacatedEarlier
+            ? FileSystemEntityType.notFound
+            : await fileSystem.entityType(destPath);
+        if ((occupiedEarlier || dstType != FileSystemEntityType.notFound) &&
             plan.conflictStrategy == OperationConflictStrategy.fail) {
           blocking.add(
             OperationStepCheckIssue(
@@ -359,6 +384,15 @@ class DefaultOperationPipeline implements OperationPipeline {
             ),
           );
           continue;
+        }
+      }
+
+      if (plan.kind == PipelineOperationKind.rename) {
+        virtualRemoved.add(step.sourcePath);
+        virtualCreated.remove(step.sourcePath);
+        if (step.destinationPath != null) {
+          virtualCreated.add(step.destinationPath!);
+          virtualRemoved.remove(step.destinationPath!);
         }
       }
 
