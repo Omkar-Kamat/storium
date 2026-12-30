@@ -1258,3 +1258,21 @@ lib/
   - `flutter test -j 2 --no-pub`: all 512 tests passing.
   - `dart run benchmarks/regression_gate.dart ...`: 30/30 checks passed.
 - **Next:** Prompt 38 (security and accessibility review).
+
+## V3 Entry 37 — 2026-12-30 (Pre-Release Security, Privacy, Visual & Accessibility Review)
+
+- **Status:** Completed pre-release security, privacy, visual, and accessibility review on `v3/develop` (no new features):
+  - **Security & Helper Audit ([`docs/V3_SECURITY_REVIEW.md`](V3_SECURITY_REVIEW.md)):** Traced all file-mutating paths (`DefaultOperationPipeline`, `LocalOperationFileSystem`, `SafeTrashService`, `SafeFileMover`, `DatabaseBackupManager`, `InstallationMigrationService`, `SystemdSchedulerService`, `FileManagerIntegrationService`, developer cache/git/dependency services, `LocalAutoCareService`, `HeadlessTaskRunner`) and the full `io.github.omkarkamat.storium.Maintenance` D-Bus helper interface (`storium-maintenance-helper`, Polkit `.policy`, systemd unit, `PkexecFallbackAdapter`). Confirmed no unrestricted root endpoint, no stored credentials, `isRunningAsRoot()` guard in `lib/main.dart`, and protected targets blocked on every path.
+  - **Privacy Audit:** Confirmed personal-file analysis stays strictly local (only UNIX domain socket `/run/dbus/system_bus_socket` in `DbusSystemClient` and static release-notes URL constants in `developer_toolchain_parsers.dart`) and exclusions (`ProtectedLocationChecker`, `never_touch_folders`, `media_excluded_folders`) are enforced.
+  - **Accessibility & Visual Audit:** Verified light/dark WCAG AA contrast (`>= 4.5:1`), compact `960x640` rendering across all 6 destinations, `2.0x` text scale, keyboard-only navigation (`Alt+1..6`, `Ctrl+K`, `Ctrl+,`, `F5`), screen reader `Semantics`, and `MediaQuery.disableAnimationsOf(context)` reduced motion.
+  - **Critical Findings Fixed:**
+    1. `SafeFileMover.moveFile` & `undoMove` ([`lib/core/services/safe_file_mover.dart`](../lib/core/services/safe_file_mover.dart)): Added `SafetyPolicy.validateOperation` before `Directory.create(recursive: true)` so non-existent subdirectories inside protected locations are never created before blocking.
+    2. `SafeTrashService` ([`lib/core/services/safe_trash_service.dart`](../lib/core/services/safe_trash_service.dart)): Forwarded `entryPoint` in `purgeExpired`, `purgeSelected`, and `emptyRecovery` to `_purgeEntries`.
+    3. `storium-maintenance-helper` ([`packaging/helper/storium-maintenance-helper`](../packaging/helper/storium-maintenance-helper)): `_verify_snap_revisions_disabled` now fails closed (`HelperError`) when `snap list --all` exits non-zero.
+  - **Regression Tests Added:** Added `SafeFileMover` protected-directory test in [`test/core/safety/safety_policy_test.dart`](../test/core/safety/safety_policy_test.dart) and fail-closed Snap revision test in [`test/helper/test_storium_maintenance_helper.py`](../test/helper/test_storium_maintenance_helper.py).
+  - **Updated [`docs/V3_PROGRESS.md`](V3_PROGRESS.md):** Checked off `Authentication and file-operation security review.` and `Resolve usability, visual, accessibility and reliability regressions.`
+- **Verification:**
+  - `flutter analyze`: 0 issues.
+  - `python3 test/helper/test_storium_maintenance_helper.py -v`: 10/10 passed.
+  - `flutter test` (security, safety, and visual/a11y suites): 59/59 passed (full 512-test suite also passed prior to final test additions).
+- **Next:** Prompt 39 (packaging and release).

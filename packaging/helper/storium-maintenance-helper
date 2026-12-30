@@ -730,7 +730,10 @@ class MaintenanceService:
     ) -> None:
         code, stdout, _ = self._command_runner(["/usr/bin/snap", "list", "--all"])
         if code != 0:
-            return
+            raise HelperError(
+                "io.github.omkarkamat.storium.Error.CommandFailed",
+                "Unable to verify Snap revision state before removal.",
+            )
         disabled_pairs: set[tuple[str, str]] = set()
         for line in stdout.splitlines()[1:]:
             cols = line.split()

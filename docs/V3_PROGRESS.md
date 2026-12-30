@@ -91,8 +91,8 @@ Copied from [V3_ROADMAP.md](V3_ROADMAP.md). All checkboxes start unchecked and m
 
 - [x] End-to-end, filesystem compatibility and failure tests.
 - [x] Final controlled scanner/application benchmarks and regression gates.
-- [ ] Authentication and file-operation security review.
-- [ ] Resolve usability, visual, accessibility and reliability regressions.
+- [x] Authentication and file-operation security review.
+- [x] Resolve usability, visual, accessibility and reliability regressions.
 - [ ] Validate packaging, upgrade and safe uninstallation.
 - [ ] Publish docs, changelog and verified release artifacts.
 
@@ -106,4 +106,5 @@ Copied from [V3_ROADMAP.md](V3_ROADMAP.md). All checkboxes start unchecked and m
 | `SAF-06`, `SAF-07`, `SAF-08`, `OPS-08` | `test/core/operations/operation_fault_injection_test.dart` (journal-boundary, write-boundary, `ENOSPC`, `EACCES`, `ENODEV` fault injection & crash recovery across all 6 `PipelineOperationKind` values: `move`, `rename`, `trash`, `restore`, `purge`, `packageMaintenance`) | 27/27 passed (`flutter test`) |
 | `SCN-*`, `IDX-*`, `REN-*`, `SAF-01`, `SAF-08`, `AUTH-01`, `AUTH-03`, `AUTH-09`, `AUTH-12` | `test/integration/end_to_end_workflows_test.dart` (scan → review → bulk rename & organise → undo; cleanup → Recovery → restore & purge; maintenance plan single-auth batch, session reuse, lock revocation) | 3/3 passed (`flutter test`) |
 | `PRF-04`–`PRF-10` | [`docs/V3_PERFORMANCE_REPORT.md`](V3_PERFORMANCE_REPORT.md), [`benchmarks/regression_gate.dart`](../benchmarks/regression_gate.dart) (10K/100K/1M release benchmarks, stage breakdown, 100K Impeller frame time, 30/30 regression gate checks), [`test/core/scanner/performance_regression_gate_test.dart`](../test/core/scanner/performance_regression_gate_test.dart) | 30/30 gate checks passed; 4/4 suite tests passed |
+| `AUTH-*`, `SAF-*`, `PRV`, `UI-04`, `UI-06`, `UI-09` | [`docs/V3_SECURITY_REVIEW.md`](V3_SECURITY_REVIEW.md), `test/core/safety/safety_policy_test.dart`, `test/core/services/safe_trash_service_test.dart`, `test/core/auth/admin_session_service_test.dart`, `test/accessibility_test.dart`, `test/core/widgets/visual_accessibility_suite_test.dart`, `test/helper/test_storium_maintenance_helper.py` | 59/59 Flutter security/a11y tests passed; 10/10 helper tests passed |
 | Full regression suite | `flutter analyze --no-pub` (0 issues), `flutter test -j 2 --no-pub` (512 tests), `python3 -m unittest discover -s test/helper` (9 tests) | Passed |

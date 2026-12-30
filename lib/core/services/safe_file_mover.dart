@@ -187,6 +187,28 @@ class SafeFileMover {
       );
     }
 
+    try {
+      await _safetyPolicy.validateOperation(
+        SafetyCheckRequest(
+          entryPoint: entryPoint,
+          operation: SafetyOperationKind.filing,
+          sourcePath: sourcePath,
+          destinationPath: destinationDir,
+          destinationRoot: destinationDir,
+          approval: approval,
+          expectedIdentity: expectedIdentity,
+        ),
+      );
+    } on SafetyPolicyException catch (error) {
+      final code = switch (error.code) {
+        SafetyViolationCode.identityMismatch =>
+          OperationFailureCode.identityMismatch,
+        SafetyViolationCode.sourceMissing => OperationFailureCode.sourceMissing,
+        _ => OperationFailureCode.safetyBlocked,
+      };
+      throw _mapFailureToSafeMoveException(code, error.message);
+    }
+
     final dir = Directory(destinationDir);
     try {
       if (!await dir.exists()) {
@@ -278,6 +300,23 @@ class SafeFileMover {
     }
 
     final originalDir = _dirname(record.originalPath);
+    try {
+      await _safetyPolicy.validateOperation(
+        SafetyCheckRequest(
+          entryPoint: entryPoint,
+          operation: SafetyOperationKind.restore,
+          sourcePath: record.destinationPath,
+          destinationPath: originalDir,
+          destinationRoot: originalDir,
+          approval: SafetyApproval.confirmed,
+        ),
+      );
+    } on SafetyPolicyException catch (error) {
+      throw _mapFailureToSafeMoveException(
+        OperationFailureCode.safetyBlocked,
+        error.message,
+      );
+    }
     final dir = Directory(originalDir);
     if (!await dir.exists()) {
       await dir.create(recursive: true);

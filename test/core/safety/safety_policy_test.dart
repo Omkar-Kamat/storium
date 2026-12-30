@@ -691,5 +691,28 @@ void main() {
         ),
       );
     });
+
+    test(
+      'SafeFileMover blocks protected destination before creating directories',
+      () async {
+        final srcFile = File('${workDir.path}/sample.txt')
+          ..writeAsStringSync('hello');
+        final protectedDest = '${homeDir.path}/.ssh/new_subdir';
+        final mover = SafeFileMover(
+          actionLogRepository: actionLogRepo,
+          safetyPolicy: policy,
+        );
+
+        await expectLater(
+          mover.moveFile(
+            sourcePath: srcFile.path,
+            destinationDir: protectedDest,
+          ),
+          throwsA(isA<SafeMoveException>()),
+        );
+        expect(Directory(protectedDest).existsSync(), isFalse);
+        expect(srcFile.existsSync(), isTrue);
+      },
+    );
   });
 }

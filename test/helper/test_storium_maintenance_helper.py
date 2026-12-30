@@ -404,6 +404,35 @@ class MaintenanceHelperTests(unittest.TestCase):
             self.calls,
         )
 
+    def test_snap_remove_revision_fails_closed_when_snap_list_fails(self) -> None:
+        def failing_runner(cmd: list[str]) -> tuple[int, str, str]:
+            return (1, "", "snapd unavailable")
+
+        svc = helper.MaintenanceService(
+            identity_resolver=lambda s: self.identities[s],
+            polkit_authorizer=lambda _id, _act: (True, False),
+            command_runner=failing_runner,
+            clock=self.clock,
+        )
+        sid, _ = svc.open_session(
+            sender=":1.10",
+            mode="per_session",
+            inactivity_timeout_minutes=15,
+            allowed_operations=["snap.remove_revision"],
+            plan_digest="abc",
+            lock_on_screen_lock=True,
+        )
+        with self.assertRaises(helper.HelperError) as ctx:
+            svc.execute_operation(
+                sender=":1.10",
+                session_id=sid,
+                operation_id="snap.remove_revision",
+                payload_json=json.dumps(
+                    {"targets": [{"name": "firefox", "revision": "1234"}]}
+                ),
+            )
+        self.assertTrue(ctx.exception.dbus_error.endswith("CommandFailed"))
+
 
 if __name__ == "__main__":
     unittest.main()
