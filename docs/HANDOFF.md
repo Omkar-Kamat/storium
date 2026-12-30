@@ -1292,3 +1292,13 @@ lib/
     3. **Non-`ext4` kernel mounts:** Real `ext4`/`tmpfs` I/O tested; `btrfs`, `ntfs`, `exfat`, and `iso9660` verified via `FilesystemCapabilities` and `caseInsensitiveProbe`.
   - **Deferred for Later Version (`docs/V3_SPEC.md` §6):** Similar-video detection, acoustic fingerprinting, face grouping, transcription; OCR/content indexing/semantic embeddings; tags & smart collections; media compression/conversion/editing; expanded Docker/AI/Git/SDK/licence expansion; storage forecasting; network-drive indexing & full backup suite; native Rust/C++ scanner; Windows/macOS/other distros/architectures; accounts/cloud sync/chatbot/plugin marketplace; full file manager/media player/app store/process manager.
 - **Next:** Await user approval of deviations (and optional Snap build environment / `snapcraft` decision) before creating the `v3.0.0` release tag.
+
+## V3 Entry 39 — 2026-12-30 (CI Workflow, `main` Merge & `v3.0.0` Release Tag)
+
+- **Status:** User approved proceeding with the `v3.0.0` release:
+  - Added [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) to run `flutter analyze`, `flutter test -j 2`, `python3 -m unittest discover -s test/helper`, `desktop-file-validate`, and `appstreamcli validate --no-net` on pushes and pull requests to `main`, `develop`, and `v3/develop` (plus `workflow_dispatch`).
+  - Fast-forwarded `main` to `v3/develop`, created annotated tag `v3.0.0`, and pushed `v3/develop`, `main`, and `v3.0.0` to `origin` to trigger both `CI` and `Release` GitHub Actions workflows.
+- **Verification:**
+  - `flutter analyze --no-pub`: 0 issues.
+  - `python3 -m unittest discover -s test/helper`: 10/10 passed.
+  - `flutter test -j 2 --no-pub`: all 513 tests passed (verified on `06f4234`; only `.github/workflows/ci.yml` and `docs/HANDOFF.md` added on top).
