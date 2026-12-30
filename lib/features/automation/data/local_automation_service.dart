@@ -168,9 +168,12 @@ class LocalAutomationService implements AutomationService {
 
   @override
   Future<AutomationConfig> saveJobConfig(AutomationJobConfig jobConfig) async {
+    final sanitized = jobConfig.task == AutomationTaskKind.purgeExpiredTrash
+        ? jobConfig.copyWith(isEnabled: false)
+        : jobConfig;
     final jobs = await _readJobs();
     final updated = jobs
-        .map((j) => j.task == jobConfig.task ? jobConfig : j)
+        .map((j) => j.task == sanitized.task ? sanitized : j)
         .toList(growable: false);
     await _writeJobs(updated);
     await schedulerService.syncJobs(updated);
@@ -430,21 +433,15 @@ class LocalAutomationService implements AutomationService {
         );
       }
 
-      final purgeResult = await safeTrashService.purgeExpired(asOf: now);
-      final formatted = ByteFormatter.format(purgeResult.freedBytes);
       return AutomationTaskRunResult(
         task: AutomationTaskKind.purgeExpiredTrash,
         dryRun: false,
-        success: purgeResult.failures.isEmpty,
-        summary: purgeResult.purgedCount == 0
-            ? 'No expired Safe Trash items to purge.'
-            : 'Purged ${purgeResult.purgedCount} expired Safe Trash item(s) ($formatted).',
+        success: false,
+        summary:
+            'Recovery is never purged automatically. Review and purge items manually in Activity.',
+        errorMessage:
+            'Automatic Recovery purge is disabled to protect recoverable files.',
         ranAt: now,
-        itemsAffected: purgeResult.purgedCount,
-        bytesReclaimed: purgeResult.freedBytes,
-        errorMessage: purgeResult.failures.isEmpty
-            ? null
-            : '${purgeResult.failures.length} expired item(s) failed to purge.',
       );
     } catch (error) {
       return AutomationTaskRunResult(

@@ -5,6 +5,7 @@ import 'package:storage_keeper/core/database/database.dart';
 import 'package:storage_keeper/core/services/safe_trash_models.dart';
 import 'package:storage_keeper/core/services/safe_trash_service.dart';
 import 'package:storage_keeper/core/services/settings_service.dart';
+import 'package:storage_keeper/features/auto_care/domain/auto_care_models.dart';
 import 'package:storage_keeper/features/automation/data/headless_cli_parser.dart';
 import 'package:storage_keeper/features/automation/data/headless_task_runner.dart';
 import 'package:storage_keeper/features/automation/data/local_automation_service.dart';
@@ -226,6 +227,7 @@ class _FakeUpdateService implements UpdateService {
 
 class _FakeSchedulerService implements AutomationSchedulerService {
   List<AutomationJobConfig> lastSynced = const <AutomationJobConfig>[];
+  bool autoCareSynced = false;
 
   @override
   Future<bool> isAvailable() async => true;
@@ -238,6 +240,17 @@ class _FakeSchedulerService implements AutomationSchedulerService {
   Future<void> syncJobs(List<AutomationJobConfig> jobs) async {
     lastSynced = jobs;
   }
+
+  @override
+  Future<void> syncAutoCare({
+    required bool enabled,
+    AutoCarePreferences? preferences,
+  }) async {
+    autoCareSynced = enabled;
+  }
+
+  @override
+  Future<bool> isAutoCareRegistered() async => autoCareSynced;
 }
 
 void main() {
@@ -447,8 +460,9 @@ void main() {
       expect(safeTrash.purgeCalls, 0);
 
       final live = await service.runTask(AutomationTaskKind.purgeExpiredTrash);
-      expect(live.itemsAffected, 1);
-      expect(safeTrash.purgeCalls, 1);
+      expect(live.success, isFalse);
+      expect(live.summary, contains('never purged automatically'));
+      expect(safeTrash.purgeCalls, 0);
     });
 
     test('installUpdates only installs non-interactive Flatpak updates', () async {

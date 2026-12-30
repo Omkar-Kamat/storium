@@ -34,6 +34,7 @@ import 'package:storage_keeper/features/activity/data/local_activity_service.dar
 import 'package:storage_keeper/features/activity/ui/activity_controller.dart';
 import 'package:storage_keeper/features/applications/data/local_application_service.dart';
 import 'package:storage_keeper/features/applications/ui/applications_controller.dart';
+import 'package:storage_keeper/features/auto_care/data/auto_care_file_change_trigger.dart';
 import 'package:storage_keeper/features/auto_care/data/local_auto_care_service.dart';
 import 'package:storage_keeper/features/auto_care/ui/auto_care_controller.dart';
 import 'package:storage_keeper/features/automation/data/headless_cli_parser.dart';
@@ -595,17 +596,39 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
     settingsService: settingsService,
     actionLogRepository: actionLogRepository,
     notificationService: notificationService,
-    schedulerService: SystemdSchedulerService(),
+    schedulerService: schedulerService,
     smartCleanupService: smartCleanupService,
     cleanupService: cleanupService,
     safeTrashService: safeTrashService,
     protectedLocationsRepository: protectedLocationsRepository,
     updateService: updateService,
     fileInboxService: fileInboxService,
-    onSyncSystemdAutoCare: (enabled) =>
-        syncSystemdAutoCareUnit(enabled: enabled),
+    adminSessionService: adminSessionService,
+    sortingRuleService: sortingRuleService,
+    learnedFilingPreferencesService: learnedFilingPreferencesService,
+    safeFileMover: fileMover,
+    safetyPolicy: safetyPolicy,
   );
   final autoCareController = AutoCareController(service: autoCareService);
+  final homeRootPath = Platform.environment['HOME'];
+  if (homeRootPath != null && homeRootPath.isNotEmpty) {
+    final fileChangeTrigger = AutoCareFileChangeTrigger(
+      watcher: indexWatcher,
+      shouldSuppressRefresh: () async {
+        final config = await autoCareService.loadConfig();
+        return config.isPaused;
+      },
+      onRefreshIndex: (dirtyDirs, needsReconciliation) async {
+        await indexScanCoordinator
+            .openRoot(IndexScanCoordinatorRequest(rootPath: homeRootPath))
+            .drain<void>();
+      },
+      onRefreshRecommendations: () async {
+        await attentionFeedEngine.refresh();
+      },
+    );
+    fileChangeTrigger.start();
+  }
   final placesService = LocalPlacesService(
     favouriteFoldersRepository: favouriteFoldersRepository,
     protectedLocationsRepository: protectedLocationsRepository,

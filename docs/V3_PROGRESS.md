@@ -72,7 +72,7 @@ Copied from [V3_ROADMAP.md](V3_ROADMAP.md). All checkboxes start unchecked and m
 - [x] Application inventory, removal preview and maintenance improvements.
 - [x] Integrate administrator session into supported maintenance workflows.
 - [x] Upgrade Project Hibernation and implement Wake Project.
-- [ ] Consolidate Auto Care and legacy automation.
+- [x] Consolidate Auto Care and legacy automation.
 - [ ] Persistent external-drive profiles and offline catalogue.
 
 **Exit gate:** All 16 core capabilities implemented; one password prompt per supported authorised session where native policy allows; no unauthorised automatic privilege use; external disconnections safe.

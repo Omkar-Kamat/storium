@@ -7,6 +7,7 @@ import 'package:storage_keeper/core/services/safe_file_mover.dart';
 import 'package:storage_keeper/core/services/safe_trash_service.dart';
 import 'package:storage_keeper/core/services/settings_service.dart';
 import 'package:storage_keeper/features/auto_care/data/local_auto_care_service.dart';
+import 'package:storage_keeper/features/auto_care/domain/auto_care_models.dart';
 import 'package:storage_keeper/features/automation/data/headless_cli_parser.dart';
 import 'package:storage_keeper/features/automation/data/headless_task_runner.dart';
 import 'package:storage_keeper/features/automation/data/local_automation_service.dart';
@@ -36,6 +37,15 @@ class _NoopSchedulerService implements AutomationSchedulerService {
 
   @override
   Future<void> syncJobs(List<AutomationJobConfig> jobs) async {}
+
+  @override
+  Future<void> syncAutoCare({
+    required bool enabled,
+    AutoCarePreferences? preferences,
+  }) async {}
+
+  @override
+  Future<bool> isAutoCareRegistered() async => false;
 }
 
 class _FakeUpdateCommandRunner implements UpdateCommandRunner {

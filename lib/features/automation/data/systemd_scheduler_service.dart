@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import '../../auto_care/domain/auto_care_models.dart';
 import '../domain/automation_models.dart';
 import '../domain/automation_scheduler_service.dart';
 
@@ -29,7 +30,8 @@ typedef SystemdCommandRunner = Future<SystemdCommandResult> Function(
 );
 
 /// Pure-Dart [AutomationSchedulerService] using Linux `systemd` user timers
-/// under `~/.config/systemd/user/`.
+/// under `~/.config/systemd/user/` for both unified Auto Care and legacy
+/// automation tasks (`AUT-01`, `CON-04`).
 class SystemdSchedulerService implements AutomationSchedulerService {
   /// Creates a [SystemdSchedulerService].
   SystemdSchedulerService({
@@ -39,6 +41,9 @@ class SystemdSchedulerService implements AutomationSchedulerService {
   })  : _explicitUserDir = systemdUserDirectory,
         _explicitExecutablePath = executablePath,
         _commandRunner = commandRunner ?? _defaultCommandRunner;
+
+  /// Base unit name for the single unified Auto Care timer/service.
+  static const String autoCareUnitBaseName = 'storage-keeper-auto-care';
 
   final String? _explicitUserDir;
   final String? _explicitExecutablePath;
@@ -116,6 +121,86 @@ class SystemdSchedulerService implements AutomationSchedulerService {
   }
 
   @override
+  Future<bool> isAutoCareRegistered() async {
+    final timerFile = File(
+      '$systemdUserDirectoryPath/$autoCareUnitBaseName.timer',
+    );
+    if (!timerFile.existsSync()) {
+      return false;
+    }
+    try {
+      final result = await _commandRunner('systemctl', const <String>[
+        '--user',
+        'is-enabled',
+        '$autoCareUnitBaseName.timer',
+      ]);
+      return result.exitCode == 0;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
+  Future<void> syncAutoCare({
+    required bool enabled,
+    AutoCarePreferences? preferences,
+  }) async {
+    final userDir = Directory(systemdUserDirectoryPath);
+    if (!userDir.existsSync()) {
+      userDir.createSync(recursive: true);
+    }
+
+    final systemctlAvailable = await isAvailable();
+
+    // Ensure no duplicate legacy per-task timers remain active alongside
+    // the unified Auto Care timer (`CON-04`).
+    for (final task in AutomationTaskKind.values) {
+      await _removeUnit(unitBaseName(task), systemctlAvailable);
+    }
+
+    final serviceFile = File(
+      '$systemdUserDirectoryPath/$autoCareUnitBaseName.service',
+    );
+    final timerFile = File(
+      '$systemdUserDirectoryPath/$autoCareUnitBaseName.timer',
+    );
+
+    if (enabled) {
+      final escapedExe = _executablePath.replaceAll('"', '\\"');
+      serviceFile.writeAsStringSync(
+        '[Unit]\n'
+        'Description=Storage Keeper Auto Care\n\n'
+        '[Service]\n'
+        'Type=oneshot\n'
+        'Nice=19\n'
+        'IOSchedulingClass=idle\n'
+        'ExecStart="$escapedExe" --headless --task=auto-care\n',
+      );
+      timerFile.writeAsStringSync(_buildAutoCareTimerUnit(preferences));
+    } else {
+      await _removeUnit(autoCareUnitBaseName, systemctlAvailable);
+    }
+
+    if (!systemctlAvailable) {
+      return;
+    }
+
+    await _commandRunner('systemctl', const <String>[
+      '--user',
+      'daemon-reload',
+    ]);
+
+    if (enabled) {
+      await _commandRunner('systemctl', const <String>[
+        '--user',
+        'enable',
+        '--now',
+        '$autoCareUnitBaseName.timer',
+      ]);
+    }
+  }
+
+  @override
   Future<void> syncJobs(List<AutomationJobConfig> jobs) async {
     final userDir = Directory(systemdUserDirectoryPath);
     if (!userDir.existsSync()) {
@@ -129,24 +214,15 @@ class SystemdSchedulerService implements AutomationSchedulerService {
       final serviceFile = File('$systemdUserDirectoryPath/$base.service');
       final timerFile = File('$systemdUserDirectoryPath/$base.timer');
 
-      if (job.isEnabled) {
+      // Never schedule automatic Recovery purge (`AUT-10` / safety).
+      final shouldEnable =
+          job.isEnabled && job.task != AutomationTaskKind.purgeExpiredTrash;
+
+      if (shouldEnable) {
         serviceFile.writeAsStringSync(_buildServiceUnit(job));
         timerFile.writeAsStringSync(_buildTimerUnit(job));
       } else {
-        if (systemctlAvailable) {
-          await _commandRunner('systemctl', <String>[
-            '--user',
-            'disable',
-            '--now',
-            '$base.timer',
-          ]);
-        }
-        if (serviceFile.existsSync()) {
-          serviceFile.deleteSync();
-        }
-        if (timerFile.existsSync()) {
-          timerFile.deleteSync();
-        }
+        await _removeUnit(base, systemctlAvailable);
       }
     }
 
@@ -160,7 +236,8 @@ class SystemdSchedulerService implements AutomationSchedulerService {
     ]);
 
     for (final job in jobs) {
-      if (!job.isEnabled) {
+      if (!job.isEnabled ||
+          job.task == AutomationTaskKind.purgeExpiredTrash) {
         continue;
       }
       final base = unitBaseName(job.task);
@@ -171,6 +248,56 @@ class SystemdSchedulerService implements AutomationSchedulerService {
         '$base.timer',
       ]);
     }
+  }
+
+  Future<void> _removeUnit(String base, bool systemctlAvailable) async {
+    final serviceFile = File('$systemdUserDirectoryPath/$base.service');
+    final timerFile = File('$systemdUserDirectoryPath/$base.timer');
+    if (systemctlAvailable && timerFile.existsSync()) {
+      await _commandRunner('systemctl', <String>[
+        '--user',
+        'disable',
+        '--now',
+        '$base.timer',
+      ]);
+    }
+    if (serviceFile.existsSync()) {
+      serviceFile.deleteSync();
+    }
+    if (timerFile.existsSync()) {
+      timerFile.deleteSync();
+    }
+  }
+
+  String _buildAutoCareTimerUnit(AutoCarePreferences? preferences) {
+    final prefs = preferences ?? const AutoCarePreferences();
+    final buffer = StringBuffer()
+      ..writeln('[Unit]')
+      ..writeln('Description=Storage Keeper Auto Care Timer')
+      ..writeln()
+      ..writeln('[Timer]');
+
+    if (prefs.maintenanceWindowEnabled) {
+      final hour = prefs.maintenanceWindowStartHour.clamp(0, 23);
+      final hh = hour.toString().padLeft(2, '0');
+      buffer
+        ..writeln('OnCalendar=*-*-* $hh:00:00')
+        ..writeln('RandomizedDelaySec=15m')
+        ..writeln('Persistent=true');
+    } else {
+      buffer
+        ..writeln('OnBootSec=15min')
+        ..writeln('OnUnitActiveSec=1d')
+        ..writeln('RandomizedDelaySec=2h')
+        ..writeln('Persistent=true');
+    }
+
+    buffer
+      ..writeln()
+      ..writeln('[Install]')
+      ..writeln('WantedBy=timers.target');
+
+    return buffer.toString();
   }
 
   String _buildServiceUnit(AutomationJobConfig job) {

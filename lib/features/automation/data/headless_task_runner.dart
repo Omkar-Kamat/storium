@@ -1,5 +1,7 @@
+import '../../../core/auth/admin_session_service.dart';
 import '../../../core/database/database.dart';
 import '../../../core/safety/safety.dart';
+import '../../../core/services/learned_filing_preferences_service.dart';
 import '../../../core/services/notification_service.dart';
 import '../../../core/services/safe_trash_service.dart';
 import '../../../core/services/settings_service.dart';
@@ -14,6 +16,7 @@ import '../domain/automation_models.dart';
 import '../domain/automation_service.dart';
 import 'headless_cli_parser.dart';
 import 'local_automation_service.dart';
+import 'local_sorting_rule_service.dart';
 import 'systemd_scheduler_service.dart';
 
 /// Pure-Dart runner for executing a single named Storage Keeper task in
@@ -139,6 +142,21 @@ class HeadlessTaskRunner {
           cleanupService: cleanup,
           safetyPolicy: policy,
         );
+        final adminSession = DefaultAdminSessionService(
+          settingsService: settings,
+        );
+        final sortingRules = LocalSortingRuleService(
+          rulesRepository: SqliteRulesRepository(db),
+          actionLogRepository: actionLogRepo,
+          safeTrashService: safeTrash,
+          protectedLocationsRepository: protectedRepo,
+          settingsService: settings,
+          safetyPolicy: policy,
+        );
+        final learnedPrefs = LocalLearnedFilingPreferencesService(
+          preferencesRepository: SqliteFilingPreferencesRepository(db),
+          settingsService: settings,
+        );
         final autoCare = LocalAutoCareService(
           autoCareSettingsRepository: autoCareRepo,
           settingsService: settings,
@@ -151,6 +169,9 @@ class HeadlessTaskRunner {
           safeTrashService: safeTrash,
           protectedLocationsRepository: protectedRepo,
           updateService: updates,
+          adminSessionService: adminSession,
+          sortingRuleService: sortingRules,
+          learnedFilingPreferencesService: learnedPrefs,
           safetyPolicy: policy,
         );
         final result = await autoCare.runAutoCare(ignoreIdle: false);

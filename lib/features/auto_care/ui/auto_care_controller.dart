@@ -3,7 +3,9 @@ import 'package:material_ui/material_ui.dart';
 import '../domain/auto_care_models.dart';
 import '../domain/auto_care_service.dart';
 
-/// Controller managing Auto Care settings, manual runs, and short history.
+/// Controller managing unified Auto Care settings, temporary pause,
+/// maintenance preferences, pending personal-file approvals, manual runs, and
+/// short history.
 class AutoCareController extends ChangeNotifier {
   /// Creates an [AutoCareController].
   AutoCareController({required this.service});
@@ -92,6 +94,70 @@ class AutoCareController extends ChangeNotifier {
       _config = await service.setSwitchEnabled(kind, enabled: enabled);
     } catch (error) {
       _errorMessage = 'Could not update "${kind.title}": $error';
+    }
+    _notify();
+  }
+
+  /// Updates Auto Care preferences (battery, idle, load, maintenance window).
+  Future<void> updatePreferences(AutoCarePreferences preferences) async {
+    _errorMessage = null;
+    _statusMessage = null;
+    try {
+      _config = await service.updatePreferences(preferences);
+      _statusMessage = 'Updated Auto Care preferences.';
+    } catch (error) {
+      _errorMessage = 'Could not update preferences: $error';
+    }
+    _notify();
+  }
+
+  /// Temporarily pauses Auto Care for [duration].
+  Future<void> pauseFor(Duration duration) async {
+    _errorMessage = null;
+    _statusMessage = null;
+    try {
+      _config = await service.pauseAutoCare(duration);
+      _statusMessage = 'Auto Care paused temporarily.';
+    } catch (error) {
+      _errorMessage = 'Could not pause Auto Care: $error';
+    }
+    _notify();
+  }
+
+  /// Resumes Auto Care immediately.
+  Future<void> resume() async {
+    _errorMessage = null;
+    _statusMessage = null;
+    try {
+      _config = await service.resumeAutoCare();
+      _statusMessage = 'Auto Care resumed.';
+    } catch (error) {
+      _errorMessage = 'Could not resume Auto Care: $error';
+    }
+    _notify();
+  }
+
+  /// Approves and applies a queued personal-file suggestion by [id].
+  Future<void> approvePendingChange(String id) async {
+    _errorMessage = null;
+    _statusMessage = null;
+    try {
+      _config = await service.approvePendingChange(id);
+      _statusMessage = 'Approved and applied personal-file change.';
+    } catch (error) {
+      _errorMessage = 'Could not apply pending change: $error';
+    }
+    _notify();
+  }
+
+  /// Dismisses a queued personal-file suggestion by [id].
+  Future<void> dismissPendingChange(String id) async {
+    _errorMessage = null;
+    _statusMessage = null;
+    try {
+      _config = await service.dismissPendingChange(id);
+    } catch (error) {
+      _errorMessage = 'Could not dismiss pending change: $error';
     }
     _notify();
   }
