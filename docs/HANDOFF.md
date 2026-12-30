@@ -1242,3 +1242,19 @@ lib/
   - `python3 -m unittest discover -s test/helper`: all 9 helper tests passing.
   - `flutter build linux --debug --no-pub`: built `build/linux/x64/debug/bundle/storium` cleanly.
 - **Next:** Prompt 37 (final benchmarks).
+
+## V3 Entry 36 — 2026-12-30 (Final Performance Evidence & Automated Regression Gates, PRF-04 to PRF-10)
+
+- **Status:** Completed final V3 release-mode performance benchmarks and automated regression gates on `v3/develop` (no new features):
+  - **10K, 100K & 1M Scanner Benchmarks (`PRF-04`, `PRF-06`, `PRF-10`):** Re-ran [`benchmarks/v3_scanner_benchmark.dart`](../benchmarks/v3_scanner_benchmark.dart) (`dart build cli` AOT release) on identical 4-profile `/var/tmp` `ext4` NVMe fixtures (10K×5, 100K×5, 1M×3). Ground-truth `correctnessVerified: true` on all runs (`9,774` / `97,728` / `977,274` scannable files).
+    - **Met targets:** Cached startup `0.25 ms` at 1M (`< 1 s`, `9,779×` vs V2), Explorer root open `0.34 ms` at 1M (`< 100 ms`, `15,640×` vs V2), `Ctrl+K` search `98.98 ms` median (`< 200 ms`, `2.08×` vs V2), SQLite keyset search `174.82 ms` median (`< 200 ms`), bounded memory `636.08 MiB` `VmHWM` (vs V2 `673.14 MiB`), and 10K watcher fast path `17.73 ms` (`33.61×`) / 1% incremental `86.72 ms` (`6.86×`).
+    - **Unmet targets (documented without relaxing gates):** End-to-end initial cold scan at 100K (`7,364.46 ms` vs V2 `5,951.51 ms`) and 1M (`141,211.20 ms` vs V2 `58,254.41 ms`) due to periodic `computeVolumeAccounting` `GROUP BY` scans during active writes + FTS5 trigger write cost; 100K/1M proportional incremental refresh due to `maxWatchedDirectories = 8192` safe fallback to `fullReconciliation`; and 60 FPS during active 100K initial scan (`v3_frame_benchmark`: `2/2` frames > `16.67 ms`, max `463.14 ms`) due to UI-isolate SQLite batch writes.
+  - **Stage Breakdown (`PRF-05`):** Re-ran [`benchmarks/enumeration_benchmark.dart`](../benchmarks/enumeration_benchmark.dart) (`50.34 ms` / `565.90 ms` / `5,638.69 ms` discovery; `70.51 ms` / `798.69 ms` / `8,450.69 ms` enum+metadata, `4.04×`–`7.71×` vs V2) and [`benchmarks/wal_writer_benchmark.dart`](../benchmarks/wal_writer_benchmark.dart) (`336 ms` / `4,241 ms` / `52,476 ms`, `VmHWM` `67.2 MiB` at 1M).
+  - **Hardware Limitation (`PRF-07`):** `lsblk` confirmed no physical HDD, SATA SSD, or external USB drive is attached; only NVMe `ext4` was tested.
+  - **Automated Regression Gates (`PRF-08`):** Added [`benchmarks/regression_baselines.json`](../benchmarks/regression_baselines.json) (empirical tolerances from repeat-run variance), [`benchmarks/regression_gate.dart`](../benchmarks/regression_gate.dart) (`30/30` checks passed), [`benchmarks/run_v3_benchmarks.sh`](../benchmarks/run_v3_benchmarks.sh), and [`test/core/scanner/performance_regression_gate_test.dart`](../test/core/scanner/performance_regression_gate_test.dart).
+  - **Final Report & Progress:** Published [`docs/V3_PERFORMANCE_REPORT.md`](V3_PERFORMANCE_REPORT.md) and updated [`docs/V3_PROGRESS.md`](V3_PROGRESS.md).
+- **Verification:**
+  - `flutter analyze --no-pub`: 0 issues.
+  - `flutter test -j 2 --no-pub`: all 512 tests passing.
+  - `dart run benchmarks/regression_gate.dart ...`: 30/30 checks passed.
+- **Next:** Prompt 38 (security and accessibility review).

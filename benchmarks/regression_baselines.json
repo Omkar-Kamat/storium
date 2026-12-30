@@ -1,0 +1,94 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-30",
+  "commit": "c862fce",
+  "hardware": {
+    "cpu": "Intel Core i5-10300H @ 2.50 GHz (4c/8t)",
+    "ramGiB": 7.6,
+    "storage": "ext4 on /dev/nvme0n1p5 (NVMe SSD)"
+  },
+  "empiricalTolerances": {
+    "scanPct": 0.25,
+    "scanFloorMs": 25.0,
+    "startupPct": 0.30,
+    "startupFloorMs": 15.0,
+    "searchPct": 0.25,
+    "searchFloorMs": 10.0,
+    "memoryPct": 0.20,
+    "memoryFloorMib": 16.0
+  },
+  "scales": {
+    "10k": {
+      "runs": 5,
+      "expectedScannedFiles": 9774,
+      "expectedScannedBytes": 2474560,
+      "endToEndMedianMs": {
+        "coldFullScan": 583.40,
+        "warmFullWalkNoWatcher": 642.18,
+        "warmWatcherZeroDirtyFastPath": 17.73,
+        "incrementalOnePercentMutation": 86.72
+      },
+      "startupMedianMs": {
+        "loadCachedSnapshot": 0.23,
+        "explorerBuildRootIndex": 0.32
+      },
+      "searchMedianMs": {
+        "sqliteQueryEntries": 0.94,
+        "fastNavigationSearch": 1.52
+      },
+      "memoryMaxMib": {
+        "afterVmHwmMib": 123.23
+      }
+    },
+    "100k": {
+      "runs": 5,
+      "expectedScannedFiles": 97728,
+      "expectedScannedBytes": 24751168,
+      "endToEndMedianMs": {
+        "coldFullScan": 7364.46,
+        "warmFullWalkNoWatcher": 6064.23,
+        "warmWatcherZeroDirtyFastPath": 6150.54,
+        "incrementalOnePercentMutation": 6250.95
+      },
+      "startupMedianMs": {
+        "loadCachedSnapshot": 0.22,
+        "explorerBuildRootIndex": 0.33
+      },
+      "searchMedianMs": {
+        "sqliteQueryEntries": 14.42,
+        "fastNavigationSearch": 6.57
+      },
+      "memoryMaxMib": {
+        "afterVmHwmMib": 200.75
+      }
+    },
+    "1m": {
+      "runs": 3,
+      "expectedScannedFiles": 977274,
+      "expectedScannedBytes": 247514560,
+      "endToEndMedianMs": {
+        "coldFullScan": 141211.20,
+        "warmFullWalkNoWatcher": 78104.46,
+        "warmWatcherZeroDirtyFastPath": 75828.77,
+        "incrementalOnePercentMutation": 82198.43
+      },
+      "startupMedianMs": {
+        "loadCachedSnapshot": 0.25,
+        "explorerBuildRootIndex": 0.34
+      },
+      "searchMedianMs": {
+        "sqliteQueryEntries": 174.82,
+        "fastNavigationSearch": 98.98
+      },
+      "memoryMaxMib": {
+        "afterVmHwmMib": 636.08
+      }
+    }
+  },
+  "frame100k": {
+    "buildDurationMedianMs": 1.91,
+    "rasterDurationMedianMs": 36.66,
+    "totalSpanMedianMs": 263.88,
+    "vmHwmMib": 327.87
+  }
+}

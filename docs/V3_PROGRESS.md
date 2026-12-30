@@ -90,7 +90,7 @@ Copied from [V3_ROADMAP.md](V3_ROADMAP.md). All checkboxes start unchecked and m
 ## Phase 8 — Testing, optimisation and release (4 weeks)
 
 - [x] End-to-end, filesystem compatibility and failure tests.
-- [ ] Final controlled scanner/application benchmarks and regression gates.
+- [x] Final controlled scanner/application benchmarks and regression gates.
 - [ ] Authentication and file-operation security review.
 - [ ] Resolve usability, visual, accessibility and reliability regressions.
 - [ ] Validate packaging, upgrade and safe uninstallation.
@@ -105,4 +105,5 @@ Copied from [V3_ROADMAP.md](V3_ROADMAP.md). All checkboxes start unchecked and m
 | `SCN-20`, `SCN-23`, `IDX-03`, `SAF-03`, `SAF-04`, `DRV-06`, `DRV-07` | `test/core/operations/filesystem_compatibility_test.dart` (real `ext4`/`tmpfs` symlink loops, symlink escape block, hard-link deduplication, sparse file accounting, odd filenames, `chmod` permission handling; capability & collision checks for `ext4`, `btrfs`, `ntfs`, `exfat`, `iso9660`) | 9/9 passed (`flutter test`) |
 | `SAF-06`, `SAF-07`, `SAF-08`, `OPS-08` | `test/core/operations/operation_fault_injection_test.dart` (journal-boundary, write-boundary, `ENOSPC`, `EACCES`, `ENODEV` fault injection & crash recovery across all 6 `PipelineOperationKind` values: `move`, `rename`, `trash`, `restore`, `purge`, `packageMaintenance`) | 27/27 passed (`flutter test`) |
 | `SCN-*`, `IDX-*`, `REN-*`, `SAF-01`, `SAF-08`, `AUTH-01`, `AUTH-03`, `AUTH-09`, `AUTH-12` | `test/integration/end_to_end_workflows_test.dart` (scan → review → bulk rename & organise → undo; cleanup → Recovery → restore & purge; maintenance plan single-auth batch, session reuse, lock revocation) | 3/3 passed (`flutter test`) |
-| Full regression suite | `flutter analyze --no-pub` (0 issues), `flutter test -j 2 --no-pub` (508 tests), `python3 -m unittest discover -s test/helper` (9 tests) | Passed |
+| `PRF-04`–`PRF-10` | [`docs/V3_PERFORMANCE_REPORT.md`](V3_PERFORMANCE_REPORT.md), [`benchmarks/regression_gate.dart`](../benchmarks/regression_gate.dart) (10K/100K/1M release benchmarks, stage breakdown, 100K Impeller frame time, 30/30 regression gate checks), [`test/core/scanner/performance_regression_gate_test.dart`](../test/core/scanner/performance_regression_gate_test.dart) | 30/30 gate checks passed; 4/4 suite tests passed |
+| Full regression suite | `flutter analyze --no-pub` (0 issues), `flutter test -j 2 --no-pub` (512 tests), `python3 -m unittest discover -s test/helper` (9 tests) | Passed |
