@@ -5,6 +5,7 @@ import 'package:sqlite3/sqlite3.dart';
 import 'package:storage_keeper/core/database/database.dart';
 import 'package:storage_keeper/core/services/safe_trash_service.dart';
 import 'package:storage_keeper/core/services/settings_service.dart';
+import 'package:storage_keeper/features/automation/data/systemd_scheduler_service.dart';
 
 import '../../fixtures/migration_install_fixture.dart';
 
@@ -93,6 +94,7 @@ void main() {
           runStartup() async {
         late AppDatabase db;
         final detection = service.detectInstallation();
+        service.migrateLegacyDataDirectoryIfNeeded();
         db = AppDatabase.open(pathResolver: resolver);
         try {
           final trashRepo = SqliteTrashIndexRepository(db);
@@ -106,6 +108,15 @@ void main() {
             settingsService: settingsService,
             pathResolver: resolver,
           );
+          final scheduler = SystemdSchedulerService(
+            systemdUserDirectory: fixture.systemdUserDir,
+            executablePath: '/usr/bin/storium',
+            commandRunner: (exe, args) async => const SystemdCommandResult(
+              exitCode: 0,
+              stdout: '',
+              stderr: '',
+            ),
+          );
           final result = await service.completePostSchemaMigration(
             db,
             detection: detection,
@@ -113,6 +124,7 @@ void main() {
               final res = await safeTrash.migrateV1HoldingItems();
               return res.migratedCount;
             },
+            onMigrateAutomation: scheduler.cleanupLegacyUnits,
           );
           return (database: db, migration: result);
         } catch (_) {
@@ -131,10 +143,22 @@ void main() {
       expect(run1.migration.migratedHoldingItems, 1);
       expect(run1.migration.verificationPassed, isTrue);
 
-      // Legacy thumbnail cache was cleared for rebuild, while Recovery &
-      // settings/rules survived.
+      // Legacy thumbnail cache, legacy DB, and legacy systemd timers were
+      // cleaned up (no orphaned data or duplicate timers), while Recovery &
+      // settings/rules survived at the new Storium path.
+      expect(
+        File('${fixture.xdgDataHome}/storium/storium.db').existsSync(),
+        isTrue,
+      );
+      expect(File(fixture.dbPath).existsSync(), isFalse);
       expect(
         File('${fixture.mediaThumbsDir}/legacy_thumb.jpg').existsSync(),
+        isFalse,
+      );
+      expect(
+        File(
+          '${fixture.systemdUserDir}/storage-keeper-safe-junk-cleanup.timer',
+        ).existsSync(),
         isFalse,
       );
 
@@ -239,12 +263,33 @@ void main() {
       expect(detected.schemaVersionBefore, 3);
       expect(detected.hasXdgTrash, isTrue);
 
-      final run1 = await service.openAndMigrate();
+      final scheduler = SystemdSchedulerService(
+        systemdUserDirectory: fixture.systemdUserDir,
+        executablePath: '/usr/bin/storium',
+        commandRunner: (exe, args) async => const SystemdCommandResult(
+          exitCode: 0,
+          stdout: '',
+          stderr: '',
+        ),
+      );
+      final run1 = await service.openAndMigrate(
+        onMigrateAutomation: scheduler.cleanupLegacyUnits,
+      );
       expect(run1.database.schemaVersion, AppDatabaseSchema.currentVersion);
       expect(run1.migration.backupPath, isNotNull);
       expect(run1.migration.backupPath, contains('.v3.'));
       expect(run1.migration.clearedCacheFiles, 1);
       expect(run1.migration.verificationPassed, isTrue);
+      expect(
+        File('${fixture.xdgDataHome}/storium/storium.db').existsSync(),
+        isTrue,
+      );
+      expect(File(fixture.dbPath).existsSync(), isFalse);
+      expect(
+        File('${fixture.systemdUserDir}/storage-keeper-auto-care.timer')
+            .existsSync(),
+        isFalse,
+      );
 
       // Verify the pre-migration backup itself contains the WAL-only row.
       final backupDb = sqlite3.open(
@@ -349,12 +394,15 @@ void main() {
         throwsA(isA<DatabaseMigrationException>()),
       );
 
+      final newDbPath = resolver.resolveDatabasePath(
+        ensureDirectoryExists: false,
+      );
       final backupPath = const DatabaseBackupManager().findLatestBackup(
-        fixture.dbPath,
+        newDbPath,
       );
       expect(backupPath, isNotNull);
       const DatabaseBackupManager().restoreFromBackup(
-        dbPath: fixture.dbPath,
+        dbPath: newDbPath,
         backupPath: backupPath!,
       );
 

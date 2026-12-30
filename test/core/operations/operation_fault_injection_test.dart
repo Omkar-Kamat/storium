@@ -426,4 +426,484 @@ void main() {
       expect(await src.exists(), isTrue);
     });
   });
+
+  group('Fault injection & crash recovery for every operation type', () {
+    test('rename: crash at journal & write boundaries recovers and undoes',
+        () async {
+      for (final boundary in <OperationJournalBoundary>[
+        OperationJournalBoundary.beforeStepCommit,
+        OperationJournalBoundary.afterStepCommit,
+      ]) {
+        final sub = await Directory('${sourceDir.path}/ren_${boundary.name}')
+            .create();
+        final fileA = File('${sub.path}/old_a.txt')..writeAsStringSync('A');
+        final fileB = File('${sub.path}/old_b.txt')..writeAsStringSync('B');
+        final newA = '${sub.path}/new_a.txt';
+        final newB = '${sub.path}/new_b.txt';
+
+        var crashed = false;
+        final pipe = DefaultOperationPipeline(
+          safetyPolicy: safetyPolicy,
+          fileSystem: LocalOperationFileSystem(),
+          journalRepository: journalRepo,
+          actionLogRepository: actionLogRepo,
+          trashIndexRepository: trashIndexRepo,
+          holdingDirectoryPath: holdingDir.path,
+          journalFaultHook: (b, opId, stepIdx) async {
+            if (b == boundary && !crashed) {
+              crashed = true;
+              throw _SimulatedCrashException(b.name);
+            }
+          },
+        );
+
+        final plan = await pipe.preparePlan(
+          OperationRequest(
+            kind: PipelineOperationKind.rename,
+            entryPoint: SafetyEntryPoint.ui,
+            items: <OperationRequestItem>[
+              OperationRequestItem(sourcePath: fileA.path, destinationPath: newA),
+              OperationRequestItem(sourcePath: fileB.path, destinationPath: newB),
+            ],
+          ),
+        );
+
+        await expectLater(
+          pipe.executePlan(
+            plan,
+            approval: const OperationApproval(userApproved: true),
+            forceCrossDeviceForTest: true,
+          ),
+          throwsA(isA<_SimulatedCrashException>()),
+        );
+
+        final restart = DefaultOperationPipeline(
+          safetyPolicy: safetyPolicy,
+          fileSystem: LocalOperationFileSystem(),
+          journalRepository: journalRepo,
+          actionLogRepository: actionLogRepo,
+          trashIndexRepository: trashIndexRepo,
+          holdingDirectoryPath: holdingDir.path,
+        );
+        final reports = await restart.recoverInterruptedOperations();
+        expect(reports, hasLength(1));
+        expect(reports.first.canResume, isTrue);
+
+        final resumed =
+            await restart.resumeInterruptedOperation(plan.operationId);
+        expect(resumed.status, OperationJournalStatus.completed);
+        expect(await File(newA).readAsString(), 'A');
+        expect(await File(newB).readAsString(), 'B');
+
+        final undo = await restart.undoBatch(plan.operationId);
+        expect(undo.fullyReverted, isTrue);
+        expect(await fileA.readAsString(), 'A');
+        expect(await fileB.readAsString(), 'B');
+      }
+    });
+
+    test('trash: crash at journal & write boundaries preserves data and syncs trash_index',
+        () async {
+      for (final boundary in <OperationJournalBoundary>[
+        OperationJournalBoundary.beforeStepCommit,
+        OperationJournalBoundary.afterStepCommit,
+        OperationJournalBoundary.beforeUndoStep,
+      ]) {
+        final sub = await Directory('${sourceDir.path}/tr_${boundary.name}')
+            .create();
+        final fileA = File('${sub.path}/t1.txt')..writeAsStringSync('trash1');
+        final fileB = File('${sub.path}/t2.txt')..writeAsStringSync('trash2');
+
+        var crashed = false;
+        final isUndo = boundary == OperationJournalBoundary.beforeUndoStep;
+        final pipe = DefaultOperationPipeline(
+          safetyPolicy: safetyPolicy,
+          fileSystem: LocalOperationFileSystem(),
+          journalRepository: journalRepo,
+          actionLogRepository: actionLogRepo,
+          trashIndexRepository: trashIndexRepo,
+          holdingDirectoryPath: holdingDir.path,
+          journalFaultHook: (b, opId, stepIdx) async {
+            if (!isUndo && b == boundary && !crashed) {
+              crashed = true;
+              throw _SimulatedCrashException(b.name);
+            }
+          },
+        );
+
+        final plan = await pipe.preparePlan(
+          OperationRequest(
+            kind: PipelineOperationKind.trash,
+            entryPoint: SafetyEntryPoint.ui,
+            items: <OperationRequestItem>[
+              OperationRequestItem(sourcePath: fileA.path),
+              OperationRequestItem(sourcePath: fileB.path),
+            ],
+          ),
+        );
+
+        if (isUndo) {
+          await pipe.executePlan(
+            plan,
+            approval: const OperationApproval(userApproved: true),
+            forceCrossDeviceForTest: true,
+          );
+          final undoCrashPipe = DefaultOperationPipeline(
+            safetyPolicy: safetyPolicy,
+            fileSystem: LocalOperationFileSystem(),
+            journalRepository: journalRepo,
+            actionLogRepository: actionLogRepo,
+            trashIndexRepository: trashIndexRepo,
+            holdingDirectoryPath: holdingDir.path,
+            journalFaultHook: (b, opId, stepIdx) async {
+              if (b == boundary && !crashed) {
+                crashed = true;
+                throw _SimulatedCrashException(b.name);
+              }
+            },
+          );
+          await expectLater(
+            undoCrashPipe.undoBatch(plan.operationId),
+            throwsA(isA<_SimulatedCrashException>()),
+          );
+
+          final restart = DefaultOperationPipeline(
+            safetyPolicy: safetyPolicy,
+            fileSystem: LocalOperationFileSystem(),
+            journalRepository: journalRepo,
+            actionLogRepository: actionLogRepo,
+            trashIndexRepository: trashIndexRepo,
+            holdingDirectoryPath: holdingDir.path,
+          );
+          final undoRes = await restart.undoBatch(plan.operationId);
+          expect(undoRes.fullyReverted, isTrue);
+          expect(await fileA.readAsString(), 'trash1');
+          expect(await fileB.readAsString(), 'trash2');
+          continue;
+        }
+
+        await expectLater(
+          pipe.executePlan(
+            plan,
+            approval: const OperationApproval(userApproved: true),
+            forceCrossDeviceForTest: true,
+          ),
+          throwsA(isA<_SimulatedCrashException>()),
+        );
+
+        final restart = DefaultOperationPipeline(
+          safetyPolicy: safetyPolicy,
+          fileSystem: LocalOperationFileSystem(),
+          journalRepository: journalRepo,
+          actionLogRepository: actionLogRepo,
+          trashIndexRepository: trashIndexRepo,
+          holdingDirectoryPath: holdingDir.path,
+        );
+        final reports = await restart.recoverInterruptedOperations();
+        expect(reports, hasLength(1));
+        final resumed =
+            await restart.resumeInterruptedOperation(plan.operationId);
+        expect(resumed.status, OperationJournalStatus.completed);
+        expect(await fileA.exists(), isFalse);
+        expect(await fileB.exists(), isFalse);
+      }
+    });
+
+    test('restore: crash mid-operation preserves Recovery item and resumes cleanly',
+        () async {
+      final orig = File('${sourceDir.path}/restore_me.txt')
+        ..writeAsStringSync('keep-me');
+      final holdingFile = File('${holdingDir.path}/restore_me.txt')
+        ..writeAsStringSync('keep-me');
+      final trashEntry = await trashIndexRepo.insert(
+        TrashIndexEntry(
+          originalPath: orig.path,
+          holdingPath: holdingFile.path,
+          sizeBytes: 7,
+          deletedAt: DateTime.now().toUtc(),
+          expiresAt: DateTime.now().toUtc().add(const Duration(days: 30)),
+        ),
+      );
+      await orig.delete();
+
+      var crashed = false;
+      final fs = LocalOperationFileSystem(
+        writeFaultHook: (b, path) async {
+          if (b == OperationWriteBoundary.afterVerifyBeforeSourceRemove &&
+              !crashed) {
+            crashed = true;
+            throw _SimulatedCrashException(b.name);
+          }
+        },
+      );
+      final pipe = DefaultOperationPipeline(
+        safetyPolicy: safetyPolicy,
+        fileSystem: fs,
+        journalRepository: journalRepo,
+        actionLogRepository: actionLogRepo,
+        trashIndexRepository: trashIndexRepo,
+        holdingDirectoryPath: holdingDir.path,
+      );
+
+      final plan = await pipe.preparePlan(
+        OperationRequest(
+          kind: PipelineOperationKind.restore,
+          entryPoint: SafetyEntryPoint.ui,
+          items: <OperationRequestItem>[
+            OperationRequestItem(
+              sourcePath: holdingFile.path,
+              destinationPath: orig.path,
+              trashIndexId: trashEntry.id,
+            ),
+          ],
+        ),
+      );
+
+      await expectLater(
+        pipe.executePlan(
+          plan,
+          approval: const OperationApproval(userApproved: true),
+          forceCrossDeviceForTest: true,
+        ),
+        throwsA(isA<_SimulatedCrashException>()),
+      );
+
+      // Recovery holding file must still exist after pre-commit crash.
+      expect(await holdingFile.exists(), isTrue);
+
+      final restart = DefaultOperationPipeline(
+        safetyPolicy: safetyPolicy,
+        fileSystem: LocalOperationFileSystem(),
+        journalRepository: journalRepo,
+        actionLogRepository: actionLogRepo,
+        trashIndexRepository: trashIndexRepo,
+        holdingDirectoryPath: holdingDir.path,
+      );
+      final reports = await restart.recoverInterruptedOperations();
+      expect(reports, hasLength(1));
+      final resumed =
+          await restart.resumeInterruptedOperation(plan.operationId);
+      expect(resumed.status, OperationJournalStatus.completed);
+      expect(await orig.readAsString(), 'keep-me');
+      expect(await holdingFile.exists(), isFalse);
+
+      final undo = await restart.undoBatch(plan.operationId);
+      expect(undo.supported, isFalse);
+    });
+
+    test('purge: crash at beforeStepCommit vs afterStepCommit is reported accurately',
+        () async {
+      for (final boundary in <OperationJournalBoundary>[
+        OperationJournalBoundary.beforeStepCommit,
+        OperationJournalBoundary.afterStepCommit,
+      ]) {
+        final holdingFile = File('${holdingDir.path}/purge_${boundary.name}.txt')
+          ..writeAsStringSync('bye');
+        final trashEntry = await trashIndexRepo.insert(
+          TrashIndexEntry(
+            originalPath: '${sourceDir.path}/purge_${boundary.name}.txt',
+            holdingPath: holdingFile.path,
+            sizeBytes: 3,
+            deletedAt: DateTime.now().toUtc(),
+            expiresAt: DateTime.now().toUtc().add(const Duration(days: 30)),
+          ),
+        );
+
+        var crashed = false;
+        final pipe = DefaultOperationPipeline(
+          safetyPolicy: safetyPolicy,
+          fileSystem: LocalOperationFileSystem(),
+          journalRepository: journalRepo,
+          actionLogRepository: actionLogRepo,
+          trashIndexRepository: trashIndexRepo,
+          holdingDirectoryPath: holdingDir.path,
+          journalFaultHook: (b, opId, stepIdx) async {
+            if (b == boundary && !crashed) {
+              crashed = true;
+              throw _SimulatedCrashException(b.name);
+            }
+          },
+        );
+
+        final plan = await pipe.preparePlan(
+          OperationRequest(
+            kind: PipelineOperationKind.purge,
+            entryPoint: SafetyEntryPoint.ui,
+            items: <OperationRequestItem>[
+              OperationRequestItem(
+                sourcePath: holdingFile.path,
+                trashIndexId: trashEntry.id,
+              ),
+            ],
+          ),
+        );
+
+        await expectLater(
+          pipe.executePlan(
+            plan,
+            approval: const OperationApproval(userApproved: true),
+          ),
+          throwsA(isA<_SimulatedCrashException>()),
+        );
+
+        final restart = DefaultOperationPipeline(
+          safetyPolicy: safetyPolicy,
+          fileSystem: LocalOperationFileSystem(),
+          journalRepository: journalRepo,
+          actionLogRepository: actionLogRepo,
+          trashIndexRepository: trashIndexRepo,
+          holdingDirectoryPath: holdingDir.path,
+        );
+        final reports = await restart.recoverInterruptedOperations();
+        final matching = reports
+            .where((r) => r.operationId == plan.operationId)
+            .toList();
+        expect(matching, hasLength(1));
+        expect(matching.first.operationId, plan.operationId);
+        expect(matching.first.status, OperationJournalStatus.interrupted);
+
+        final undo = await restart.undoBatch(plan.operationId);
+        expect(undo.supported, isFalse);
+      }
+    });
+
+    test('packageMaintenance: crash before completion is reported without false undo',
+        () async {
+      final marker = File('${sourceDir.path}/pkg_marker.txt')
+        ..writeAsStringSync('apt');
+      var crashed = false;
+      final pipe = DefaultOperationPipeline(
+        safetyPolicy: safetyPolicy,
+        fileSystem: LocalOperationFileSystem(),
+        journalRepository: journalRepo,
+        actionLogRepository: actionLogRepo,
+        trashIndexRepository: trashIndexRepo,
+        holdingDirectoryPath: holdingDir.path,
+        journalFaultHook: (b, opId, stepIdx) async {
+          if (b == OperationJournalBoundary.afterMarkRunning && !crashed) {
+            crashed = true;
+            throw _SimulatedCrashException(b.name);
+          }
+        },
+      );
+
+      final plan = await pipe.preparePlan(
+        OperationRequest(
+          kind: PipelineOperationKind.packageMaintenance,
+          entryPoint: SafetyEntryPoint.ui,
+          requiresAdminAuth: true,
+          items: <OperationRequestItem>[
+            OperationRequestItem(sourcePath: marker.path),
+          ],
+        ),
+      );
+
+      await expectLater(
+        pipe.executePlan(
+          plan,
+          approval: const OperationApproval(
+            userApproved: true,
+            adminAuthorized: true,
+          ),
+        ),
+        throwsA(isA<_SimulatedCrashException>()),
+      );
+
+      final restart = DefaultOperationPipeline(
+        safetyPolicy: safetyPolicy,
+        fileSystem: LocalOperationFileSystem(),
+        journalRepository: journalRepo,
+        actionLogRepository: actionLogRepo,
+        trashIndexRepository: trashIndexRepo,
+        holdingDirectoryPath: holdingDir.path,
+      );
+      final reports = await restart.recoverInterruptedOperations();
+      expect(reports, hasLength(1));
+      expect(reports.first.operationId, plan.operationId);
+      expect(reports.first.kind, PipelineOperationKind.packageMaintenance);
+      expect(reports.first.status, OperationJournalStatus.interrupted);
+
+      final undo = await restart.undoBatch(plan.operationId);
+      expect(undo.supported, isFalse);
+    });
+
+    test('trash & rename handle ENOSPC and EACCES without losing source',
+        () async {
+      final srcTrash = File('${sourceDir.path}/nospace.txt')
+        ..writeAsStringSync('precious-data');
+      final noSpaceFs = LocalOperationFileSystem(
+        freeSpaceOverride: (_) async => 1,
+      );
+      final trashPipe = DefaultOperationPipeline(
+        safetyPolicy: safetyPolicy,
+        fileSystem: noSpaceFs,
+        journalRepository: journalRepo,
+        actionLogRepository: actionLogRepo,
+        trashIndexRepository: trashIndexRepo,
+        holdingDirectoryPath: holdingDir.path,
+      );
+      final trashPlan = await trashPipe.preparePlan(
+        OperationRequest(
+          kind: PipelineOperationKind.trash,
+          entryPoint: SafetyEntryPoint.ui,
+          items: <OperationRequestItem>[
+            OperationRequestItem(sourcePath: srcTrash.path),
+          ],
+        ),
+      );
+      final trashRes = await trashPipe.executePlan(
+        trashPlan,
+        approval: const OperationApproval(userApproved: true),
+        forceCrossDeviceForTest: true,
+      );
+      expect(trashRes.status, OperationJournalStatus.failed);
+      expect(trashRes.stepOutcomes.first.failureCode, OperationFailureCode.diskFull);
+      expect(await srcTrash.readAsString(), 'precious-data');
+
+      final srcRename = File('${sourceDir.path}/eacces.txt')
+        ..writeAsStringSync('locked-rename');
+      final eaccesFs = LocalOperationFileSystem(
+        writeFaultHook: (b, path) async {
+          if (b == OperationWriteBoundary.midStagingWrite) {
+            throw FileSystemException(
+              'Permission denied',
+              path,
+              const OSError('Permission denied', 13),
+            );
+          }
+        },
+      );
+      final renamePipe = DefaultOperationPipeline(
+        safetyPolicy: safetyPolicy,
+        fileSystem: eaccesFs,
+        journalRepository: journalRepo,
+        actionLogRepository: actionLogRepo,
+        trashIndexRepository: trashIndexRepo,
+        holdingDirectoryPath: holdingDir.path,
+      );
+      final renamePlan = await renamePipe.preparePlan(
+        OperationRequest(
+          kind: PipelineOperationKind.rename,
+          entryPoint: SafetyEntryPoint.ui,
+          items: <OperationRequestItem>[
+            OperationRequestItem(
+              sourcePath: srcRename.path,
+              destinationPath: '${sourceDir.path}/eacces_new.txt',
+            ),
+          ],
+        ),
+      );
+      final renameRes = await renamePipe.executePlan(
+        renamePlan,
+        approval: const OperationApproval(userApproved: true),
+        forceCrossDeviceForTest: true,
+      );
+      expect(renameRes.status, OperationJournalStatus.failed);
+      expect(
+        renameRes.stepOutcomes.first.failureCode,
+        OperationFailureCode.permissionDenied,
+      );
+      expect(await srcRename.readAsString(), 'locked-rename');
+    });
+  });
 }

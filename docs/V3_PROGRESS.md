@@ -81,15 +81,15 @@ Copied from [V3_ROADMAP.md](V3_ROADMAP.md). All checkboxes start unchecked and m
 
 - [x] Complete and validate V2-to-V3 migration, preserving V1 upgrade path where applicable.
 - [x] Verify preservation of settings, protection, history and Recovery.
-- [ ] Remove obsolete services only after dependency and feature-parity verification.
-- [ ] Complete legacy branding/path migration without duplicate schedules or orphaned data.
+- [x] Remove obsolete services only after dependency and feature-parity verification.
+- [x] Complete legacy branding/path migration without duplicate schedules or orphaned data.
 - [x] Validate fresh installation and existing-installation upgrade.
 
 **Exit gate:** Safe upgrade, tested interruption and restore path; no loss of important preferences, history or recoverable files; V2 feature parity verified.
 
 ## Phase 8 — Testing, optimisation and release (4 weeks)
 
-- [ ] End-to-end, filesystem compatibility and failure tests.
+- [x] End-to-end, filesystem compatibility and failure tests.
 - [ ] Final controlled scanner/application benchmarks and regression gates.
 - [ ] Authentication and file-operation security review.
 - [ ] Resolve usability, visual, accessibility and reliability regressions.
@@ -97,3 +97,12 @@ Copied from [V3_ROADMAP.md](V3_ROADMAP.md). All checkboxes start unchecked and m
 - [ ] Publish docs, changelog and verified release artifacts.
 
 **Exit gate:** Every mandatory acceptance criterion in [V3_TESTING.md](V3_TESTING.md) passes; performance targets evaluated with measured evidence; critical safety defects resolved; no deferred feature introduced without approval.
+
+### Phase 8 Test Evidence (by Requirement ID)
+
+| Requirement IDs | Suite & Evidence | Result |
+|---|---|---|
+| `SCN-20`, `SCN-23`, `IDX-03`, `SAF-03`, `SAF-04`, `DRV-06`, `DRV-07` | `test/core/operations/filesystem_compatibility_test.dart` (real `ext4`/`tmpfs` symlink loops, symlink escape block, hard-link deduplication, sparse file accounting, odd filenames, `chmod` permission handling; capability & collision checks for `ext4`, `btrfs`, `ntfs`, `exfat`, `iso9660`) | 9/9 passed (`flutter test`) |
+| `SAF-06`, `SAF-07`, `SAF-08`, `OPS-08` | `test/core/operations/operation_fault_injection_test.dart` (journal-boundary, write-boundary, `ENOSPC`, `EACCES`, `ENODEV` fault injection & crash recovery across all 6 `PipelineOperationKind` values: `move`, `rename`, `trash`, `restore`, `purge`, `packageMaintenance`) | 27/27 passed (`flutter test`) |
+| `SCN-*`, `IDX-*`, `REN-*`, `SAF-01`, `SAF-08`, `AUTH-01`, `AUTH-03`, `AUTH-09`, `AUTH-12` | `test/integration/end_to_end_workflows_test.dart` (scan → review → bulk rename & organise → undo; cleanup → Recovery → restore & purge; maintenance plan single-auth batch, session reuse, lock revocation) | 3/3 passed (`flutter test`) |
+| Full regression suite | `flutter analyze --no-pub` (0 issues), `flutter test -j 2 --no-pub` (508 tests), `python3 -m unittest discover -s test/helper` (9 tests) | Passed |

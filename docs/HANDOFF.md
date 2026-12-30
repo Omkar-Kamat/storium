@@ -1207,3 +1207,38 @@ lib/
   - `flutter test -j 2 --no-pub`: all 500 tests passing.
   - `flutter build linux --debug --no-pub`: built `build/linux/x64/debug/bundle/storage_keeper` cleanly.
 - **Next:** Prompt 35 (consolidation).
+
+## V3 Entry 34 — 2026-12-30 (Consolidation & Storage Keeper → Storium Rename, CON-09, CON-10)
+
+- **Status:** Completed Phase 7 consolidation (`CON-09`, `CON-10`) and Storage Keeper → Storium rename on `v3/develop`:
+  - **Obsolete V1 Service Removal (`CON-09`, `CON-10`):** Verified dependencies and V3 parity, then removed the 6 unwired V1 services and their V1-only interfaces/models/tests (`LocalFileFinderService`, `LocalMediaIndexService`, `LocalSwipeReviewService`, `LocalFolderTargetService`, `LocalAudioOrganizerService`, `LocalDocumentOrganizerService`), while keeping active services (`LocalSmartSessionService`, `LocalDownloadsInboxService`, `MediaIndexRepository`, `MediaMetadataExtractor`, `MediaThumbnailGenerator`, `SwipeMediaPlayer`) and Labs (`V2FeatureFlag.labs`, `LabsPage`) intact. Updated [`test/core/services/protected_location_checker_test.dart`](../test/core/services/protected_location_checker_test.dart) to test protection via active V3 services.
+  - **UI, App ID, Runner & Packaging Rename:** Renamed user-facing branding, tray, notifications, CLI usage, Nautilus integration (`Open in Storium`, `storium-folder.desktop`), settings export (`storium-settings.json`, while retaining import compatibility for `storage_keeper`), Linux binary (`storium`), method channels (`storium/window_tray`, `storium/window_geometry`), `.desktop` (`io.github.omkarkamat.storium.desktop`), icons (`storium.png` / `storium.svg`), metainfo, `.deb` packaging (with `/usr/bin/storage_keeper` symlink), and Snap manifest.
+  - **Safe History, Path, Cache & Timer Migration:** Updated [`AppDataPathResolver`](../lib/core/database/app_data_path_resolver.dart) (`$XDG_DATA_HOME/storium/storium.db`), [`MediaThumbnailGenerator`](../lib/features/media_review/data/media_thumbnail_generator.dart) (`$XDG_CACHE_HOME/storium`), and [`SystemdSchedulerService`](../lib/features/automation/data/systemd_scheduler_service.dart) (`storium-auto-care`, `storium-<task>`). Extended [`InstallationMigrationService`](../lib/core/database/installation_migration_service.dart) and [`DefaultSafeTrashService`](../lib/core/services/safe_trash_service.dart) to back up and `VACUUM INTO`-migrate legacy `storage_keeper/storage_keeper.db` (plus WAL state, backups, and `storage_keeper/holding/`) into `storium/storium.db` and XDG Trash, clean up legacy `storage-keeper-*.{service,timer}` units and `storage_keeper` derived caches, and remove legacy DB/cache files only after verification passes.
+  - **Fresh Install & Upgrade Validation:** Updated [`test/core/database/migration_fixtures_test.dart`](../test/core/database/migration_fixtures_test.dart), [`test/core/database/local_database_test.dart`](../test/core/database/local_database_test.dart), [`test/app/shell/v2_navigation_test.dart`](../test/app/shell/v2_navigation_test.dart), [`test/features/automation/automation_service_test.dart`](../test/features/automation/automation_service_test.dart), [`test/features/automation/developer_automation_test.dart`](../test/features/automation/developer_automation_test.dart), [`test/features/auto_care/unified_auto_care_test.dart`](../test/features/auto_care/unified_auto_care_test.dart), and [`test/core/widgets/design_refresh_preview_test.dart`](../test/core/widgets/design_refresh_preview_test.dart) goldens.
+  - **Updated [`docs/V3_PROGRESS.md`](V3_PROGRESS.md):** Checked off all Phase 7 items.
+- **Verification:**
+  - `flutter analyze --no-pub`: 0 issues.
+  - `desktop-file-validate linux/packaging/io.github.omkarkamat.storium.desktop`: passed.
+  - `python3 -m unittest discover -s test/helper`: all 9 helper tests passing.
+  - `flutter build linux --debug --no-pub`: built `build/linux/x64/debug/bundle/storium` cleanly.
+  - `flutter test -j 2 --no-pub`: all 490 tests passing.
+- **Phase 7 Exit Gate Check:**
+  - Safe upgrade, tested interruption and restore path (`migration_fixtures_test.dart`).
+  - No loss of important preferences, history, or recoverable files; no duplicate timers or orphaned data.
+  - V2 feature parity and Labs preserved.
+- **Next:** STOP at Phase 7 exit gate for user approval before Phase 8 (testing, optimisation, and release).
+
+## V3 Entry 35 — 2026-12-30 (Phase 8 Test Suites: End-to-End, Filesystem Compatibility & Fault Injection)
+
+- **Status:** Completed the Phase 8 test suites on `v3/develop` (no new features):
+  - **End-to-End Workflows ([`test/integration/end_to_end_workflows_test.dart`](../test/integration/end_to_end_workflows_test.dart)):** Verified `scan -> review -> bulk rename & organise -> undo` (disk + `UnifiedIndexRepository` + `ActionLogRepository`), `cleanup -> Recovery -> restore & purge`, and `maintenance` (`DefaultAdminSessionService` + `MaintenancePlan` single-auth batch, session reuse, and `lockNow()` revocation).
+  - **Filesystem Compatibility ([`test/core/operations/filesystem_compatibility_test.dart`](../test/core/operations/filesystem_compatibility_test.dart)):** Verified real POSIX `ext4`/`tmpfs` symlink loops (`SCN-20`), symlink escape blocking (`SAF-03`, `SAF-04`), hard-link deduplication (`IDX-03`), sparse file accounting (`IDX-03`), odd filenames, and `chmod` permission handling (`SCN-23`), plus `FilesystemCapabilities` and `BulkRenameService`/`OperationPipeline` constraints for `ext4`, `btrfs`, `ntfs`, `exfat`, and read-only `iso9660` (`DRV-06`, `DRV-07`). Note: native kernel mounts for `btrfs`, `ntfs`, and `exfat` are not mounted in this environment, so those filesystem semantics are verified via `FilesystemCapabilities` and `caseInsensitiveProbe` alongside real `ext4`/`tmpfs` I/O.
+  - **Fault Injection & Crash Recovery ([`test/core/operations/operation_fault_injection_test.dart`](../test/core/operations/operation_fault_injection_test.dart)):** Expanded coverage to all 6 `PipelineOperationKind` values (`move`, `rename`, `trash`, `restore`, `purge`, `packageMaintenance`) across journal boundaries, write boundaries, and OS failure modes (`ENOSPC`, `EACCES`, `ENODEV`) (`SAF-06`, `SAF-07`, `SAF-08`, `OPS-08`).
+  - **Defect Fixes:** Fixed 2 `unnecessary_lambdas` analyzer issues in [`test/core/database/migration_fixtures_test.dart`](../test/core/database/migration_fixtures_test.dart).
+  - **Updated [`docs/V3_PROGRESS.md`](V3_PROGRESS.md):** Checked off `End-to-end, filesystem compatibility and failure tests.` and recorded evidence by requirement ID.
+- **Verification:**
+  - `flutter analyze --no-pub`: 0 issues.
+  - `flutter test -j 2 --no-pub`: all 508 tests passing.
+  - `python3 -m unittest discover -s test/helper`: all 9 helper tests passing.
+  - `flutter build linux --debug --no-pub`: built `build/linux/x64/debug/bundle/storium` cleanly.
+- **Next:** Prompt 37 (final benchmarks).
