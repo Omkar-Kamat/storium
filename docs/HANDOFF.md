@@ -1171,3 +1171,39 @@ lib/
   - `flutter test -j 2 --no-pub`: all 490 tests passing.
   - `flutter build linux --debug --no-pub`: built `build/linux/x64/debug/bundle/storage_keeper` cleanly.
 - **Next:** Prompt 33 (external drive profiles).
+
+## V3 Entry 32 — 2026-12-30 (First-Class External Drives & Phase 6 Exit Gate)
+
+- **Status:** Made external drives first-class (`DRV-01` to `DRV-10`) on `v3/develop`:
+  - **Persistent Drive Profiles & Schema v8 ([`app_database_schema.dart`](../lib/core/database/app_database_schema.dart), [`app_database.dart`](../lib/core/database/app_database.dart), [`drive_profile_repository.dart`](../lib/core/database/repositories/drive_profile_repository.dart)):** Added `drive_profiles` table (schema v8) storing filesystem UUID, `PARTUUID`, hardware `SERIAL`/`WWN`, model/vendor, display name, filesystem type, capacity, per-drive scan preferences (`autoScanOnConnect`, `includeHidden`, `maxDepth`, `excludedPaths`, `resourceProfile`), last mount path, and last reconciled timestamp.
+  - **Stable Identity, Collision Handling & Mismatch Guard (`DRV-01`, `DRV-06`):** Extended `lsblk` parsing in [`LinuxExternalDriveService`](../lib/features/external_drives/data/linux_external_drive_service.dart) to inherit parent disk `SERIAL`/`WWN`/`MODEL`/`VENDOR`, derive composite stable keys (`fs:<uuid>|hw:<serial>` / `part:<partuuid>`), disambiguate identical identifiers across simultaneously connected drives (`hasIdentityCollision`), and detect hardware/capacity/filesystem mismatches against saved profiles (`hasIdentityMismatch`).
+  - **Reconnect Restore, Mount-Path Remapping & Reconciliation (`DRV-02`, `DRV-03`, `DRV-08`):** Added `remapMountPath` to [`UnifiedIndexRepository`](../lib/core/database/repositories/unified_index_repository.dart) (keeping FTS5 triggers in sync), restored `IndexVolume.isOnline` on recognised reconnect, and wired `onReconcileDrive` in [`lib/main.dart`](../lib/main.dart) to run `DefaultIncrementalScanService.refresh` with each drive's exclusions and resource profile.
+  - **Searchable Offline Metadata & Clear Offline Marking (`DRV-04`, `DRV-05`):** Preserved offline `index_entries` on disconnect/eject (never treated as deleted); offline items remain searchable via `index_entries_fts` (`isVolumeOnline == false`) and are surfaced in `CommandPaletteDialog` (`Offline · <drive>`) and [`ExternalDrivesStrip`](../lib/features/external_drives/ui/external_drives_strip.dart) (`Offline` badge).
+  - **Filesystem Capabilities & Operation Guard (`DRV-06`, `DRV-07`):** Added [`FilesystemCapabilities`](../lib/features/external_drives/domain/external_drive_models.dart) (`vfat` 4 GB max file size & forbidden chars, case-insensitive `vfat`/`exfat`/`ntfs`, read-only `iso9660`/`udf`/ro mounts, POSIX perms/hard-link/symlink flags) and wired `driveVerifier` into [`DefaultOperationPipeline`](../lib/core/operations/operation_pipeline.dart) to block disconnected, read-only, and mismatched drives both pre-flight and mid-operation.
+  - **Safe Eject, Forget Drive & UI ([`external_drives_controller.dart`](../lib/features/external_drives/ui/external_drives_controller.dart), [`drive_settings_dialog.dart`](../lib/features/external_drives/ui/drive_settings_dialog.dart), [`storage_explorer_page.dart`](../lib/features/storage/ui/storage_explorer_page.dart)):** Added `safeEjectDrive` (`udisksctl unmount` / `gio mount -u`, blocked when active operations/scans are running), `forgetDrive` (explicit confirmation, cascades profile + catalogue removal without touching drive files), and per-drive scan settings UI.
+  - **Tests:** Added [`test/features/external_drives/external_drive_profiles_test.dart`](../test/features/external_drives/external_drive_profiles_test.dart) (`DRV-01`–`DRV-10`, mid-operation disconnect, reconnect remapping, eject, forget) and updated [`test/core/scanner/shared_index_consumer_parity_test.dart`](../test/core/scanner/shared_index_consumer_parity_test.dart).
+  - **Updated [`docs/V3_PROGRESS.md`](V3_PROGRESS.md):** Checked off `Persistent external-drive profiles and offline catalogue`.
+- **Verification:**
+  - `flutter analyze --no-pub`: 0 issues.
+  - `flutter test -j 2 --no-pub`: all 498 tests passing.
+  - `flutter build linux --debug --no-pub`: built `build/linux/x64/debug/bundle/storage_keeper` cleanly.
+- **Phase 6 Exit Gate Check:**
+  - All 16 core capabilities (`3.1`–`3.16` in `docs/V3_SPEC.md`) implemented.
+  - One password prompt per supported authorised session (`DefaultAdminSessionService` + Polkit helper).
+  - No automatic privilege use (`AUT-10`, `LocalAutoCareService` / `LocalAutomationService` block background/expired admin execution).
+  - External disconnections and identity mismatches handled safely (`DRV-01`–`DRV-10`).
+- **Next:** STOP at Phase 6 exit gate for user approval before Phase 7 (migration & consolidation).
+
+## V3 Entry 33 — 2026-12-30 (V1/V2-to-V3 Safe Migration & Recovery, MIG-01 to MIG-10)
+
+- **Status:** Completed V1/V2-to-V3 installation migration (`MIG-01` to `MIG-10`) on `v3/develop`:
+  - **WAL-Safe Pre-Migration Backup (`MIG-02`):** Updated [`DatabaseBackupManager.createPreMigrationBackup`](../lib/core/database/database_backup_manager.dart) and [`AppDatabase`](../lib/core/database/app_database.dart) to run `PRAGMA wal_checkpoint(TRUNCATE)` and `VACUUM INTO` so pre-migration `.bak` snapshots capture uncheckpointed `-wal` state self-containedly (with raw copy fallback on non-vacuumable files).
+  - **Detection, Resumable Multi-Step Migration & Verification (`MIG-01`, `MIG-03` to `MIG-09`):** Added [`InstallationMigrationService`](../lib/core/database/installation_migration_service.dart) (exported via [`database.dart`](../lib/core/database/database.dart) and wired into [`lib/main.dart`](../lib/main.dart)) to detect `fresh`, `v1`, `v1Media`, `v2`, `v3Intermediate`, and `current` installs; persist durable step state (`v3_install_migration_state` in `settings`) for safe resume after interruption; migrate compatible `scan_cache` and `media_index` rows into `index_entries` (`freshness_state = 'stale'`) + `index_entry_analysis`; rebuild incompatible `media_thumbs/` and `media_previews/` caches without touching originals or Recovery; preserve settings, `protected_locations`, `favourite_folders`, `filing_preferences`, `rules`, `auto_care_settings`, `scan_snapshots`, `v2_long_operations_journal`, and Recovery records (`holding/` -> XDG Trash with `.trashinfo`); and verify schema version, required tables, `PRAGMA foreign_key_check`, `PRAGMA quick_check`, non-regressed row counts, and journal validity.
+  - **Failed-Upgrade Recovery Documentation (`MIG-10`):** Added [`docs/MIGRATION_RECOVERY.md`](MIGRATION_RECOVERY.md) and linked it from [`docs/V3_MIGRATION_PLAN.md`](V3_MIGRATION_PLAN.md), documenting automatic `.bak` creation, `DatabaseMigrationErrorScreen` restore, interrupted migration resume, and manual CLI recovery.
+  - **Seeded Fixture & Interruption Tests:** Expanded [`test/core/database/migration_fixtures_test.dart`](../test/core/database/migration_fixtures_test.dart) to test fresh install, seeded V1 upgrade + double restart, seeded V2 upgrade with active WAL-only rows + double restart, schema failure rollback/restore, and mid-migration interruption + safe resume + idempotent restart.
+  - **Updated [`docs/V3_PROGRESS.md`](V3_PROGRESS.md):** Checked off Phase 7 migration, preservation, and fresh/upgrade validation items.
+- **Verification:**
+  - `flutter analyze --no-pub`: 0 issues.
+  - `flutter test -j 2 --no-pub`: all 500 tests passing.
+  - `flutter build linux --debug --no-pub`: built `build/linux/x64/debug/bundle/storage_keeper` cleanly.
+- **Next:** Prompt 35 (consolidation).

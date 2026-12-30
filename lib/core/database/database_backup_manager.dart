@@ -1,16 +1,20 @@
 import 'dart:io';
 
+import 'package:sqlite3/sqlite3.dart';
+
 /// Creates and restores pre-migration backups of the local SQLite database.
 class DatabaseBackupManager {
   /// Creates a [DatabaseBackupManager].
   const DatabaseBackupManager();
 
-  /// Copies [dbPath] to a versioned backup file before running schema
-  /// migrations and returns the backup file path.
+  /// Creates a consistent, self-contained backup of [dbPath] (including any
+  /// uncheckpointed Write-Ahead Log state) before running schema migrations and
+  /// returns the backup file path.
   String createPreMigrationBackup(
     String dbPath, {
     required int fromVersion,
     DateTime? timestamp,
+    Database? database,
   }) {
     final sourceFile = File(dbPath);
     if (!sourceFile.existsSync()) {
@@ -23,8 +27,32 @@ class DatabaseBackupManager {
     final stamp = (timestamp ?? DateTime.now().toUtc()).millisecondsSinceEpoch;
     final backupPath = '$dbPath.v$fromVersion.$stamp.bak';
     final tempPath = '$backupPath.tmp';
-    sourceFile.copySync(tempPath);
-    File(tempPath).renameSync(backupPath);
+    final tempFile = File(tempPath);
+    if (tempFile.existsSync()) {
+      tempFile.deleteSync();
+    }
+
+    try {
+      final ownsConnection = database == null;
+      final db = database ?? sqlite3.open(dbPath);
+      try {
+        db.execute('PRAGMA busy_timeout = 5000');
+        db.execute('PRAGMA wal_checkpoint(TRUNCATE)');
+        db.execute('VACUUM INTO ?', <Object?>[tempPath]);
+      } finally {
+        if (ownsConnection) {
+          db.close();
+        }
+      }
+    } on SqliteException {
+      if (tempFile.existsSync()) {
+        tempFile.deleteSync();
+      }
+      // Fall back to raw file copy if the source database cannot be vacuumed.
+      sourceFile.copySync(tempPath);
+    }
+
+    tempFile.renameSync(backupPath);
     return backupPath;
   }
 

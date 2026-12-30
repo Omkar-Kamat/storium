@@ -99,10 +99,10 @@ class AppDatabase {
 
     String? backupPath;
     if (dbPath != null && currentVersion > 0 && File(dbPath).existsSync()) {
-      db.execute('PRAGMA wal_checkpoint(TRUNCATE)');
       backupPath = backupManager.createPreMigrationBackup(
         dbPath,
         fromVersion: currentVersion,
+        database: db,
       );
     }
 
@@ -171,6 +171,16 @@ class AppDatabase {
     }
     if (fromVersion < 6 && toVersion >= 6) {
       for (final statement in AppDatabaseSchema.createV6Statements) {
+        db.execute(statement);
+      }
+    }
+    if (fromVersion < 7 && toVersion >= 7) {
+      for (final statement in AppDatabaseSchema.createV7Statements) {
+        db.execute(statement);
+      }
+    }
+    if (fromVersion < 8 && toVersion >= 8) {
+      for (final statement in AppDatabaseSchema.createV8Statements) {
         db.execute(statement);
       }
     }

@@ -15,6 +15,7 @@ import 'package:storage_keeper/core/operations/operations.dart';
 import 'package:storage_keeper/core/preview/data/local_quick_look_service.dart';
 import 'package:storage_keeper/core/preview/data/shared_thumbnail_cache.dart';
 import 'package:storage_keeper/core/safety/safety.dart';
+import 'package:storage_keeper/core/scanner/enumeration_models.dart';
 import 'package:storage_keeper/core/scanner/filesystem_watcher.dart';
 import 'package:storage_keeper/core/scanner/incremental_scan_service.dart';
 import 'package:storage_keeper/core/scanner/index_scan_coordinator.dart';
@@ -65,6 +66,7 @@ import 'package:storage_keeper/features/developer/ui/dependency_manager_controll
 import 'package:storage_keeper/features/developer/ui/developer_cache_controller.dart';
 import 'package:storage_keeper/features/developer/ui/developer_controller.dart';
 import 'package:storage_keeper/features/external_drives/data/linux_external_drive_service.dart';
+import 'package:storage_keeper/features/external_drives/domain/external_drive_models.dart';
 import 'package:storage_keeper/features/external_drives/ui/external_drives_controller.dart';
 import 'package:storage_keeper/features/fast_navigation/data/installed_apps_catalog.dart';
 import 'package:storage_keeper/features/fast_navigation/data/local_fast_navigation_service.dart';
@@ -115,6 +117,8 @@ Future<void> main(List<String> args) async {
 Future<void> _bootApp({String? initialOpenFolder}) async {
   const pathResolver = AppDataPathResolver();
   const backupManager = DatabaseBackupManager();
+  const migrationService = InstallationMigrationService();
+  final migrationDetection = migrationService.detectInstallation();
 
   late final AppDatabase database;
   try {
@@ -197,6 +201,7 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
     protectedLocationsRepository: protectedLocationsRepository,
   );
   final indexVolumeRepository = SqliteIndexVolumeRepository(database);
+  final driveProfileRepository = SqliteDriveProfileRepository(database);
   final indexScanSessionRepository = SqliteIndexScanSessionRepository(database);
   final unifiedIndexRepository = SqliteUnifiedIndexRepository(database);
   final operationJournalRepository = SqliteOperationJournalRepository(database);
@@ -206,6 +211,7 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
   );
   final holdingDirPath =
       '${const AppDataPathResolver().resolveUserTrashDirectory().path}/files';
+  late final LinuxExternalDriveService externalDriveService;
   final operationPipeline = DefaultOperationPipeline(
     safetyPolicy: safetyPolicy,
     fileSystem: LocalOperationFileSystem(),
@@ -214,6 +220,22 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
     trashIndexRepository: trashIndexRepository,
     holdingDirectoryPath: holdingDirPath,
     indexUpdater: indexOperationUpdater,
+    driveVerifier: (
+      path, {
+      int? expectedDeviceId,
+      bool requireWritable = false,
+    }) async {
+      final check = await externalDriveService.verifyDriveForPath(
+        path,
+        expectedDeviceId: expectedDeviceId,
+        requireWritable: requireWritable,
+      );
+      return (
+        isAvailable: check.isAvailable,
+        reason: check.reason,
+        isReadOnly: check.isReadOnly,
+      );
+    },
   );
   final operationScheduler = DefaultOperationScheduler(
     pipeline: operationPipeline,
@@ -228,6 +250,16 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
     indexUpdater: indexOperationUpdater,
     operationPipeline: operationPipeline,
     operationScheduler: operationScheduler,
+  );
+
+  await migrationService.completePostSchemaMigration(
+    database,
+    detection: migrationDetection,
+    onMigrateHolding: () async {
+      final result = await safeTrashService.migrateV1HoldingItems();
+      return result.migratedCount;
+    },
+    verifyRecoveryFilesOnDisk: false,
   );
 
   final inboxItemsRepository = SqliteInboxItemsRepository(database);
@@ -466,8 +498,51 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
     recommendationsRepository: recommendationsRepository,
     ignoredItemsRepository: ignoredItemsRepository,
   );
-  final externalDriveService = LinuxExternalDriveService(
+  externalDriveService = LinuxExternalDriveService(
     indexVolumeRepository: indexVolumeRepository,
+    driveProfileRepository: driveProfileRepository,
+    unifiedIndexRepository: unifiedIndexRepository,
+    isDriveBusy: (mountPath, volumeKey) {
+      return operationScheduler.activeAndQueued.any(
+        (op) =>
+            !op.state.isTerminal &&
+            op.affectedPaths.any(
+              (p) => p == mountPath || p.startsWith('$mountPath/'),
+            ),
+      );
+    },
+    onReconcileDrive: (drive, profile) async {
+      final excludedAbsolute = profile.scanPreferences.excludedPaths
+          .map((rel) => rel.startsWith('/') ? rel : '${drive.mountPath}/$rel')
+          .toList(growable: false);
+      final perfProfile = switch (profile.scanPreferences.resourceProfile) {
+        'background' => ScanPerformanceProfile.lowPower,
+        'fast' => ScanPerformanceProfile.maxSpeed,
+        _ => ScanPerformanceProfile.balanced,
+      };
+      final result = await incrementalScanService.refresh(
+        IncrementalRefreshRequest(
+          rootPath: drive.mountPath,
+          forceReconciliation: true,
+          volumeKey: drive.volumeKey,
+          mountPath: drive.mountPath,
+          volumeLabel: drive.label,
+          filesystemType: drive.fileSystemType,
+          isRemovable: drive.isRemovable,
+          protectedPaths: excludedAbsolute,
+          performanceProfile: perfProfile,
+        ),
+      );
+      return DriveReconcileResult(
+        succeeded: true,
+        message: 'Reconciled ${drive.label}: '
+            '${result.createdCount} added, ${result.changedCount} updated, '
+            '${result.deletedCount} removed.',
+        addedCount: result.createdCount,
+        updatedCount: result.changedCount,
+        removedCount: result.deletedCount,
+      );
+    },
   );
   final storageTimelineService = LocalStorageTimelineService(
     snapshotsRepository: scanSnapshotsRepository,

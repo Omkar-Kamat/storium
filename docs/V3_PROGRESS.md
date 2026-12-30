@@ -73,17 +73,17 @@ Copied from [V3_ROADMAP.md](V3_ROADMAP.md). All checkboxes start unchecked and m
 - [x] Integrate administrator session into supported maintenance workflows.
 - [x] Upgrade Project Hibernation and implement Wake Project.
 - [x] Consolidate Auto Care and legacy automation.
-- [ ] Persistent external-drive profiles and offline catalogue.
+- [x] Persistent external-drive profiles and offline catalogue.
 
 **Exit gate:** All 16 core capabilities implemented; one password prompt per supported authorised session where native policy allows; no unauthorised automatic privilege use; external disconnections safe.
 
 ## Phase 7 — Migration and consolidation (2 weeks)
 
-- [ ] Complete and validate V2-to-V3 migration, preserving V1 upgrade path where applicable.
-- [ ] Verify preservation of settings, protection, history and Recovery.
+- [x] Complete and validate V2-to-V3 migration, preserving V1 upgrade path where applicable.
+- [x] Verify preservation of settings, protection, history and Recovery.
 - [ ] Remove obsolete services only after dependency and feature-parity verification.
 - [ ] Complete legacy branding/path migration without duplicate schedules or orphaned data.
-- [ ] Validate fresh installation and existing-installation upgrade.
+- [x] Validate fresh installation and existing-installation upgrade.
 
 **Exit gate:** Safe upgrade, tested interruption and restore path; no loss of important preferences, history or recoverable files; V2 feature parity verified.
 

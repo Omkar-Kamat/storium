@@ -2,7 +2,7 @@
 
 **Status:** Phase 0 deliverable (MIG-01 to MIG-10). Grounded in the Phase 0 repository audit ([`V3_AUDIT.md`](V3_AUDIT.md)) and `v2.0.0` codebase.
 
-Related: [Architecture](V3_ARCHITECTURE.md) · [Audit](V3_AUDIT.md) · [Testing](V3_TESTING.md) · [Roadmap](V3_ROADMAP.md).
+Related: [Architecture](V3_ARCHITECTURE.md) · [Audit](V3_AUDIT.md) · [Recovery Guide](MIGRATION_RECOVERY.md) · [Testing](V3_TESTING.md) · [Roadmap](V3_ROADMAP.md).
 
 ---
 
