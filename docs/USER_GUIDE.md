@@ -1,60 +1,58 @@
 # Storium User Guide
 
-**Storium** (`storage_keeper`) is a local-first Ubuntu desktop application for cleaning storage safely, managing system and developer updates, and organizing media and files.
+**Storium** (`storium`, legacy alias `storage_keeper`) is a local-first Ubuntu desktop application for cleaning storage safely, organising files and media, and maintaining system and developer updates.
 
 ## Safety Guarantees
 
-1. **Recoverable deletion first:** Personal files and developer artifacts moved to trash go to Storium's Safe Trash holding area (default retention: `30` days for personal files, `7` days for developer build caches) and can be restored from the **Activity** screen.
-2. **Explicit confirmation:** Personal files are never deleted automatically.
-3. **Logged and undoable:** Destructive actions are recorded in `$XDG_DATA_HOME/storage_keeper/storage_keeper.db` (`~/.local/share/storage_keeper/storage_keeper.db`).
-4. **100% local:** All scanning, perceptual hashing, and sorting stay on your machine.
+1. **Recoverable deletion first:** Personal files and developer artifacts moved to trash go to Storium's **Recovery** holding area (XDG Trash / recoverable staging; default retention: `30` days for personal files, `7` days for developer build caches) and can be restored from the **Activity** screen. Moving items to Recovery does not claim freed disk space until you explicitly purge or empty Recovery.
+2. **Explicit confirmation:** Personal files are never deleted automatically, and Recovery is never purged automatically.
+3. **Logged and undoable:** Destructive actions are recorded in `$XDG_DATA_HOME/storium/storium.db` (`~/.local/share/storium/storium.db`) and support batch undo where reversible.
+4. **100% local:** All scanning, perceptual hashing, natural-language search parsing, and sorting stay on your machine.
+5. **Least-privilege maintenance:** Storium never runs as root. Elevated system maintenance uses a narrowly scoped Polkit-backed D-Bus helper (`storium-maintenance-helper`) that authenticates once per supported maintenance session.
 
 ---
 
 ## Navigation & Shortcuts
 
-Use the left sidebar or press `Alt+1` through `Alt+8` to switch sections:
+Use the collapsible left sidebar or keyboard shortcuts to navigate:
 
-| Shortcut | Section | Purpose |
+| Shortcut | Destination | Purpose |
 | :--- | :--- | :--- |
-| `Alt+1` | **Dashboard** | Disk usage summary, category breakdown, biggest folders, low-disk alert |
-| `Alt+2` | **Cleanup** | Safe Junk Cleaner, Biggest & Forgotten Files, Duplicates & Similar Photos |
-| `Alt+3` | **Media Review** | Media Library, Swipe Review, Audio, Documents, Downloads Inbox |
-| `Alt+4` | **Updates** | APT, Snap, Flatpak, and Developer Toolchain updates + post-update cleanup |
-| `Alt+5` | **Automation** | Scheduled user-level `systemd` jobs and Sorting Rules |
-| `Alt+6` | **Activity** | Chronological action log with Undo and 7-day Weekly Reports |
-| `Alt+7` | **Developer** | Local Git repos, regenerable build/cache cleaner, Git housekeeping, Dependencies |
-| `Alt+8` | **Settings** | Safe Trash retention, desktop notifications, system tray, start minimised |
+| `Alt+1` | **Home** | Connected storage overview, Attention Feed recommendations, and Quick Care |
+| `Alt+2` | **Storage** | Storage Explorer, interactive Treemap, Storage Timeline snapshots, Smart Cleanup, Best Copy, and External Drives |
+| `Alt+3` | **Organise** | Smart Inbox, unified Swipe/Grid/Filmstrip Review, Bulk Rename, Quick Look, and Folder Targets (`1`–`9`) |
+| `Alt+4` | **Maintain** | Installed Applications, APT/Snap/Flatpak Updates, Project Hibernation & Wake Project, and Auto Care |
+| `Alt+5` | **Activity** | Active operations, grouped operation history with Undo, and **Recovery** |
+| `Alt+6` | **Settings** | Preferences, Places (Favourites & Protected Locations), Administrator Session, Migration & Backup, and Labs (`Alt+Shift+L`) |
+| `Ctrl+K` | **Fast Navigation** | Universal local search (filename, fuzzy, structured & natural-language filters) and command palette |
+| `Space` | **Quick Look** | Instant preview for images, video, audio, PDFs, and text files |
+| `F5` | **Refresh** | Refresh the current view / rescan |
 
 ---
 
 ## Core Workflows
 
-### 1. Storage Dashboard & Safe Cleanup
-- Open **Dashboard** to view disk usage and cached folder sizes immediately while a background scan refreshes.
-- Open **Cleanup → Safe Junk** to preview recoverable caches (thumbnails, browser caches, user caches, desktop trash). Toggle **Dry Run** to simulate without moving files.
-- Use **Biggest & Forgotten Files** to locate large or unused files and old installers.
-- Use **Duplicates** to review exact byte-verified copies and similar photos (adjust the similarity slider `75%`–`98%` without rescanning).
+### 1. Home & Quick Care
+- Open **Home** to view connected storage capacity, recent changes, and ranked recommendations in the **Attention Feed** (with snooze/ignore controls).
+- Use **Quick Care** to review and approve a deduplicated cleanup/maintenance plan in one place.
 
-### 2. Swipe Review & Drag-and-Drop Sorting
-- In **Media Review**, choose **Start Swipe Review** or pick a **Smart Session** (`Quick 20`, `Screenshots`, `Blurry Photos`, `Duplicates`, `Largest Videos`, `This Month`).
-- Keyboard controls in Swipe Review:
-  - `ArrowRight`: Keep
-  - `ArrowLeft`: Stage for deletion in the **Review Tray** (nothing is deleted until you click **Confirm delete all**)
-  - `ArrowDown`: Decide later
-  - `Z`: Undo the last swipe or folder move
-- Drag any card (or multi-selected items from the grid) onto a **Folder Target** on the right panel to file it safely, optionally into `YYYY` or `YYYY/YYYY-MM` subfolders.
+### 2. Storage Explorer, Treemap, Smart Cleanup & Best Copy
+- **Explorer & Treemap:** Browse your unified file index instantaneously, drill down through interactive treemaps, and filter by size, age, type, or location.
+- **Storage Timeline:** Compare historical storage snapshots to see which folders or categories grew or shrank.
+- **Smart Cleanup:** Preview regenerable application caches, old installers, and temporary files with clear explanations before moving to Recovery.
+- **Best Copy:** Review exact byte-verified duplicates and visually similar photos side by side with synchronised zoom before moving extra copies to Recovery.
+- **External Drives:** Connected drives are tracked with stable profiles and offline catalogues so disconnected drives stay searchable and cannot be modified accidentally.
 
-### 3. System & Toolchain Updates
-- Open **Updates** and click **Check for Updates** to inspect APT, Snap, Flatpak, and Developer Toolchains (`flutter`, `nvm`/`fnm`, `rustup`, global `npm`).
-- System APT and Snap updates prompt via standard Ubuntu `pkexec` authentication so Storium itself never runs as root.
-- After installing updates, use **Post-Update Cleanup** to remove unused packages/revisions, or click **Restart Now** if a reboot is required.
+### 3. Organise: Smart Inbox, Swipe Review, Bulk Rename & Quick Look
+- **Smart Inbox:** Review batch organisation plans with learned destination suggestions, sidecar pairing, and conflict resolution.
+- **Swipe / Grid / Filmstrip Review:** Switch seamlessly between views while keeping progress; use `ArrowRight` (Keep), `ArrowLeft` (Stage for Recovery), `ArrowDown` (Decide later), `Z` (Undo), or drag items onto **Folder Targets** (`1`–`9`).
+- **Bulk Rename:** Apply text replacement, prefixes/suffixes, sequential numbering, and date templates with live before/after preview, collision/cyclic-rename checks, and batch undo.
+- **Quick Look:** Press `Space` on any supported item to preview it safely without executing embedded document scripts.
 
-### 4. Developer Tools
-- Open **Developer** and add your workspace folders (for example `~/Projects`).
-- **Repositories:** Inspect branch, uncommitted changes, unpushed/behind counts, total size, and regenerable size. Use **Fetch All** or per-repo **Maintenance** (`git pull --ff-only`, merged/stale branch cleanup with Undo).
-- **Cache & Build Cleaner:** Safely trash `node_modules`, `build`, `target`, `.dart_tool`, `.venv`, and global package caches, or inspect Docker containers/images/volumes with command previews.
-- **Dependencies:** View outdated packages, security advisories, and licenses across Dart/Flutter, Node, Rust, Go, Python, and Java, and test updates on an isolated `chore/update-*` branch with one-click **Revert Update**.
+### 4. Maintain: Apps, Updates, Projects & Auto Care
+- **Applications & Updates:** Inspect installed APT, Snap, Flatpak, and AppImage apps, preview removal consequences, and install system/app updates with one Polkit authorisation per supported maintenance session.
+- **Project Hibernation & Wake Project:** Safely archive regenerable build/dependency folders (`node_modules`, `target`, `build`, `.dart_tool`, `.venv`) while protecting source code, `.git`, and secrets, and restore them later with reviewed Wake Project commands.
+- **Auto Care:** Optional background care via a single user `systemd` scheduler with battery, idle, system load, maintenance-window, and failure-backoff controls. Personal-file suggestions are queued for explicit approval.
 
 ---
 
@@ -63,20 +61,21 @@ Use the left sidebar or press `Alt+1` through `Alt+8` to switch sections:
 Storium supports running scheduled maintenance tasks without opening the GUI:
 
 ```bash
-storage_keeper --list-tasks
-storage_keeper --task=safe-junk-cleanup --dry-run
-storage_keeper --task=safe-junk-cleanup
-storage_keeper --task=purge-expired-trash
-storage_keeper --task=check-updates
-storage_keeper --minimized
+storium --list-tasks
+storium --task=safe-junk-cleanup --dry-run
+storium --task=safe-junk-cleanup
+storium --task=purge-expired-trash
+storium --task=check-updates
+storium --minimized
 ```
 
-Enable or disable recurring **Daily**, **Weekly**, **When idle**, or **Monthly** schedules in **Automation → Scheduled Tasks** (backed by `~/.config/systemd/user/storage-keeper-*.timer`).
+The legacy `storage_keeper` command is preserved as a symlink to `storium`.
 
 ---
 
-## Troubleshooting
+## Supported Platforms & Known Limitations
 
-- **Media thumbnails or video previews missing:** Ensure `ffmpeg` is installed (`sudo apt install ffmpeg`).
-- **System tray icon not visible on GNOME:** Ubuntu GNOME requires the built-in *Ubuntu AppIndicators* extension (enabled by default on Ubuntu Desktop).
+- **Supported Platforms:** Ubuntu Linux `24.04 LTS`+ (`amd64`), Desktop (Wayland / X11).
+- **Snap Packaging Note:** In strict Snap confinement, host-wide Polkit/D-Bus helper installation is not available; `.deb` is the recommended package format for full single-session system maintenance.
+- **Hardware & Filesystem Testing:** Release benchmarks were measured on NVMe `ext4`; HDD, SATA SSD, external USB, `btrfs`, `ntfs`, and `exfat` hardware mounts were not attached during release validation.
 - **Resetting or testing safely:** Use `./tool/reset_sandbox.sh` from the repository to test against `~/StorageKeeperSandbox` instead of personal folders.

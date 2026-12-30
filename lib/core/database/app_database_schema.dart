@@ -1,7 +1,7 @@
 /// SQLite schema definitions and table/column constants for Storium.
 abstract final class AppDatabaseSchema {
   /// Current SQLite schema version stored in `PRAGMA user_version`.
-  static const int currentVersion = 6;
+  static const int currentVersion = 8;
 
   /// Name of the action log table.
   static const String actionLogTable = 'action_log';
@@ -57,6 +57,9 @@ abstract final class AppDatabaseSchema {
   /// Name of the V3 unified index files and directories table.
   static const String indexEntriesTable = 'index_entries';
 
+  /// Name of the V3 FTS5 full-text search virtual table for filenames and paths (IDX-08).
+  static const String indexEntriesFtsTable = 'index_entries_fts';
+
   /// Name of the V3 unified index directory aggregates table.
   static const String indexDirectoryAggregatesTable =
       'index_directory_aggregates';
@@ -75,6 +78,9 @@ abstract final class AppDatabaseSchema {
 
   /// Name of the V3 compact snapshot file-level detail table.
   static const String storageSnapshotFilesTable = 'storage_snapshot_files';
+
+  /// Name of the V3 persistent external-drive profiles table (DRV-01, DRV-02).
+  static const String driveProfilesTable = 'drive_profiles';
 
   /// DDL statements executed when initializing schema version 1.
   static const List<String> createV1Statements = <String>[
@@ -506,5 +512,76 @@ abstract final class AppDatabaseSchema {
     ''',
     'CREATE INDEX idx_storage_snapshot_files_snap_size ON $storageSnapshotFilesTable (snapshot_id, size_bytes DESC)',
     'CREATE INDEX idx_storage_snapshot_files_snap_path ON $storageSnapshotFilesTable (snapshot_id, path)',
+  ];
+
+  /// DDL statements executed when upgrading to schema version 7 (IDX-08).
+  ///
+  /// Indexes filenames, paths, and semantic categories only — never document
+  /// text contents or embeddings.
+  static const List<String> createV7Statements = <String>[
+    '''
+    CREATE VIRTUAL TABLE $indexEntriesFtsTable USING fts5(
+      name,
+      path,
+      category,
+      content='$indexEntriesTable',
+      content_rowid='id',
+      tokenize='unicode61 remove_diacritics 2'
+    )
+    ''',
+    '''
+    CREATE TRIGGER trg_index_entries_ai AFTER INSERT ON $indexEntriesTable BEGIN
+      INSERT INTO $indexEntriesFtsTable(rowid, name, path, category)
+      VALUES (new.id, new.name, new.path, new.category);
+    END
+    ''',
+    '''
+    CREATE TRIGGER trg_index_entries_ad AFTER DELETE ON $indexEntriesTable BEGIN
+      INSERT INTO $indexEntriesFtsTable($indexEntriesFtsTable, rowid, name, path, category)
+      VALUES ('delete', old.id, old.name, old.path, old.category);
+    END
+    ''',
+    '''
+    CREATE TRIGGER trg_index_entries_au AFTER UPDATE ON $indexEntriesTable BEGIN
+      INSERT INTO $indexEntriesFtsTable($indexEntriesFtsTable, rowid, name, path, category)
+      VALUES ('delete', old.id, old.name, old.path, old.category);
+      INSERT INTO $indexEntriesFtsTable(rowid, name, path, category)
+      VALUES (new.id, new.name, new.path, new.category);
+    END
+    ''',
+    '''
+    INSERT INTO $indexEntriesFtsTable(rowid, name, path, category)
+    SELECT id, name, path, category FROM $indexEntriesTable
+    ''',
+  ];
+
+  /// DDL statements executed when upgrading to schema version 8 (DRV-01, DRV-02).
+  static const List<String> createV8Statements = <String>[
+    '''
+    CREATE TABLE $driveProfilesTable (
+      volume_key TEXT PRIMARY KEY,
+      volume_id INTEGER REFERENCES $indexVolumesTable(id) ON DELETE CASCADE,
+      fs_uuid TEXT,
+      part_uuid TEXT,
+      hardware_serial TEXT,
+      wwn TEXT,
+      model TEXT,
+      vendor TEXT,
+      display_name TEXT NOT NULL DEFAULT '',
+      filesystem_type TEXT NOT NULL DEFAULT '',
+      total_bytes INTEGER NOT NULL DEFAULT 0,
+      auto_scan_on_connect INTEGER NOT NULL DEFAULT 1,
+      include_hidden INTEGER NOT NULL DEFAULT 0,
+      max_depth INTEGER,
+      excluded_paths_json TEXT NOT NULL DEFAULT '[]',
+      resource_profile TEXT NOT NULL DEFAULT 'balanced',
+      last_mount_path TEXT,
+      last_reconciled_at INTEGER,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    )
+    ''',
+    'CREATE INDEX idx_drive_profiles_volume_id ON $driveProfilesTable (volume_id)',
+    'CREATE INDEX idx_drive_profiles_fs_uuid ON $driveProfilesTable (fs_uuid)',
   ];
 }

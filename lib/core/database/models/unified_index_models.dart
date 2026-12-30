@@ -686,6 +686,7 @@ class IndexEntryQuery {
     this.maxModifiedAt,
     this.pathPrefix,
     this.nameContains,
+    this.nameSuffix,
     this.freshnessState,
     this.sortBy = IndexSortField.logicalSizeDesc,
   });
@@ -723,6 +724,9 @@ class IndexEntryQuery {
 
   /// Case-insensitive substring match against entry name.
   final String? nameContains;
+
+  /// Case-insensitive suffix match against entry name (e.g. `.pdf`).
+  final String? nameSuffix;
 
   /// Filter by freshness state.
   final IndexFreshnessState? freshnessState;

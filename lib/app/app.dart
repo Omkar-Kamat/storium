@@ -180,7 +180,7 @@ class StorageKeeperApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final app = MaterialApp(
-      title: 'Storage Keeper',
+      title: 'Storium',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light(),
       darkTheme: AppTheme.dark(),

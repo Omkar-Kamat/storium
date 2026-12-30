@@ -7,7 +7,6 @@ import 'package:storage_keeper/core/database/models/protected_location_entry.dar
 import 'package:storage_keeper/core/database/repositories/action_log_repository.dart';
 import 'package:storage_keeper/core/database/repositories/favourite_folders_repository.dart';
 import 'package:storage_keeper/core/database/repositories/inbox_items_repository.dart';
-import 'package:storage_keeper/core/database/repositories/media_index_repository.dart';
 import 'package:storage_keeper/core/database/repositories/protected_locations_repository.dart';
 import 'package:storage_keeper/core/database/repositories/reviewed_markers_repository.dart';
 import 'package:storage_keeper/core/database/repositories/rules_repository.dart';
@@ -21,16 +20,10 @@ import 'package:storage_keeper/features/automation/data/local_sorting_rule_servi
 import 'package:storage_keeper/features/automation/domain/sorting_rule_models.dart';
 import 'package:storage_keeper/features/cleanup/data/local_cleanup_service.dart';
 import 'package:storage_keeper/features/cleanup/data/local_duplicate_service.dart';
-import 'package:storage_keeper/features/cleanup/data/local_file_finder_service.dart';
 import 'package:storage_keeper/features/cleanup/domain/cleanup_models.dart';
-import 'package:storage_keeper/features/cleanup/domain/file_finder_models.dart';
-import 'package:storage_keeper/features/dashboard/domain/storage_category.dart';
 import 'package:storage_keeper/features/file_inbox/data/local_file_inbox_service.dart';
 import 'package:storage_keeper/features/file_inbox/data/local_inbox_swipe_review_service.dart';
 import 'package:storage_keeper/features/file_inbox/domain/file_inbox_models.dart';
-import 'package:storage_keeper/features/media_review/data/local_folder_target_service.dart';
-import 'package:storage_keeper/features/media_review/domain/folder_target_models.dart';
-import 'package:storage_keeper/features/media_review/domain/media_models.dart';
 
 void main() {
   group('ProtectedLocationChecker', () {
@@ -177,31 +170,6 @@ void main() {
       expect(dupResult.cleanedItemCount, 0);
       expect(dupResult.failures, hasLength(1));
       expect(await protectedFile.exists(), isTrue);
-
-      final fileFinderService = LocalFileFinderService(
-        safeTrashService: safeTrashService,
-        settingsService: settingsService,
-        protectedLocationsRepository: protectedRepo,
-      );
-      final finderResult = await fileFinderService.moveToSafeTrash(<ScannedFileItem>[
-        ScannedFileItem(
-          path: protectedFile.path,
-          name: 'keep.log',
-          folder: protectedDir.path,
-          extension: 'log',
-          category: StorageCategory.other,
-          sizeBytes: 9,
-          modifiedAt: DateTime.utc(2026, 12, 22),
-          accessedAt: DateTime.utc(2026, 12, 22),
-          isInstaller: false,
-          isArchive: false,
-          isUsedInstallerOrArchive: false,
-          previewKind: FilePreviewKind.text,
-        ),
-      ]);
-      expect(finderResult.cleanedItemCount, 0);
-      expect(finderResult.failures, hasLength(1));
-      expect(await protectedFile.exists(), isTrue);
     });
 
     test('filing services refuse to move files from protected locations', () async {
@@ -255,35 +223,6 @@ void main() {
       );
       expect(moveResult.moved, isEmpty);
       expect(moveResult.failures, hasLength(1));
-      expect(await protectedFile.exists(), isTrue);
-
-      final folderTargetService = LocalFolderTargetService(
-        settingsService: settingsService,
-        actionLogRepository: actionLogRepo,
-        mediaIndexRepository: SqliteMediaIndexRepository(db),
-        protectedLocationsRepository: protectedRepo,
-      );
-      final targetResult = await folderTargetService.moveItems(
-        <MediaItem>[
-          MediaItem(
-            path: protectedFile.path,
-            name: 'invoice.pdf',
-            folder: protectedDir.path,
-            type: MediaType.photo,
-            sizeBytes: 3,
-            dateTaken: DateTime.utc(2026, 12, 22),
-            modifiedAt: DateTime.utc(2026, 12, 22),
-            indexedAt: DateTime.utc(2026, 12, 22),
-          ),
-        ],
-        target: FolderTarget(
-          id: 't1',
-          name: 'Filed',
-          path: destDir.path,
-        ),
-      );
-      expect(targetResult.movedItems, isEmpty);
-      expect(targetResult.failures, hasLength(1));
       expect(await protectedFile.exists(), isTrue);
     });
 

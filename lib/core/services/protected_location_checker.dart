@@ -562,7 +562,9 @@ class ProtectedLocationChecker {
         }
       }
     }
-    if (lower.contains('/storage_keeper/backups/') ||
+    if (lower.contains('/storium/backups/') ||
+        lower.endsWith('/storium/backups') ||
+        lower.contains('/storage_keeper/backups/') ||
         lower.endsWith('/storage_keeper/backups')) {
       return true;
     }

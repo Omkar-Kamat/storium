@@ -83,8 +83,10 @@ class LocalFileManagerIntegrationService
 
   final Future<bool> Function() _checkNautilusInstalled;
 
-  static const String _scriptFileName = 'Open in Storage Keeper';
-  static const String _desktopFileName = 'storage-keeper-folder.desktop';
+  static const String _scriptFileName = 'Open in Storium';
+  static const String _desktopFileName = 'storium-folder.desktop';
+  static const String _legacyScriptFileName = 'Open in Storage Keeper';
+  static const String _legacyDesktopFileName = 'storage-keeper-folder.desktop';
 
   @override
   Future<FileManagerIntegrationStatus> getStatus() async {
@@ -103,10 +105,10 @@ class LocalFileManagerIntegrationService
     } else if (installed) {
       message =
           'Installed. Right-click any folder in Files and choose '
-          'Scripts -> Open in Storage Keeper or Open With -> Open in Storage Keeper.';
+          'Scripts -> Open in Storium or Open With -> Open in Storium.';
     } else {
       message =
-          'Not installed. Add "Open in Storage Keeper" to Ubuntu Files '
+          'Not installed. Add "Open in Storium" to Ubuntu Files '
           'for one-click folder analysis.';
     }
 
@@ -136,19 +138,38 @@ class LocalFileManagerIntegrationService
     await desktopFile.parent.create(recursive: true);
     await desktopFile.writeAsString(buildDesktopEntry(executable));
 
+    // Remove any legacy Storage Keeper integration files so there are no duplicates.
+    final dataHome = _resolveDataHome();
+    for (final legacyPath in <String>[
+      '$dataHome/nautilus/scripts/$_legacyScriptFileName',
+      '$dataHome/applications/$_legacyDesktopFileName',
+    ]) {
+      final legacyFile = File(legacyPath);
+      if (legacyFile.existsSync()) {
+        try {
+          legacyFile.deleteSync();
+        } catch (_) {
+          // Best-effort cleanup of legacy file.
+        }
+      }
+    }
+
     return getStatus();
   }
 
   @override
   Future<FileManagerIntegrationStatus> uninstall() async {
     final pathsToRemove = <String>[];
-    final scriptPath = _resolveScriptPath();
-    if (File(scriptPath).existsSync()) {
-      pathsToRemove.add(scriptPath);
-    }
-    final desktopPath = _resolveDesktopPath();
-    if (File(desktopPath).existsSync()) {
-      pathsToRemove.add(desktopPath);
+    final dataHome = _resolveDataHome();
+    for (final candidate in <String>[
+      _resolveScriptPath(),
+      _resolveDesktopPath(),
+      '$dataHome/nautilus/scripts/$_legacyScriptFileName',
+      '$dataHome/applications/$_legacyDesktopFileName',
+    ]) {
+      if (File(candidate).existsSync()) {
+        pathsToRemove.add(candidate);
+      }
     }
     if (pathsToRemove.isNotEmpty) {
       final pipeline = operationPipeline ??
@@ -216,8 +237,8 @@ fi
     final quotedExec = '"${executablePath.replaceAll('"', '\\"')}"';
     return '''[Desktop Entry]
 Type=Application
-Name=Open in Storage Keeper
-Comment=Analyse or organise this folder in Storage Keeper
+Name=Open in Storium
+Comment=Analyse or organise this folder in Storium
 Exec=$quotedExec --open-folder=%f
 Icon=drive-harddisk
 Terminal=false

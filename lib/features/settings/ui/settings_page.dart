@@ -167,7 +167,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 child: AppCard(
                   title: 'Desktop Notifications',
                 subtitle:
-                    'Choose which quiet-companion alerts Storage Keeper sends.',
+                    'Choose which quiet-companion alerts Storium sends.',
                 trailing: OutlinedButton.icon(
                   onPressed: controller.sendTestNotification,
                   icon: const Icon(Icons.notifications_active_outlined, size: 18),
@@ -196,7 +196,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 child: AppCard(
                   title: 'System Tray & Startup',
                 subtitle:
-                    'Keep Storage Keeper quietly accessible in the desktop tray.',
+                    'Keep Storium quietly accessible in the desktop tray.',
                 child: Column(
                   children: [
                     SwitchListTile(
@@ -378,7 +378,7 @@ class _SettingsPageState extends State<SettingsPage> {
     return AppCard(
       title: 'File Manager Integration',
       subtitle:
-          'Add an "Open in Storage Keeper" action for folders in Ubuntu Files.',
+          'Add an "Open in Storium" action for folders in Ubuntu Files.',
       trailing: isInstalled
           ? OutlinedButton.icon(
               onPressed: controller.isFileManagerBusy

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- Single-colour symbolic icon for system tray and dark/light panels -->
+  <g id="layer-symbolic" fill="#E2E8F0">
+    <!-- Top slab (shifted right) -->
+    <rect id="slab-top" x="256" y="192" width="608" height="160" rx="64" ry="64" fill-opacity="1.0"/>
+    <!-- Middle slab (centered) -->
+    <rect id="slab-middle" x="176" y="432" width="672" height="160" rx="64" ry="64" fill-opacity="0.72"/>
+    <!-- Bottom slab (shifted left) -->
+    <rect id="slab-bottom" x="160" y="672" width="608" height="160" rx="64" ry="64" fill-opacity="0.48"/>
+  </g>
+</svg>

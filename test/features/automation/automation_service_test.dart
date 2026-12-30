@@ -318,10 +318,10 @@ void main() {
       ]);
 
       final serviceFile = File(
-        '${tempDir.path}/storage-keeper-safe-junk-cleanup.service',
+        '${tempDir.path}/storium-safe-junk-cleanup.service',
       );
       final timerFile = File(
-        '${tempDir.path}/storage-keeper-safe-junk-cleanup.timer',
+        '${tempDir.path}/storium-safe-junk-cleanup.timer',
       );
       expect(serviceFile.existsSync(), isTrue);
       expect(timerFile.existsSync(), isTrue);
@@ -339,7 +339,7 @@ void main() {
         invoked.any(
           (cmd) =>
               cmd.contains('enable') &&
-              cmd.contains('storage-keeper-safe-junk-cleanup.timer'),
+              cmd.contains('storium-safe-junk-cleanup.timer'),
         ),
         isTrue,
       );

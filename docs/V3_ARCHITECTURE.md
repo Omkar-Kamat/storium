@@ -1,6 +1,6 @@
 # Storium V3 — Technical architecture
 
-**Status:** Phase 0 audited target architecture (`v2.0.0` baseline verified; deviations and authentication root cause recorded below).
+**Status:** `v3.0.0` release architecture implemented and verified (see [`V3_PERFORMANCE_REPORT.md`](V3_PERFORMANCE_REPORT.md) and [`V3_SECURITY_REVIEW.md`](V3_SECURITY_REVIEW.md) for measured results and deviations).
 
 Related: [Specification](V3_SPEC.md) · [Audit](V3_AUDIT.md) · [Baseline](V3_BASELINE.md) · [Migration Plan](V3_MIGRATION_PLAN.md) · [Scanner](SCANNER_V3.md) · [Authentication](AUTHENTICATION_V3.md) · [Roadmap](V3_ROADMAP.md) · [Tests](V3_TESTING.md).
 
@@ -177,3 +177,10 @@ Recorded from [`V3_AUDIT.md`](V3_AUDIT.md), [`V3_BASELINE.md`](V3_BASELINE.md), 
   - There is **no** Polkit `.policy` file (so `pkexec` falls back to default `org.freedesktop.policykit.exec` `auth_admin`, which does **not** retain authorisation across separate invocations).
   - There is **no** restricted privileged helper or D-Bus service, and **no** session/batch authorisation reuse.
   - Consequently, each `pkexec` process triggers a fresh native Polkit authentication prompt — resulting in **3 to 8+ separate administrator password prompts** during a single update + post-update cleanup workflow.
+
+## 8. V3.0.0 Final Implementation Notes & Architectural Outcomes
+
+- **Unified Index & Scanner (`lib/core/scanner/`, `lib/core/database/`):** Implemented SQLite schema v8 (`index_entries`, `index_directory_aggregates`, `index_entries_fts`, `drive_profiles`) with `SharedIndexStorageScanner`, `ParallelDirectoryEnumerator`, `PosixLstat`, `BatchedIndexWriter`, and `InotifyFilesystemWatcher` (`maxWatchedDirectories = 8192`). Cached startup (`0.25 ms` at 1M), cached folder open (`0.34 ms` at 1M), and `Ctrl+K` search (`98.98 ms` median at 1M) meet targets; cold full scan and active-scan 60 FPS remain documented limitations due to UI-isolate SQLite writes, `computeVolumeAccounting` `GROUP BY` scans, and FTS5 trigger write cost.
+- **Central Safety & Operations (`lib/core/safety/`, `lib/core/operations/`):** All file-mutating workflows route through `SafetyPolicy`, `DefaultOperationPipeline`, `SafeTrashService`, and `SafeFileMover` with pre-execution revalidation, persistent transaction journals, crash recovery, and batch undo.
+- **Polkit-Backed Privilege Isolation (`lib/core/auth/`, `packaging/helper/`):** `DefaultAdminSessionService` communicates over UNIX D-Bus (`io.github.omkarkamat.storium.Maintenance`) with `storium-maintenance-helper` and `io.github.omkarkamat.storium.policy` (`auth_admin_keep`), enabling single-prompt bounded maintenance sessions without storing credentials or running Storium as root.
+- **Consolidation & Migration (`CON-09`, `MIG-01`–`MIG-10`):** Retired the 6 unwired V1 services, unified Auto Care and systemd scheduling (`storium-auto-care`), moved Recovery into `Activity`, and migrated `storage_keeper` paths/DBs/timers to `storium` with WAL-safe `VACUUM INTO` backups.

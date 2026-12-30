@@ -203,6 +203,10 @@ void main() {
       'AUT-01 / CON-04: SystemdSchedulerService unifies Auto Care timer and removes duplicate legacy units',
       () async {
         final systemdDir = Directory('${tempDir.path}/systemd')..createSync();
+        File('${systemdDir.path}/storage-keeper-auto-care.timer')
+            .writeAsStringSync('legacy');
+        File('${systemdDir.path}/storage-keeper-auto-care.service')
+            .writeAsStringSync('legacy');
         File('${systemdDir.path}/storage-keeper-safe-junk-cleanup.timer')
             .writeAsStringSync('legacy');
         File('${systemdDir.path}/storage-keeper-safe-junk-cleanup.service')
@@ -212,7 +216,7 @@ void main() {
 
         final scheduler = SystemdSchedulerService(
           systemdUserDirectory: systemdDir.path,
-          executablePath: '/usr/bin/storage_keeper',
+          executablePath: '/usr/bin/storium',
           commandRunner: (exe, args) async => const SystemdCommandResult(
             exitCode: 0,
             stdout: '',
@@ -229,14 +233,19 @@ void main() {
         );
 
         expect(
-          File('${systemdDir.path}/storage-keeper-auto-care.service')
+          File('${systemdDir.path}/storium-auto-care.service')
               .existsSync(),
           isTrue,
         );
         final timerText = File(
-          '${systemdDir.path}/storage-keeper-auto-care.timer',
+          '${systemdDir.path}/storium-auto-care.timer',
         ).readAsStringSync();
         expect(timerText, contains('OnCalendar=*-*-* 03:00:00'));
+        expect(
+          File('${systemdDir.path}/storage-keeper-auto-care.timer')
+              .existsSync(),
+          isFalse,
+        );
         expect(
           File('${systemdDir.path}/storage-keeper-safe-junk-cleanup.timer')
               .existsSync(),

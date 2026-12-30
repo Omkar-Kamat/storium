@@ -139,11 +139,11 @@ void main() {
       (tester) async {
         await pumpApp(tester);
 
-        expect(find.text('Storage Keeper'), findsOneWidget);
+        expect(find.text('Ubuntu Storage'), findsOneWidget);
         await tester.tap(find.byTooltip('Collapse navigation (Ctrl+B)'));
         await tester.pumpAndSettle();
 
-        expect(find.text('Storage Keeper'), findsNothing);
+        expect(find.text('Ubuntu Storage'), findsNothing);
         final prefs = DefaultWorkspacePreferencesService(settingsService);
         expect((await prefs.load()).sidebarCollapsed, isTrue);
 
@@ -154,7 +154,7 @@ void main() {
         await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
         await tester.pumpAndSettle();
 
-        expect(find.text('Storage Keeper'), findsOneWidget);
+        expect(find.text('Ubuntu Storage'), findsOneWidget);
         expect((await prefs.load()).sidebarCollapsed, isFalse);
       },
     );

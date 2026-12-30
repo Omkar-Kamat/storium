@@ -102,6 +102,41 @@ class _FakeExternalDriveService implements ExternalDriveService {
       const Stream<List<ExternalDrive>>.empty();
 
   @override
+  Future<DriveAvailabilityCheck> verifyDriveForPath(
+    String path, {
+    String? expectedVolumeKey,
+    int? expectedDeviceId,
+    bool requireWritable = false,
+  }) async =>
+      checkMountAvailable(path);
+
+  @override
+  Future<List<DriveProfile>> listDriveProfiles() async =>
+      const <DriveProfile>[];
+
+  @override
+  Future<DriveProfile?> getDriveProfile(String volumeKey) async => null;
+
+  @override
+  Future<DriveProfile?> updateScanPreferences(
+    String volumeKey,
+    DriveScanPreferences preferences,
+  ) async =>
+      null;
+
+  @override
+  Future<DriveReconcileResult> reconcileDrive(String volumeKey) async =>
+      const DriveReconcileResult(succeeded: true, message: 'OK');
+
+  @override
+  Future<DriveEjectResult> safeEjectDrive(String volumeKey) async =>
+      const DriveEjectResult(succeeded: true, message: 'Ejected');
+
+  @override
+  Future<DriveForgetResult> forgetDrive(String volumeKey) async =>
+      const DriveForgetResult(succeeded: true, message: 'Forgotten');
+
+  @override
   Future<void> dispose() async {}
 }
 

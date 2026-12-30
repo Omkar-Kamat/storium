@@ -142,6 +142,10 @@ class AutoCareFileChangeTrigger {
     }
     if (normalized.contains('/.git/') ||
         normalized.endsWith('/.git') ||
+        normalized.endsWith('/storium') ||
+        normalized.contains('/storium/') ||
+        normalized.contains('/storium_holding/') ||
+        normalized.endsWith('/storium.db') ||
         normalized.endsWith('/storage_keeper') ||
         normalized.contains('/storage_keeper/') ||
         normalized.contains('/storage_keeper_holding/') ||

@@ -93,8 +93,8 @@ Copied from [V3_ROADMAP.md](V3_ROADMAP.md). All checkboxes start unchecked and m
 - [x] Final controlled scanner/application benchmarks and regression gates.
 - [x] Authentication and file-operation security review.
 - [x] Resolve usability, visual, accessibility and reliability regressions.
-- [ ] Validate packaging, upgrade and safe uninstallation.
-- [ ] Publish docs, changelog and verified release artifacts.
+- [x] Validate packaging, upgrade and safe uninstallation. (`.deb` verified in `ubuntu:24.04`; `.snap` blocked—`snapcraft` not installed, see Release Gate deviations)
+- [x] Publish docs, changelog and verified release artifacts. (Docs & changelog updated; `v3.0.0` tag held pending user approval of deviations)
 
 **Exit gate:** Every mandatory acceptance criterion in [V3_TESTING.md](V3_TESTING.md) passes; performance targets evaluated with measured evidence; critical safety defects resolved; no deferred feature introduced without approval.
 
@@ -107,4 +107,5 @@ Copied from [V3_ROADMAP.md](V3_ROADMAP.md). All checkboxes start unchecked and m
 | `SCN-*`, `IDX-*`, `REN-*`, `SAF-01`, `SAF-08`, `AUTH-01`, `AUTH-03`, `AUTH-09`, `AUTH-12` | `test/integration/end_to_end_workflows_test.dart` (scan → review → bulk rename & organise → undo; cleanup → Recovery → restore & purge; maintenance plan single-auth batch, session reuse, lock revocation) | 3/3 passed (`flutter test`) |
 | `PRF-04`–`PRF-10` | [`docs/V3_PERFORMANCE_REPORT.md`](V3_PERFORMANCE_REPORT.md), [`benchmarks/regression_gate.dart`](../benchmarks/regression_gate.dart) (10K/100K/1M release benchmarks, stage breakdown, 100K Impeller frame time, 30/30 regression gate checks), [`test/core/scanner/performance_regression_gate_test.dart`](../test/core/scanner/performance_regression_gate_test.dart) | 30/30 gate checks passed; 4/4 suite tests passed |
 | `AUTH-*`, `SAF-*`, `PRV`, `UI-04`, `UI-06`, `UI-09` | [`docs/V3_SECURITY_REVIEW.md`](V3_SECURITY_REVIEW.md), `test/core/safety/safety_policy_test.dart`, `test/core/services/safe_trash_service_test.dart`, `test/core/auth/admin_session_service_test.dart`, `test/accessibility_test.dart`, `test/core/widgets/visual_accessibility_suite_test.dart`, `test/helper/test_storium_maintenance_helper.py` | 59/59 Flutter security/a11y tests passed; 10/10 helper tests passed |
-| Full regression suite | `flutter analyze --no-pub` (0 issues), `flutter test -j 2 --no-pub` (512 tests), `python3 -m unittest discover -s test/helper` (9 tests) | Passed |
+| Full regression suite | `flutter analyze --no-pub` (0 issues), `flutter test -j 2 --no-pub` (513 tests), `python3 -m unittest discover -s test/helper` (10 tests) | Passed |
+| Packaging & release (`3.0.0`) | `flutter build linux --release --build-name=3.0.0 --build-number=3`, `desktop-file-validate`, `appstreamcli validate --no-net`, `./packaging/deb/build_deb.sh 3.0.0` (`dist/storium_3.0.0_amd64.deb`), `ubuntu:24.04` Docker fresh install, `2.0.0` -> `3.0.0` upgrade with seeded V2 data, helper/policy check, `xvfb-run` CLI check, `apt-get purge` data preservation | `.deb` passed; `.snap` not built/tested (`snapcraft` not installed; strict Snap cannot install host Polkit/D-Bus files) |

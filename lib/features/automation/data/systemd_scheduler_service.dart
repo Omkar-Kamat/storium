@@ -43,7 +43,10 @@ class SystemdSchedulerService implements AutomationSchedulerService {
         _commandRunner = commandRunner ?? _defaultCommandRunner;
 
   /// Base unit name for the single unified Auto Care timer/service.
-  static const String autoCareUnitBaseName = 'storage-keeper-auto-care';
+  static const String autoCareUnitBaseName = 'storium-auto-care';
+
+  /// Legacy base unit name for Storage Keeper Auto Care.
+  static const String legacyAutoCareUnitBaseName = 'storage-keeper-auto-care';
 
   final String? _explicitUserDir;
   final String? _explicitExecutablePath;
@@ -85,6 +88,10 @@ class SystemdSchedulerService implements AutomationSchedulerService {
 
   /// Base unit name (without `.service` or `.timer`) for [task].
   static String unitBaseName(AutomationTaskKind task) =>
+      'storium-${task.unitName}';
+
+  /// Legacy base unit name (without `.service` or `.timer`) for [task].
+  static String legacyUnitBaseName(AutomationTaskKind task) =>
       'storage-keeper-${task.unitName}';
 
   @override
@@ -151,9 +158,11 @@ class SystemdSchedulerService implements AutomationSchedulerService {
     }
 
     final systemctlAvailable = await isAvailable();
+    await _removeLegacyUnits(systemctlAvailable);
 
-    // Ensure no duplicate legacy per-task timers remain active alongside
-    // the unified Auto Care timer (`CON-04`).
+    // Ensure no duplicate legacy per-task or Storage Keeper timers remain active
+    // alongside the unified Storium Auto Care timer (`CON-04`, `CON-09`).
+    await _removeLegacyUnits(systemctlAvailable);
     for (final task in AutomationTaskKind.values) {
       await _removeUnit(unitBaseName(task), systemctlAvailable);
     }
@@ -169,7 +178,7 @@ class SystemdSchedulerService implements AutomationSchedulerService {
       final escapedExe = _executablePath.replaceAll('"', '\\"');
       serviceFile.writeAsStringSync(
         '[Unit]\n'
-        'Description=Storage Keeper Auto Care\n\n'
+        'Description=Storium Auto Care\n\n'
         '[Service]\n'
         'Type=oneshot\n'
         'Nice=19\n'
@@ -208,6 +217,7 @@ class SystemdSchedulerService implements AutomationSchedulerService {
     }
 
     final systemctlAvailable = await isAvailable();
+    await _removeLegacyUnits(systemctlAvailable);
 
     for (final job in jobs) {
       final base = unitBaseName(job.task);
@@ -250,6 +260,56 @@ class SystemdSchedulerService implements AutomationSchedulerService {
     }
   }
 
+  /// Disables and removes any legacy `storage-keeper-*.{service,timer}` units.
+  Future<int> cleanupLegacyUnits() async {
+    final userDir = Directory(systemdUserDirectoryPath);
+    if (!userDir.existsSync()) {
+      return 0;
+    }
+    final systemctlAvailable = await isAvailable();
+    final removed = await _removeLegacyUnits(systemctlAvailable);
+    if (removed > 0 && systemctlAvailable) {
+      await _commandRunner('systemctl', const <String>[
+        '--user',
+        'daemon-reload',
+      ]);
+    }
+    return removed;
+  }
+
+  Future<int> _removeLegacyUnits(bool systemctlAvailable) async {
+    final userDir = Directory(systemdUserDirectoryPath);
+    if (!userDir.existsSync()) {
+      return 0;
+    }
+    final bases = <String>{
+      legacyAutoCareUnitBaseName,
+      for (final task in AutomationTaskKind.values) legacyUnitBaseName(task),
+    };
+    for (final entity in userDir.listSync(followLinks: false)) {
+      if (entity is File) {
+        final name = entity.uri.pathSegments.last;
+        if (name.startsWith('storage-keeper-') &&
+            (name.endsWith('.service') || name.endsWith('.timer'))) {
+          final base = name.endsWith('.service')
+              ? name.substring(0, name.length - '.service'.length)
+              : name.substring(0, name.length - '.timer'.length);
+          bases.add(base);
+        }
+      }
+    }
+    var removedCount = 0;
+    for (final base in bases) {
+      final serviceFile = File('$systemdUserDirectoryPath/$base.service');
+      final timerFile = File('$systemdUserDirectoryPath/$base.timer');
+      if (serviceFile.existsSync() || timerFile.existsSync()) {
+        await _removeUnit(base, systemctlAvailable);
+        removedCount++;
+      }
+    }
+    return removedCount;
+  }
+
   Future<void> _removeUnit(String base, bool systemctlAvailable) async {
     final serviceFile = File('$systemdUserDirectoryPath/$base.service');
     final timerFile = File('$systemdUserDirectoryPath/$base.timer');
@@ -273,7 +333,7 @@ class SystemdSchedulerService implements AutomationSchedulerService {
     final prefs = preferences ?? const AutoCarePreferences();
     final buffer = StringBuffer()
       ..writeln('[Unit]')
-      ..writeln('Description=Storage Keeper Auto Care Timer')
+      ..writeln('Description=Storium Auto Care Timer')
       ..writeln()
       ..writeln('[Timer]');
 
@@ -305,7 +365,7 @@ class SystemdSchedulerService implements AutomationSchedulerService {
     final isIdle = job.schedule == AutomationSchedule.whenIdle;
     final buffer = StringBuffer()
       ..writeln('[Unit]')
-      ..writeln('Description=Storage Keeper: ${job.task.title}')
+      ..writeln('Description=Storium: ${job.task.title}')
       ..writeln()
       ..writeln('[Service]')
       ..writeln('Type=oneshot')
@@ -321,7 +381,7 @@ class SystemdSchedulerService implements AutomationSchedulerService {
   String _buildTimerUnit(AutomationJobConfig job) {
     final buffer = StringBuffer()
       ..writeln('[Unit]')
-      ..writeln('Description=Storage Keeper Timer: ${job.task.title}')
+      ..writeln('Description=Storium Timer: ${job.task.title}')
       ..writeln()
       ..writeln('[Timer]');
 

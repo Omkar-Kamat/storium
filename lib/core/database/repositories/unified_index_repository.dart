@@ -48,6 +48,17 @@ abstract interface class UnifiedIndexRepository {
     int limit = 100,
   });
 
+  /// Searches indexed entries using SQLite FTS5 across filenames, paths, and
+  /// categories (`IDX-08`), combined with structured [filters] and pagination.
+  ///
+  /// Never indexes or searches document text contents.
+  Future<IndexPage<IndexEntry>> searchFts(
+    String query, {
+    IndexEntryQuery filters = const IndexEntryQuery(),
+    int offset = 0,
+    int limit = 100,
+  });
+
   /// Computes hard-link-aware logical and physical storage totals for
   /// [volumeId] (IDX-03, IDX-04).
   Future<StorageAccountingSummary> computeVolumeAccounting(int volumeId);
@@ -103,6 +114,14 @@ abstract interface class UnifiedIndexRepository {
 
   /// Finds indexed entries matching [partialHash] fingerprint (IDX-05).
   Future<List<IndexEntry>> findByPartialHash(String partialHash);
+
+  /// Remaps cached entry and scan-session paths for [volumeId] when a drive
+  /// reconnects at [newMountPath] instead of [oldMountPath] (`DRV-03`).
+  Future<int> remapMountPath(
+    int volumeId, {
+    required String oldMountPath,
+    required String newMountPath,
+  });
 }
 
 /// SQLite-backed implementation of [UnifiedIndexRepository].
@@ -289,11 +308,105 @@ class SqliteUnifiedIndexRepository implements UnifiedIndexRepository {
       maxModifiedAt: query.maxModifiedAt,
       pathPrefix: query.pathPrefix,
       nameContains: query.nameContains,
+      nameSuffix: query.nameSuffix,
       freshnessState: query.freshnessState,
       sortBy: query.sortBy,
       after: after,
       limit: limit,
     );
+  }
+
+  @override
+  Future<IndexPage<IndexEntry>> searchFts(
+    String query, {
+    IndexEntryQuery filters = const IndexEntryQuery(),
+    int offset = 0,
+    int limit = 100,
+  }) async {
+    final safeLimit = limit < 1 ? 1 : limit;
+    final safeOffset = offset < 0 ? 0 : offset;
+    final ftsMatch = _buildFtsMatchExpression(query);
+
+    final conditions = <String>[];
+    final args = <Object?>[];
+
+    if (ftsMatch != null) {
+      conditions.add('${AppDatabaseSchema.indexEntriesFtsTable} MATCH ?');
+      args.add(ftsMatch);
+    }
+
+    _appendFilterConditions(
+      conditions: conditions,
+      args: args,
+      parentIdSpecified: filters.parentId != null,
+      parentId: filters.parentId,
+      volumeId: filters.volumeId,
+      onlineOnly: filters.onlineOnly,
+      category: filters.category,
+      entryKind: filters.entryKind,
+      minLogicalSizeBytes: filters.minLogicalSizeBytes,
+      maxLogicalSizeBytes: filters.maxLogicalSizeBytes,
+      minModifiedAt: filters.minModifiedAt,
+      maxModifiedAt: filters.maxModifiedAt,
+      pathPrefix: filters.pathPrefix,
+      nameContains: filters.nameContains,
+      nameSuffix: filters.nameSuffix,
+      freshnessState: filters.freshnessState,
+    );
+
+    final whereClause = conditions.isEmpty
+        ? ''
+        : 'WHERE ${conditions.join(' AND ')} ';
+    final orderClause = ftsMatch != null
+        ? 'bm25(${AppDatabaseSchema.indexEntriesFtsTable}, 10.0, 4.0, 1.0), '
+            '${_orderByClause(filters.sortBy)}'
+        : _orderByClause(filters.sortBy);
+    final ftsJoin = ftsMatch != null
+        ? 'JOIN ${AppDatabaseSchema.indexEntriesFtsTable} ON '
+            '${AppDatabaseSchema.indexEntriesFtsTable}.rowid = e.id '
+        : '';
+
+    args.add(safeLimit + 1);
+    args.add(safeOffset);
+
+    final rows = _database.raw.select(
+      'SELECT $_entrySelectColumns '
+      'FROM ${AppDatabaseSchema.indexEntriesTable} e '
+      'JOIN ${AppDatabaseSchema.indexVolumesTable} v ON e.volume_id = v.id '
+      '$ftsJoin'
+      '$whereClause'
+      'ORDER BY $orderClause '
+      'LIMIT ? OFFSET ?',
+      args,
+    );
+
+    final hasMore = rows.length > safeLimit;
+    final pageRows = hasMore ? rows.take(safeLimit) : rows;
+    final items = pageRows.map(_mapEntryRow).toList(growable: false);
+    return IndexPage<IndexEntry>(
+      items: items,
+      hasMore: hasMore,
+    );
+  }
+
+  static String? _buildFtsMatchExpression(String rawQuery) {
+    final trimmed = rawQuery.trim();
+    if (trimmed.isEmpty) {
+      return null;
+    }
+    final tokens = trimmed
+        .split(RegExp(r'[\s/\\]+'))
+        .map((t) => t.trim())
+        .where((t) => t.isNotEmpty)
+        .toList(growable: false);
+    if (tokens.isEmpty) {
+      return null;
+    }
+    final escapedTokens = tokens.map((token) {
+      final safe = token.replaceAll('"', '""');
+      return '"$safe"*';
+    });
+    return escapedTokens.join(' ');
   }
 
   Future<IndexPage<IndexEntry>> _executeKeysetQuery({
@@ -311,6 +424,7 @@ class SqliteUnifiedIndexRepository implements UnifiedIndexRepository {
     int? maxModifiedAt,
     String? pathPrefix,
     String? nameContains,
+    String? nameSuffix,
     IndexFreshnessState? freshnessState,
     IndexKeysetCursor? after,
   }) async {
@@ -318,6 +432,87 @@ class SqliteUnifiedIndexRepository implements UnifiedIndexRepository {
     final conditions = <String>[];
     final args = <Object?>[];
 
+    _appendFilterConditions(
+      conditions: conditions,
+      args: args,
+      parentIdSpecified: parentIdSpecified,
+      parentId: parentId,
+      volumeId: volumeId,
+      onlineOnly: onlineOnly,
+      category: category,
+      entryKind: entryKind,
+      minLogicalSizeBytes: minLogicalSizeBytes,
+      maxLogicalSizeBytes: maxLogicalSizeBytes,
+      minModifiedAt: minModifiedAt,
+      maxModifiedAt: maxModifiedAt,
+      pathPrefix: pathPrefix,
+      nameContains: nameContains,
+      nameSuffix: nameSuffix,
+      freshnessState: freshnessState,
+    );
+
+    if (after != null) {
+      final sortCol = _sortColumn(sortBy);
+      final comparator = sortBy == IndexSortField.nameAsc ? '>' : '<';
+      conditions.add(
+        '($sortCol $comparator ? OR ($sortCol = ? AND e.id > ?))',
+      );
+      args.add(after.lastSortValue);
+      args.add(after.lastSortValue);
+      args.add(after.lastId);
+    }
+
+    final whereClause = conditions.isEmpty
+        ? ''
+        : 'WHERE ${conditions.join(' AND ')} ';
+    final orderClause = _orderByClause(sortBy);
+
+    args.add(safeLimit + 1);
+    final rows = _database.raw.select(
+      'SELECT $_entrySelectColumns '
+      'FROM ${AppDatabaseSchema.indexEntriesTable} e '
+      'JOIN ${AppDatabaseSchema.indexVolumesTable} v ON e.volume_id = v.id '
+      '$whereClause'
+      'ORDER BY $orderClause '
+      'LIMIT ?',
+      args,
+    );
+
+    final hasMore = rows.length > safeLimit;
+    final pageRows = hasMore ? rows.take(safeLimit) : rows;
+    final items = pageRows.map(_mapEntryRow).toList(growable: false);
+    final nextCursor = hasMore && items.isNotEmpty
+        ? IndexKeysetCursor(
+            lastId: items.last.id!,
+            lastSortValue: _sortValueFor(items.last, sortBy),
+          )
+        : null;
+
+    return IndexPage<IndexEntry>(
+      items: items,
+      hasMore: hasMore,
+      nextCursor: nextCursor,
+    );
+  }
+
+  void _appendFilterConditions({
+    required List<String> conditions,
+    required List<Object?> args,
+    required bool parentIdSpecified,
+    required int? parentId,
+    int? volumeId,
+    bool? onlineOnly,
+    String? category,
+    IndexEntryKind? entryKind,
+    int? minLogicalSizeBytes,
+    int? maxLogicalSizeBytes,
+    int? minModifiedAt,
+    int? maxModifiedAt,
+    String? pathPrefix,
+    String? nameContains,
+    String? nameSuffix,
+    IndexFreshnessState? freshnessState,
+  }) {
     if (parentIdSpecified) {
       if (parentId == null) {
         conditions.add('e.parent_id IS NULL');
@@ -374,53 +569,15 @@ class SqliteUnifiedIndexRepository implements UnifiedIndexRepository {
       conditions.add("e.name LIKE ? ESCAPE '\\'");
       args.add('%$escaped%');
     }
+    if (nameSuffix != null && nameSuffix.trim().isNotEmpty) {
+      final escaped = _escapeLikePattern(nameSuffix.trim().toLowerCase());
+      conditions.add("LOWER(e.name) LIKE ? ESCAPE '\\'");
+      args.add('%$escaped');
+    }
     if (freshnessState != null) {
       conditions.add('e.freshness_state = ?');
       args.add(freshnessState.dbValue);
     }
-
-    if (after != null) {
-      final sortCol = _sortColumn(sortBy);
-      final comparator = sortBy == IndexSortField.nameAsc ? '>' : '<';
-      conditions.add(
-        '($sortCol $comparator ? OR ($sortCol = ? AND e.id > ?))',
-      );
-      args.add(after.lastSortValue);
-      args.add(after.lastSortValue);
-      args.add(after.lastId);
-    }
-
-    final whereClause = conditions.isEmpty
-        ? ''
-        : 'WHERE ${conditions.join(' AND ')} ';
-    final orderClause = _orderByClause(sortBy);
-
-    args.add(safeLimit + 1);
-    final rows = _database.raw.select(
-      'SELECT $_entrySelectColumns '
-      'FROM ${AppDatabaseSchema.indexEntriesTable} e '
-      'JOIN ${AppDatabaseSchema.indexVolumesTable} v ON e.volume_id = v.id '
-      '$whereClause'
-      'ORDER BY $orderClause '
-      'LIMIT ?',
-      args,
-    );
-
-    final hasMore = rows.length > safeLimit;
-    final pageRows = hasMore ? rows.take(safeLimit) : rows;
-    final items = pageRows.map(_mapEntryRow).toList(growable: false);
-    final nextCursor = hasMore && items.isNotEmpty
-        ? IndexKeysetCursor(
-            lastId: items.last.id!,
-            lastSortValue: _sortValueFor(items.last, sortBy),
-          )
-        : null;
-
-    return IndexPage<IndexEntry>(
-      items: items,
-      hasMore: hasMore,
-      nextCursor: nextCursor,
-    );
   }
 
   @override
@@ -897,5 +1054,57 @@ class SqliteUnifiedIndexRepository implements UnifiedIndexRepository {
       scanGeneration: row.columnAt(10)! as int,
       computedAt: row.columnAt(11)! as int,
     );
+  }
+
+  @override
+  Future<int> remapMountPath(
+    int volumeId, {
+    required String oldMountPath,
+    required String newMountPath,
+  }) async {
+    final oldRoot = _trimTrailingSlashes(oldMountPath);
+    final newRoot = _trimTrailingSlashes(newMountPath);
+    if (oldRoot.isEmpty || newRoot.isEmpty || oldRoot == newRoot) {
+      return 0;
+    }
+    final oldPrefixLike = '${_escapeLikePrefix(oldRoot)}/%';
+    final prefixLen = oldRoot.length + 1;
+    final db = _database.raw;
+    db.execute('BEGIN TRANSACTION');
+    try {
+      db.execute(
+        'UPDATE ${AppDatabaseSchema.indexEntriesTable} '
+        'SET path = ? || substr(path, ?) '
+        "WHERE volume_id = ? AND (path = ? OR path LIKE ? ESCAPE '\\')",
+        <Object?>[newRoot, prefixLen, volumeId, oldRoot, oldPrefixLike],
+      );
+      final updatedCount = db.updatedRows;
+      db.execute(
+        'UPDATE ${AppDatabaseSchema.indexScanSessionsTable} '
+        'SET root_path = ? || substr(root_path, ?) '
+        "WHERE volume_id = ? AND (root_path = ? OR root_path LIKE ? ESCAPE '\\')",
+        <Object?>[newRoot, prefixLen, volumeId, oldRoot, oldPrefixLike],
+      );
+      db.execute('COMMIT');
+      return updatedCount;
+    } catch (_) {
+      db.execute('ROLLBACK');
+      rethrow;
+    }
+  }
+
+  static String _trimTrailingSlashes(String path) {
+    var result = path.trim();
+    while (result.length > 1 && result.endsWith('/')) {
+      result = result.substring(0, result.length - 1);
+    }
+    return result;
+  }
+
+  static String _escapeLikePrefix(String input) {
+    return input
+        .replaceAll(r'\', r'\\')
+        .replaceAll('%', r'\%')
+        .replaceAll('_', r'\_');
   }
 }

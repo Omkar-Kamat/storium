@@ -311,7 +311,7 @@ void main() {
       ),
     ]);
 
-    final timerFile = File('${tempDir.path}/storage-keeper-dev-stale-build-suggestion.timer');
+    final timerFile = File('${tempDir.path}/storium-dev-stale-build-suggestion.timer');
     expect(timerFile.existsSync(), isTrue);
     expect(timerFile.readAsStringSync(), contains('OnCalendar=monthly'));
   });

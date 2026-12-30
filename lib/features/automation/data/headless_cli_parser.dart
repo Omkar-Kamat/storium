@@ -138,12 +138,12 @@ class HeadlessCliParser {
   /// Returns plain-text usage instructions for `--help`.
   static String usageText() {
     final buffer = StringBuffer()
-      ..writeln('Storage Keeper — Headless Automation Mode')
+      ..writeln('Storium — Headless Automation Mode')
       ..writeln()
       ..writeln('Usage:')
-      ..writeln('  storage_keeper --task=<name> [--dry-run] [--read-only]')
-      ..writeln('  storage_keeper --list-tasks')
-      ..writeln('  storage_keeper --help')
+      ..writeln('  storium --task=<name> [--dry-run] [--read-only]')
+      ..writeln('  storium --list-tasks')
+      ..writeln('  storium --help')
       ..writeln()
       ..writeln('Available tasks:');
     for (final task in AutomationTaskKind.values) {

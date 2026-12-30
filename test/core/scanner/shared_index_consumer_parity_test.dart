@@ -418,14 +418,15 @@ void main() {
       );
       final onlineDrives = await driveService.listConnectedDrives();
       expect(onlineDrives.length, 1);
-      final volOnline = await sharedVolumes.getByKey('path:$usbMount');
+      final driveKey = onlineDrives.first.volumeKey!;
+      final volOnline = await sharedVolumes.getByKey(driveKey);
       expect(volOnline, isNotNull);
       expect(volOnline!.isOnline, isTrue);
 
       mounted = false;
       final offlineDrives = await driveService.listConnectedDrives();
       expect(offlineDrives, isEmpty);
-      final volOffline = await sharedVolumes.getByKey('path:$usbMount');
+      final volOffline = await sharedVolumes.getByKey(driveKey);
       expect(volOffline, isNotNull);
       expect(volOffline!.isOnline, isFalse);
     },

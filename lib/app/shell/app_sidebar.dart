@@ -179,7 +179,7 @@ class _SidebarContainer extends StatelessWidget {
                               style: theme.textTheme.titleMedium,
                             ),
                             Text(
-                              'Storage Keeper',
+                              'Ubuntu Storage',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: theme.textTheme.bodySmall,

@@ -5,14 +5,14 @@ import 'package:storage_keeper/core/services/window_geometry_bridge.dart';
 import 'package:storage_keeper/core/services/workspace_preferences_service.dart';
 
 /// [WindowGeometryBridge] bridged to the Linux GTK runner via
-/// `storage_keeper/window_geometry`.
+/// `storium/window_geometry`.
 class MethodChannelWindowGeometryBridge implements WindowGeometryBridge {
   /// Creates a [MethodChannelWindowGeometryBridge].
   MethodChannelWindowGeometryBridge({
     MethodChannel? channel,
     this.debounceDuration = const Duration(milliseconds: 350),
   }) : _channel =
-            channel ?? const MethodChannel('storage_keeper/window_geometry');
+            channel ?? const MethodChannel('storium/window_geometry');
 
   final MethodChannel _channel;
 

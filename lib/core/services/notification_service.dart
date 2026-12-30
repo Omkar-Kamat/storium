@@ -503,7 +503,7 @@ class LocalDesktopNotificationService
     final urgency = type == NotificationType.lowSpace ? 'critical' : 'normal';
     try {
       final result = await _commandRunner('notify-send', <String>[
-        '--app-name=Storage Keeper',
+        '--app-name=Storium',
         '--icon=drive-harddisk',
         '--urgency=$urgency',
         title,
@@ -570,7 +570,7 @@ class LocalDesktopNotificationService
       type: NotificationType.lowSpace,
       title: 'Low disk space',
       body:
-          'Only $freeSpaceLabel free. Open Storage Keeper to clean safe junk.',
+          'Only $freeSpaceLabel free. Open Storium to clean safe junk.',
       ignoreCooldown: ignoreCooldown,
     );
   }

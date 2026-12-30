@@ -326,22 +326,37 @@ class InstallationMigrationService {
 
   /// Inspects the local installation before running schema upgrades (`MIG-01`).
   InstallDetectionReport detectInstallation() {
-    final dbPath = pathResolver.resolveDatabasePath(
+    final newDbPath = pathResolver.resolveDatabasePath(
       ensureDirectoryExists: false,
     );
-    final dbFile = File(dbPath);
-    final dbExists = dbFile.existsSync();
+    final legacyDbPath = pathResolver.resolveLegacyDatabasePath();
+    final newDbExists = File(newDbPath).existsSync();
+    final legacyDbExists =
+        legacyDbPath != newDbPath && File(legacyDbPath).existsSync();
+    final dbPath = newDbExists
+        ? newDbPath
+        : (legacyDbExists ? legacyDbPath : newDbPath);
+    final dbExists = newDbExists || legacyDbExists;
     final hasWal = File('$dbPath-wal').existsSync();
 
-    final holdingDir = Directory(
-      '${pathResolver.resolveAppDataDirectory().path}/holding',
-    );
-    final holdingFiles = holdingDir.existsSync()
-        ? holdingDir
+    final holdingDirs = <Directory>[
+      Directory('${pathResolver.resolveAppDataDirectory().path}/holding'),
+      if (pathResolver.resolveLegacyAppDataDirectory().path !=
+          pathResolver.resolveAppDataDirectory().path)
+        Directory(
+          '${pathResolver.resolveLegacyAppDataDirectory().path}/holding',
+        ),
+    ];
+    final hasLegacyHoldingDir = holdingDirs.any((d) => d.existsSync());
+    var holdingFiles = 0;
+    for (final dir in holdingDirs) {
+      if (dir.existsSync()) {
+        holdingFiles += dir
             .listSync(recursive: true, followLinks: false)
             .whereType<File>()
-            .length
-        : 0;
+            .length;
+      }
+    }
 
     final trashFilesDir = Directory(
       '${pathResolver.resolveUserTrashDirectory().path}/files',
@@ -365,10 +380,18 @@ class InstallationMigrationService {
     }
 
     final cacheRoot = _resolveCacheRoot();
+    final legacyCacheRoot = _resolveLegacyCacheRoot();
     final hasDerivedCache = _hasFilesInDir(
           Directory('${cacheRoot.path}/media_thumbs'),
         ) ||
-        _hasFilesInDir(Directory('${cacheRoot.path}/media_previews'));
+        _hasFilesInDir(Directory('${cacheRoot.path}/media_previews')) ||
+        (legacyCacheRoot.path != cacheRoot.path &&
+            (_hasFilesInDir(
+                  Directory('${legacyCacheRoot.path}/media_thumbs'),
+                ) ||
+                _hasFilesInDir(
+                  Directory('${legacyCacheRoot.path}/media_previews'),
+                )));
 
     var schemaVersionBefore = 0;
     final baselineCounts = <String, int>{};
@@ -425,7 +448,7 @@ class InstallationMigrationService {
       databaseExists: dbExists,
       schemaVersionBefore: schemaVersionBefore,
       hasWalSidecar: hasWal,
-      hasLegacyHoldingDir: holdingDir.existsSync(),
+      hasLegacyHoldingDir: hasLegacyHoldingDir,
       legacyHoldingFileCount: holdingFiles,
       hasXdgTrash: hasXdgTrash,
       hasLegacySystemdUnits: legacyUnits.isNotEmpty,
@@ -435,6 +458,87 @@ class InstallationMigrationService {
       baselineCounts: baselineCounts,
       interruptedState: interruptedState,
     );
+  }
+
+  /// Migrates legacy `storage_keeper/storage_keeper.db` (and its WAL state and
+  /// backups) into `storium/storium.db` before opening [AppDatabase] (`CON-09`).
+  ///
+  /// Returns the path to the pre-migration backup if created, or `null`.
+  String? migrateLegacyDataDirectoryIfNeeded() {
+    final newDbPath = pathResolver.resolveDatabasePath(
+      ensureDirectoryExists: false,
+    );
+    final legacyDbPath = pathResolver.resolveLegacyDatabasePath();
+    if (legacyDbPath == newDbPath) {
+      return null;
+    }
+    final newDbFile = File(newDbPath);
+    final legacyDbFile = File(legacyDbPath);
+    if (newDbFile.existsSync() || !legacyDbFile.existsSync()) {
+      return null;
+    }
+
+    final newAppDir = pathResolver.resolveAppDataDirectory();
+    if (!newAppDir.existsSync()) {
+      newAppDir.createSync(recursive: true);
+    }
+
+    // Copy any existing backups from legacy storage_keeper/backups to storium/backups.
+    final legacyBackupsDir = Directory(
+      '${pathResolver.resolveLegacyAppDataDirectory().path}/backups',
+    );
+    final newBackupsDir = Directory('${newAppDir.path}/backups');
+    if (legacyBackupsDir.existsSync()) {
+      if (!newBackupsDir.existsSync()) {
+        newBackupsDir.createSync(recursive: true);
+      }
+      for (final entity in legacyBackupsDir.listSync(followLinks: false)) {
+        if (entity is File) {
+          final target = File('${newBackupsDir.path}/${_baseName(entity.path)}');
+          if (!target.existsSync()) {
+            entity.copySync(target.path);
+          }
+        }
+      }
+    }
+
+    // Create a WAL-safe backup of the legacy database before copying, then
+    // export a self-contained SQLite snapshot into storium.db.migrating.
+    final stagingPath = '$newDbPath.migrating';
+    final stagingFile = File(stagingPath);
+    if (stagingFile.existsSync()) {
+      stagingFile.deleteSync();
+    }
+    var fromVersion = 0;
+    final legacyDb = sqlite3.open(legacyDbPath);
+    try {
+      final versionRows = legacyDb.select('PRAGMA user_version');
+      if (versionRows.isNotEmpty) {
+        fromVersion = versionRows.first.values.first! as int;
+      }
+      try {
+        legacyDb.execute('PRAGMA wal_checkpoint(TRUNCATE)');
+      } catch (_) {}
+      final escaped = stagingPath.replaceAll("'", "''");
+      legacyDb.execute("VACUUM INTO '$escaped'");
+    } finally {
+      legacyDb.close();
+    }
+    final backupPath = backupManager.createPreMigrationBackup(
+      legacyDbPath,
+      fromVersion: fromVersion,
+    );
+    if (!newBackupsDir.existsSync()) {
+      newBackupsDir.createSync(recursive: true);
+    }
+    final copiedBackup = File(
+      '${newBackupsDir.path}/${_baseName(backupPath)}',
+    );
+    if (!copiedBackup.existsSync()) {
+      File(backupPath).copySync(copiedBackup.path);
+    }
+    stagingFile.renameSync(newDbPath);
+    return backupPath;
   }
 
   /// Opens (and schema-migrates) the database, then completes post-schema
@@ -451,6 +555,7 @@ class InstallationMigrationService {
     bool verifyRecoveryFilesOnDisk = true,
   }) async {
     final detection = detectInstallation();
+    migrateLegacyDataDirectoryIfNeeded();
     final db = AppDatabase.open(
       pathResolver: pathResolver,
       backupManager: backupManager,
@@ -599,6 +704,7 @@ class InstallationMigrationService {
       completedAtMs: completedMs,
     );
     _writeState(raw, state);
+    _cleanupLegacyDataDirectoryIfMigrated();
 
     return InstallMigrationResult(
       detection: report,
@@ -844,7 +950,80 @@ class InstallationMigrationService {
       cacheRoot.createSync(recursive: true);
     }
     markerFile.writeAsStringSync('$_cacheFormatVersion');
+
+    final legacyCacheRoot = _resolveLegacyCacheRoot();
+    if (legacyCacheRoot.path != cacheRoot.path && legacyCacheRoot.existsSync()) {
+      for (final subDirName in const <String>[
+        'media_thumbs',
+        'media_previews',
+      ]) {
+        final legacySub = Directory('${legacyCacheRoot.path}/$subDirName');
+        if (!legacySub.existsSync()) {
+          continue;
+        }
+        for (final entity
+            in legacySub.listSync(recursive: true, followLinks: false)) {
+          if (entity is File) {
+            entity.deleteSync();
+            removedCount++;
+          }
+        }
+        try {
+          legacySub.deleteSync(recursive: true);
+        } catch (_) {}
+      }
+      try {
+        if (legacyCacheRoot.listSync(followLinks: false).isEmpty) {
+          legacyCacheRoot.deleteSync();
+        }
+      } catch (_) {}
+    }
+
     return removedCount;
+  }
+
+  void _cleanupLegacyDataDirectoryIfMigrated() {
+    final newDbPath = pathResolver.resolveDatabasePath(
+      ensureDirectoryExists: false,
+    );
+    final legacyDbPath = pathResolver.resolveLegacyDatabasePath();
+    if (legacyDbPath == newDbPath || !File(newDbPath).existsSync()) {
+      return;
+    }
+    for (final sidecar in <String>[
+      legacyDbPath,
+      '$legacyDbPath-wal',
+      '$legacyDbPath-shm',
+    ]) {
+      final f = File(sidecar);
+      if (f.existsSync()) {
+        try {
+          f.deleteSync();
+        } catch (_) {}
+      }
+    }
+    final legacyAppDir = pathResolver.resolveLegacyAppDataDirectory();
+    final legacyHolding = Directory('${legacyAppDir.path}/holding');
+    if (legacyHolding.existsSync()) {
+      try {
+        if (legacyHolding.listSync(followLinks: false).isEmpty) {
+          legacyHolding.deleteSync();
+        }
+      } catch (_) {}
+    }
+    final legacyBackups = Directory('${legacyAppDir.path}/backups');
+    if (legacyBackups.existsSync()) {
+      try {
+        legacyBackups.deleteSync(recursive: true);
+      } catch (_) {}
+    }
+    if (legacyAppDir.existsSync()) {
+      try {
+        if (legacyAppDir.listSync(followLinks: false).isEmpty) {
+          legacyAppDir.deleteSync();
+        }
+      } catch (_) {}
+    }
   }
 
   List<String> _verifyMigratedDatabase(
@@ -1024,14 +1203,20 @@ class InstallationMigrationService {
     return rows.map((r) => r['name'] as String).toSet();
   }
 
-  Directory _resolveCacheRoot() {
+  Directory _resolveCacheRoot() =>
+      _resolveCacheRootForName(pathResolver.appDirectoryName);
+
+  Directory _resolveLegacyCacheRoot() =>
+      _resolveCacheRootForName(AppDataPathResolver.legacyAppDirectoryName);
+
+  Directory _resolveCacheRootForName(String dirName) {
     final env = pathResolver.environment ?? Platform.environment;
     final xdgCacheHome = env['XDG_CACHE_HOME']?.trim();
     if (xdgCacheHome != null && xdgCacheHome.isNotEmpty) {
-      return Directory('$xdgCacheHome/${pathResolver.appDirectoryName}');
+      return Directory('$xdgCacheHome/$dirName');
     }
     final home = _resolveHomeDir();
-    return Directory('$home/.cache/${pathResolver.appDirectoryName}');
+    return Directory('$home/.cache/$dirName');
   }
 
   String _resolveConfigHome() {

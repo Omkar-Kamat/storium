@@ -5,9 +5,15 @@ class AppDataPathResolver {
   /// Creates a resolver with an optional [environment] override for testing.
   const AppDataPathResolver({
     this.environment,
-    this.appDirectoryName = 'storage_keeper',
-    this.databaseFileName = 'storage_keeper.db',
+    this.appDirectoryName = 'storium',
+    this.databaseFileName = 'storium.db',
   });
+
+  /// Legacy application directory name used by Storage Keeper V1/V2.
+  static const String legacyAppDirectoryName = 'storage_keeper';
+
+  /// Legacy SQLite database filename used by Storage Keeper V1/V2.
+  static const String legacyDatabaseFileName = 'storage_keeper.db';
 
   /// Optional environment map override (defaults to [Platform.environment]).
   final Map<String, String>? environment;
@@ -22,11 +28,22 @@ class AppDataPathResolver {
   ///
   /// Uses `$XDG_DATA_HOME/<appDirectoryName>` when set and non-empty,
   /// otherwise falls back to `$HOME/.local/share/<appDirectoryName>`.
-  Directory resolveAppDataDirectory() {
+  Directory resolveAppDataDirectory() =>
+      _resolveDirectoryForName(appDirectoryName);
+
+  /// Returns the legacy Storage Keeper application data directory.
+  Directory resolveLegacyAppDataDirectory() =>
+      _resolveDirectoryForName(legacyAppDirectoryName);
+
+  /// Returns the full path to the legacy Storage Keeper SQLite database file.
+  String resolveLegacyDatabasePath() =>
+      _joinPaths(resolveLegacyAppDataDirectory().path, legacyDatabaseFileName);
+
+  Directory _resolveDirectoryForName(String dirName) {
     final env = environment ?? Platform.environment;
     final xdgDataHome = env['XDG_DATA_HOME']?.trim();
     if (xdgDataHome != null && xdgDataHome.isNotEmpty) {
-      return Directory(_joinPaths(xdgDataHome, appDirectoryName));
+      return Directory(_joinPaths(xdgDataHome, dirName));
     }
 
     final home = env['HOME']?.trim();
@@ -34,12 +51,12 @@ class AppDataPathResolver {
       return Directory(
         _joinPaths(
           _joinPaths(_joinPaths(home, '.local'), 'share'),
-          appDirectoryName,
+          dirName,
         ),
       );
     }
 
-    return Directory(_joinPaths(Directory.current.path, '.$appDirectoryName'));
+    return Directory(_joinPaths(Directory.current.path, '.$dirName'));
   }
 
   /// Returns the user's standard FreeDesktop Trash directory on Linux.

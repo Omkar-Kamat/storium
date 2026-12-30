@@ -232,7 +232,7 @@ class SettingsController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Installs the "Open in Storage Keeper" action in Ubuntu Files.
+  /// Installs the "Open in Storium" action in Ubuntu Files.
   Future<void> installFileManagerIntegration() async {
     final service = _fileManagerIntegrationService;
     if (service == null || _isFileManagerBusy) {
@@ -242,7 +242,7 @@ class SettingsController extends ChangeNotifier {
     notifyListeners();
     try {
       _fileManagerStatus = await service.install();
-      _statusMessage = 'Added "Open in Storage Keeper" to Ubuntu Files.';
+      _statusMessage = 'Added "Open in Storium" to Ubuntu Files.';
     } catch (error) {
       _statusMessage = 'Could not install file manager action: $error';
     } finally {
@@ -251,7 +251,7 @@ class SettingsController extends ChangeNotifier {
     }
   }
 
-  /// Removes the "Open in Storage Keeper" action from Ubuntu Files.
+  /// Removes the "Open in Storium" action from Ubuntu Files.
   Future<void> uninstallFileManagerIntegration() async {
     final service = _fileManagerIntegrationService;
     if (service == null || _isFileManagerBusy) {
@@ -261,7 +261,7 @@ class SettingsController extends ChangeNotifier {
     notifyListeners();
     try {
       _fileManagerStatus = await service.uninstall();
-      _statusMessage = 'Removed "Open in Storage Keeper" from Ubuntu Files.';
+      _statusMessage = 'Removed "Open in Storium" from Ubuntu Files.';
     } catch (error) {
       _statusMessage = 'Could not remove file manager action: $error';
     } finally {

@@ -1598,7 +1598,8 @@ class LocalDuplicateService implements DuplicateService {
   }
 
   static bool _shouldSkipPath(String path) {
-    return path.contains('/.local/share/storage_keeper/trash_holding') ||
+    return path.contains('/.local/share/storium/trash_holding') ||
+        path.contains('/.local/share/storage_keeper/trash_holding') ||
         path.contains('/.local/share/Trash/') ||
         path.contains('/.git/') ||
         path.contains('/node_modules/');

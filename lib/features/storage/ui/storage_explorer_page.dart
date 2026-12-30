@@ -21,6 +21,7 @@ import '../../developer/ui/developer_cache_controller.dart';
 import '../../developer/ui/developer_controller.dart';
 import '../../developer/ui/project_hibernation_view.dart';
 import '../../external_drives/domain/external_drive_models.dart';
+import '../../external_drives/ui/drive_settings_dialog.dart';
 import '../../external_drives/ui/external_drives_controller.dart';
 import '../../external_drives/ui/external_drives_strip.dart';
 import '../domain/storage_explorer_models.dart';
@@ -627,9 +628,12 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
                           final drivesCtrl = widget.externalDrivesController!;
                           return ExternalDrivesStrip(
                             drives: drivesCtrl.drives,
+                            offlineProfiles: drivesCtrl.offlineProfiles,
                             activeDrive: drivesCtrl.activeDrive,
                             disconnectedWarning:
                                 drivesCtrl.disconnectedWarning,
+                            statusMessage: drivesCtrl.statusMessage,
+                            profileForDrive: drivesCtrl.profileForDrive,
                             onAnalyseDrive: (drive) {
                               drivesCtrl.setActiveDrive(drive);
                               unawaited(
@@ -645,6 +649,42 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
                               unawaited(widget.controller.browseRoot(null));
                             },
                             onRefresh: () => unawaited(drivesCtrl.refresh()),
+                            onEjectDrive: (drive) {
+                              unawaited(drivesCtrl.safeEjectDrive(drive));
+                            },
+                            onReconcileDrive: (drive) {
+                              final key = drive.volumeKey ?? drive.mountPath;
+                              unawaited(drivesCtrl.reconcileDrive(key));
+                            },
+                            onEditDriveSettings: (profile) async {
+                              final updated = await DriveSettingsDialog.show(
+                                context,
+                                profile: profile,
+                              );
+                              if (updated != null) {
+                                await drivesCtrl.updateScanPreferences(
+                                  profile.volumeKey,
+                                  updated,
+                                );
+                              }
+                            },
+                            onForgetDrive: (profile) async {
+                              final confirmed = await showDialog<bool>(
+                                context: context,
+                                builder: (_) => AppConfirmDialog(
+                                  title: 'Forget ${profile.displayName}?',
+                                  message:
+                                      'This removes the drive profile, scan exclusions, '
+                                      'and offline search catalogue for this drive. '
+                                      'Files on the drive itself will not be touched.',
+                                  confirmLabel: 'Forget drive',
+                                  isDestructive: true,
+                                ),
+                              );
+                              if (confirmed == true) {
+                                await drivesCtrl.forgetDrive(profile.volumeKey);
+                              }
+                            },
                           );
                         },
                       ),

@@ -243,7 +243,7 @@ static void my_application_activate(GApplication* application) {
   // gtk_window_set_titlebar(window, GTK_WIDGET(header_bar));
 
   gtk_window_set_title(window, "Storium");
-  gtk_window_set_icon_name(window, "storage_keeper");
+  gtk_window_set_icon_name(window, "storium");
 
   g_autoptr(FlDartProject) project = fl_dart_project_new();
   fl_dart_project_set_dart_entrypoint_arguments(
@@ -270,7 +270,7 @@ static void my_application_activate(GApplication* application) {
   g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
   self->window_tray_channel = fl_method_channel_new(
       fl_engine_get_binary_messenger(engine),
-      "storage_keeper/window_tray",
+      "storium/window_tray",
       FL_METHOD_CODEC(codec));
   fl_method_channel_set_method_call_handler(
       self->window_tray_channel,
@@ -279,7 +279,7 @@ static void my_application_activate(GApplication* application) {
       nullptr);
   self->window_geometry_channel = fl_method_channel_new(
       fl_engine_get_binary_messenger(engine),
-      "storage_keeper/window_geometry",
+      "storium/window_geometry",
       FL_METHOD_CODEC(codec));
   fl_method_channel_set_method_call_handler(
       self->window_geometry_channel,

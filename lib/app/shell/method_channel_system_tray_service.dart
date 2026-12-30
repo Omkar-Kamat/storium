@@ -3,13 +3,13 @@ import 'package:storage_keeper/core/services/settings_service.dart';
 import 'package:storage_keeper/core/services/system_tray_service.dart';
 
 /// [SystemTrayService] implementation bridged to the Linux GTK runner via
-/// `storage_keeper/window_tray`.
+/// `storium/window_tray`.
 class MethodChannelSystemTrayService implements SystemTrayService {
   /// Creates a [MethodChannelSystemTrayService].
   MethodChannelSystemTrayService({
     required this._settingsService,
     MethodChannel? channel,
-  }) : _channel = channel ?? const MethodChannel('storage_keeper/window_tray');
+  }) : _channel = channel ?? const MethodChannel('storium/window_tray');
 
   final SettingsService _settingsService;
   final MethodChannel _channel;

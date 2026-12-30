@@ -123,6 +123,7 @@ class DefaultOperationPipeline implements OperationPipeline {
     required this.holdingDirectoryPath,
     this.indexUpdater,
     this.journalFaultHook,
+    this.driveVerifier,
     DateTime Function()? clock,
     this.defaultRetentionDays = 30,
   }) : _clock = clock ?? DateTime.now;
@@ -150,6 +151,14 @@ class DefaultOperationPipeline implements OperationPipeline {
 
   /// Optional fault-injection hook for journal boundaries.
   final OperationJournalFaultHook? journalFaultHook;
+
+  /// Optional external-drive verifier blocking disconnected, mismatched, or
+  /// read-only drives (`DRV-06`, `DRV-07`).
+  final Future<({bool isAvailable, String? reason, bool isReadOnly})> Function(
+    String path, {
+    int? expectedDeviceId,
+    bool requireWritable,
+  })? driveVerifier;
   final DateTime Function() _clock;
   /// Default Recovery retention period in days.
   final int defaultRetentionDays;
@@ -308,6 +317,52 @@ class DefaultOperationPipeline implements OperationPipeline {
             ),
           );
           continue;
+        }
+      }
+
+      // Drive identity, disconnect, and read-only check (DRV-06, DRV-07).
+      if (driveVerifier != null) {
+        final srcDriveCheck = await driveVerifier!(
+          step.sourcePath,
+          expectedDeviceId: step.expectedIdentity?.deviceId,
+          requireWritable: true,
+        );
+        if (!srcDriveCheck.isAvailable) {
+          blocking.add(
+            OperationStepCheckIssue(
+              stepIndex: step.stepIndex,
+              sourcePath: step.sourcePath,
+              destinationPath: step.destinationPath,
+              code: srcDriveCheck.isReadOnly
+                  ? OperationFailureCode.safetyBlocked
+                  : OperationFailureCode.volumeDisconnected,
+              message: srcDriveCheck.reason ??
+                  'Drive is disconnected or cannot be modified: ${step.sourcePath}',
+            ),
+          );
+          continue;
+        }
+        if (step.destinationPath != null) {
+          final destParent = File(step.destinationPath!).parent.path;
+          final dstDriveCheck = await driveVerifier!(
+            destParent,
+            requireWritable: true,
+          );
+          if (!dstDriveCheck.isAvailable) {
+            blocking.add(
+              OperationStepCheckIssue(
+                stepIndex: step.stepIndex,
+                sourcePath: step.sourcePath,
+                destinationPath: step.destinationPath,
+                code: dstDriveCheck.isReadOnly
+                    ? OperationFailureCode.safetyBlocked
+                    : OperationFailureCode.volumeDisconnected,
+                message: dstDriveCheck.reason ??
+                    'Destination drive is disconnected or read-only: $destParent',
+              ),
+            );
+            continue;
+          }
         }
       }
 
@@ -752,14 +807,35 @@ class DefaultOperationPipeline implements OperationPipeline {
         break;
       }
 
-      // Mid-operation drive disconnect check (SAF-10).
-      final srcOnline = await fileSystem.isVolumeAvailable(
+      // Mid-operation drive disconnect and identity check (SAF-10, DRV-06).
+      var srcOnline = await fileSystem.isVolumeAvailable(
         stepPlan.sourcePath,
         expectedDeviceId: stepRecord.expectedDeviceId,
       );
+      String? disconnectMessage;
+      if (srcOnline && driveVerifier != null) {
+        final srcDriveCheck = await driveVerifier!(
+          stepPlan.sourcePath,
+          expectedDeviceId: stepRecord.expectedDeviceId,
+          requireWritable: true,
+        );
+        if (!srcDriveCheck.isAvailable) {
+          srcOnline = false;
+          disconnectMessage = srcDriveCheck.reason;
+        } else if (stepPlan.destinationPath != null) {
+          final dstDriveCheck = await driveVerifier!(
+            File(stepPlan.destinationPath!).parent.path,
+            requireWritable: true,
+          );
+          if (!dstDriveCheck.isAvailable) {
+            srcOnline = false;
+            disconnectMessage = dstDriveCheck.reason;
+          }
+        }
+      }
       if (!srcOnline) {
         disconnectedMidOp = true;
-        topLevelError =
+        topLevelError = disconnectMessage ??
             'Drive disconnected mid-operation. Remaining steps were stopped safely.';
         for (var j = i; j < steps.length; j++) {
           final remaining = steps[j];

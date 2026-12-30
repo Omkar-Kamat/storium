@@ -1,6 +1,6 @@
 name: storium
 title: Storium
-version: '2.0.0'
+version: '3.0.0'
 summary: Clean, organise, and maintain your Ubuntu storage safely
 description: |
   Storium (storage_keeper) is a local-first Ubuntu desktop application built around
@@ -19,9 +19,9 @@ platforms:
 
 apps:
   storium:
-    command: bin/storage_keeper
+    command: bin/storium
     extensions: [gnome]
-    desktop: usr/share/applications/storage_keeper.desktop
+    desktop: usr/share/applications/io.github.omkarkamat.storium.desktop
     plugs:
       - home
       - removable-media
@@ -53,13 +53,13 @@ parts:
       flutter build linux --release
       mkdir -p "${CRAFT_PART_INSTALL}/bin"
       cp -a build/linux/x64/release/bundle/. "${CRAFT_PART_INSTALL}/bin/"
-      install -Dm644 linux/packaging/storage_keeper.desktop \
-        "${CRAFT_PART_INSTALL}/usr/share/applications/storage_keeper.desktop"
+      install -Dm644 linux/packaging/io.github.omkarkamat.storium.desktop \
+        "${CRAFT_PART_INSTALL}/usr/share/applications/io.github.omkarkamat.storium.desktop"
       install -Dm644 linux/packaging/io.github.omkarkamat.storium.metainfo.xml \
         "${CRAFT_PART_INSTALL}/usr/share/metainfo/io.github.omkarkamat.storium.metainfo.xml"
       install -Dm644 linux/packaging/storium.svg \
-        "${CRAFT_PART_INSTALL}/usr/share/icons/hicolor/scalable/apps/storage_keeper.svg"
+        "${CRAFT_PART_INSTALL}/usr/share/icons/hicolor/scalable/apps/storium.svg"
       for size in 48 64 128 256 512; do
-        install -Dm644 "linux/packaging/icons/${size}x${size}/storage_keeper.png" \
-          "${CRAFT_PART_INSTALL}/usr/share/icons/hicolor/${size}x${size}/apps/storage_keeper.png"
+        install -Dm644 "linux/packaging/icons/${size}x${size}/storium.png" \
+          "${CRAFT_PART_INSTALL}/usr/share/icons/hicolor/${size}x${size}/apps/storium.png"
       done

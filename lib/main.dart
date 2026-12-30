@@ -119,6 +119,7 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
   const backupManager = DatabaseBackupManager();
   const migrationService = InstallationMigrationService();
   final migrationDetection = migrationService.detectInstallation();
+  migrationService.migrateLegacyDataDirectoryIfNeeded();
 
   late final AppDatabase database;
   try {
@@ -259,6 +260,7 @@ Future<void> _bootApp({String? initialOpenFolder}) async {
       final result = await safeTrashService.migrateV1HoldingItems();
       return result.migratedCount;
     },
+    onMigrateAutomation: () => SystemdSchedulerService().cleanupLegacyUnits(),
     verifyRecoveryFilesOnDisk: false,
   );
 

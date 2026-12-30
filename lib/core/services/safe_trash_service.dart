@@ -241,9 +241,19 @@ class DefaultSafeTrashService implements SafeTrashService {
     return _joinPaths(trashDir.path, 'info');
   }
 
-  String get _legacyV1HoldingDirectoryPath {
-    final appDataDir = _pathResolver.resolveAppDataDirectory();
-    return _joinPaths(appDataDir.path, 'holding');
+  List<String> get _legacyV1HoldingDirectoryPaths {
+    final current = _joinPaths(
+      _pathResolver.resolveAppDataDirectory().path,
+      'holding',
+    );
+    final legacy = _joinPaths(
+      _pathResolver.resolveLegacyAppDataDirectory().path,
+      'holding',
+    );
+    if (current == legacy) {
+      return <String>[current];
+    }
+    return <String>[legacy, current];
   }
 
   @override
@@ -604,7 +614,11 @@ class DefaultSafeTrashService implements SafeTrashService {
     final eligible = expired
         .where((entry) => !_isPersonalPath(entry.originalPath))
         .toList(growable: false);
-    return _purgeEntries(eligible, timestamp: cutoff);
+    return _purgeEntries(
+      eligible,
+      timestamp: cutoff,
+      entryPoint: entryPoint,
+    );
   }
 
   static bool _isPersonalPath(String path) {
@@ -641,7 +655,11 @@ class DefaultSafeTrashService implements SafeTrashService {
         'Permanent clearing requires explicit user approval.',
       );
     }
-    return _purgeEntries(items, timestamp: _clock().toUtc());
+    return _purgeEntries(
+      items,
+      timestamp: _clock().toUtc(),
+      entryPoint: entryPoint,
+    );
   }
 
   @override
@@ -660,7 +678,11 @@ class DefaultSafeTrashService implements SafeTrashService {
       );
     }
     final active = await listActive();
-    return _purgeEntries(active, timestamp: _clock().toUtc());
+    return _purgeEntries(
+      active,
+      timestamp: _clock().toUtc(),
+      entryPoint: entryPoint,
+    );
   }
 
   Future<TrashPurgeResult> _purgeEntries(
@@ -888,24 +910,20 @@ class DefaultSafeTrashService implements SafeTrashService {
 
   @override
   Future<RecoveryMigrationResult> migrateV1HoldingItems() async {
-    final legacyDir = _legacyV1HoldingDirectoryPath;
+    final legacyDirs = _legacyV1HoldingDirectoryPaths;
     final targetDir = await holdingDirectoryPath;
-    if (legacyDir == targetDir) {
-      _v1MigrationChecked = true;
-      return const RecoveryMigrationResult(
-        migratedCount: 0,
-        skippedCount: 0,
-        failedCount: 0,
-        migratedBytes: 0,
-      );
-    }
 
     final activeEntries = await trashIndexRepository.getActive();
-    final legacyPrefix = legacyDir.endsWith(Platform.pathSeparator)
-        ? legacyDir
-        : '$legacyDir${Platform.pathSeparator}';
+    final legacyPrefixes = legacyDirs
+        .where((dir) => dir != targetDir)
+        .map(
+          (dir) => dir.endsWith(Platform.pathSeparator)
+              ? dir
+              : '$dir${Platform.pathSeparator}',
+        )
+        .toList(growable: false);
     final v1Items = activeEntries
-        .where((e) => e.holdingPath.startsWith(legacyPrefix))
+        .where((e) => legacyPrefixes.any((p) => e.holdingPath.startsWith(p)))
         .toList(growable: false);
 
     if (v1Items.isEmpty) {

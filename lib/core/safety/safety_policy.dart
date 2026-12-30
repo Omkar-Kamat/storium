@@ -336,6 +336,7 @@ class DefaultSafetyPolicy implements SafetyPolicy {
     final lower = normalizedPath.toLowerCase();
     if (lower.contains('/.cache/') ||
         lower.contains('/.local/share/trash/') ||
+        lower.contains('/storium/trash/') ||
         lower.contains('/storage_keeper/trash/')) {
       return false;
     }

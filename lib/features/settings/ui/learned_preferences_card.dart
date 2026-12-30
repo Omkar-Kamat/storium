@@ -63,7 +63,7 @@ class LearnedPreferencesCard extends StatelessWidget {
               title: 'No learned preferences yet',
               description:
                   'When you repeatedly file similar items to the same folder in Swipe Review, '
-                  'Storage Keeper will offer to remember that destination.',
+                  'Storium will offer to remember that destination.',
             )
           : Column(
               children: [
