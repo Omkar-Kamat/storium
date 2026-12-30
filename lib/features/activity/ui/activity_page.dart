@@ -1,34 +1,85 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:storage_keeper/core/database/models/action_log_entry.dart';
+import 'package:storage_keeper/core/services/notification_service.dart';
 import 'package:storage_keeper/core/theme/app_spacing.dart';
 import 'package:storage_keeper/core/widgets/widgets.dart';
+import 'package:storage_keeper/features/storage/ui/recovery_view.dart';
 
 import '../domain/activity_models.dart';
 import 'activity_controller.dart';
 import 'developer_weekly_report_card.dart';
+import 'operation_centre_panel.dart';
 import 'weekly_report_card.dart';
 
-/// Activity screen showing everything the app has done, filterable by date and
-/// type, with Undo wherever possible and a 7-day Weekly Report Card.
+/// Activity screen serving as the Global Operation Centre: active/queued
+/// operations across scans, cleanup, organisation, and maintenance; searchable
+/// and grouped operation history with batch undo; integrated Recovery;
+/// consolidated actionable notifications; and admin session lock controls.
 class ActivityPage extends StatefulWidget {
   /// Creates an [ActivityPage].
   const ActivityPage({
     this.controller,
+    this.initialTab,
+    this.onNotificationAction,
     super.key,
   });
 
   /// Controller backing the Activity screen.
   final ActivityController? controller;
 
+  /// Optional initial tab when navigated from a shortcut or notification.
+  final ActivityTab? initialTab;
+
+  /// Optional callback when the user activates a consolidated notification.
+  final ValueChanged<NotificationActionTarget>? onNotificationAction;
+
   @override
   State<ActivityPage> createState() => _ActivityPageState();
 }
 
 class _ActivityPageState extends State<ActivityPage> {
+  final TextEditingController _searchController = TextEditingController();
+  Timer? _searchDebounce;
+
   @override
   void initState() {
     super.initState();
-    widget.controller?.initialize();
+    final ctrl = widget.controller;
+    if (ctrl != null) {
+      _searchController.text = ctrl.searchQuery;
+      if (widget.initialTab != null) {
+        ctrl.setActiveTab(widget.initialTab!);
+      }
+      ctrl.initialize();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant ActivityPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.initialTab != null &&
+        widget.initialTab != oldWidget.initialTab &&
+        widget.controller != null) {
+      widget.controller!.setActiveTab(widget.initialTab!);
+    }
+  }
+
+  @override
+  void dispose() {
+    _searchDebounce?.cancel();
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  void _onSearchChanged(String value) {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(const Duration(milliseconds: 120), () {
+      if (mounted) {
+        widget.controller?.setSearchQuery(value);
+      }
+    });
   }
 
   @override
@@ -37,7 +88,7 @@ class _ActivityPageState extends State<ActivityPage> {
     if (controller == null) {
       return const Padding(
         padding: EdgeInsets.all(AppSpacing.xl),
-        child: EmptyState(
+        child: EmptyState.disconnected(
           icon: Icons.history,
           title: 'Activity log unavailable',
           description: 'No activity service is connected.',
@@ -49,71 +100,89 @@ class _ActivityPageState extends State<ActivityPage> {
       animation: controller,
       builder: (context, _) {
         final theme = Theme.of(context);
-        final report = controller.weeklyReport;
+        final recoveryCount =
+            controller.recoveryController?.spaceSummary.activeItemCount ?? 0;
 
         return Padding(
           padding: const EdgeInsets.all(AppSpacing.xl),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
+              Wrap(
+                spacing: AppSpacing.md,
+                runSpacing: AppSpacing.sm,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                alignment: WrapAlignment.spaceBetween,
                 children: [
-                  Expanded(
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(minWidth: 260, maxWidth: 460),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text('Activity', style: theme.textTheme.headlineMedium),
                         const SizedBox(height: AppSpacing.xs),
                         Text(
-                          'Everything Storage Keeper has done, with Undo wherever possible.',
+                          'Live operations, searchable history, batch undo, and Recovery.',
                           style: theme.textTheme.bodyMedium,
                         ),
                       ],
                     ),
                   ),
-                  OutlinedButton.icon(
-                    onPressed: controller.isLoading ? null : controller.refresh,
-                    icon: const Icon(Icons.refresh, size: 18),
-                    label: const Text('Refresh'),
+                  Wrap(
+                    spacing: AppSpacing.sm,
+                    runSpacing: AppSpacing.sm,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      if (controller.hasAdminSessionService)
+                        AdminSessionStatusStrip(
+                          status: controller.adminSessionStatus,
+                          onLockNow: () =>
+                              unawaited(controller.lockAdminSessionNow()),
+                        ),
+                      if (controller.recoveryController != null)
+                        SegmentedButton<ActivityTab>(
+                          segments: <ButtonSegment<ActivityTab>>[
+                            const ButtonSegment<ActivityTab>(
+                              value: ActivityTab.operationsAndHistory,
+                              icon: Icon(Icons.tune_outlined, size: 16),
+                              label: Text('Operations & History'),
+                            ),
+                            ButtonSegment<ActivityTab>(
+                              value: ActivityTab.recovery,
+                              icon: const Icon(
+                                Icons.restore_from_trash_outlined,
+                                size: 16,
+                              ),
+                              label: Text(
+                                recoveryCount > 0
+                                    ? 'Recovery ($recoveryCount)'
+                                    : 'Recovery',
+                              ),
+                            ),
+                          ],
+                          selected: <ActivityTab>{controller.activeTab},
+                          onSelectionChanged: (selection) {
+                            if (selection.isNotEmpty) {
+                              controller.setActiveTab(selection.first);
+                            }
+                          },
+                        ),
+                      OutlinedButton.icon(
+                        onPressed:
+                            controller.isLoading ? null : controller.refresh,
+                        icon: const Icon(Icons.refresh, size: 18),
+                        label: const Text('Refresh'),
+                      ),
+                    ],
                   ),
                 ],
               ),
               const SizedBox(height: AppSpacing.lg),
-              if (report != null) ...[
-                WeeklyReportCard(report: report),
-                const SizedBox(height: AppSpacing.md),
-                DeveloperWeeklyReportCard(report: report.developerReport),
-                const SizedBox(height: AppSpacing.lg),
-              ],
-              if (controller.autoCareHistory.isNotEmpty) ...[
-                _AutoCareHistoryCard(items: controller.autoCareHistory),
-                const SizedBox(height: AppSpacing.md),
-              ],
-              if (controller.statusMessage != null) ...[
-                _FeedbackBanner(
-                  message: controller.statusMessage!,
-                  isError: false,
-                  onDismiss: controller.clearMessages,
-                ),
-                const SizedBox(height: AppSpacing.md),
-              ],
-              if (controller.errorMessage != null) ...[
-                _FeedbackBanner(
-                  message: controller.errorMessage!,
-                  isError: true,
-                  onDismiss: controller.clearMessages,
-                ),
-                const SizedBox(height: AppSpacing.md),
-              ],
-              _FilterBar(
-                typeFilter: controller.typeFilter,
-                dateFilter: controller.dateFilter,
-                onTypeChanged: controller.setTypeFilter,
-                onDateChanged: controller.setDateFilter,
-              ),
-              const SizedBox(height: AppSpacing.md),
               Expanded(
-                child: _buildList(context, controller),
+                child: controller.activeTab == ActivityTab.recovery &&
+                        controller.recoveryController != null
+                    ? RecoveryView(controller: controller.recoveryController!)
+                    : _buildOperationsAndHistory(context, controller),
               ),
             ],
           ),
@@ -122,33 +191,234 @@ class _ActivityPageState extends State<ActivityPage> {
     );
   }
 
-  Widget _buildList(BuildContext context, ActivityController controller) {
-    if (controller.isLoading && !controller.hasLoaded) {
-      return const Center(child: CircularProgressIndicator());
-    }
+  Widget _buildOperationsAndHistory(
+    BuildContext context,
+    ActivityController controller,
+  ) {
+    final report = controller.weeklyReport;
+    final liveOps = controller.liveOperations;
+    final recentOutcomes = controller.recentOperationOutcomes;
+    final notifications = controller.consolidatedNotifications;
+    final groups = controller.groupedItems;
 
-    if (controller.items.isEmpty) {
-      return const EmptyState(
-        icon: Icons.history_toggle_off,
-        title: 'No matching activity',
+    return SingleChildScrollView(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+        if (notifications.isNotEmpty) ...[
+          ConsolidatedNotificationsCard(
+            notifications: notifications,
+            onAction: (notif) {
+              if (notif.actionTarget == NotificationActionTarget.openRecovery) {
+                controller.setActiveTab(ActivityTab.recovery);
+              } else {
+                widget.onNotificationAction?.call(notif.actionTarget);
+              }
+            },
+            onDismiss: controller.dismissNotification,
+            onClearAll: controller.clearNotifications,
+          ),
+          const SizedBox(height: AppSpacing.md),
+        ],
+        LiveOperationsCard(
+          liveOperations: liveOps,
+          recentOutcomes: recentOutcomes,
+          onPause: (op) => unawaited(controller.pauseOperation(op)),
+          onResume: (op) => unawaited(controller.resumeOperation(op)),
+          onCancel: (op) => unawaited(controller.cancelOperation(op)),
+        ),
+        const SizedBox(height: AppSpacing.md),
+        if (report != null) ...[
+          WeeklyReportCard(report: report),
+          const SizedBox(height: AppSpacing.md),
+        ],
+        if (controller.autoCareHistory.isNotEmpty) ...[
+          _AutoCareHistoryCard(items: controller.autoCareHistory),
+          const SizedBox(height: AppSpacing.md),
+        ],
+        if (controller.statusMessage != null) ...[
+          _FeedbackBanner(
+            message: controller.statusMessage!,
+            isError: false,
+            onDismiss: controller.clearMessages,
+          ),
+          const SizedBox(height: AppSpacing.md),
+        ],
+        if (controller.errorMessage != null) ...[
+          _FeedbackBanner(
+            message: controller.errorMessage!,
+            isError: true,
+            onDismiss: controller.clearMessages,
+          ),
+          const SizedBox(height: AppSpacing.md),
+        ],
+        _FilterBar(
+          searchController: _searchController,
+          onSearchChanged: _onSearchChanged,
+          onClearSearch: () {
+            _searchController.clear();
+            controller.setSearchQuery('');
+          },
+          typeFilter: controller.typeFilter,
+          dateFilter: controller.dateFilter,
+          onTypeChanged: controller.setTypeFilter,
+          onDateChanged: controller.setDateFilter,
+        ),
+        if (controller.undoableCount > 0) ...[
+          const SizedBox(height: AppSpacing.sm),
+          _BatchUndoBar(controller: controller),
+        ],
+        const SizedBox(height: AppSpacing.md),
+        _buildGroupedHistory(context, controller, groups),
+        if (report != null) ...[
+          const SizedBox(height: AppSpacing.md),
+          DisclosureSection(
+            title: 'Developer weekly summary',
+            child: DeveloperWeeklyReportCard(report: report.developerReport),
+          ),
+        ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildGroupedHistory(
+    BuildContext context,
+    ActivityController controller,
+    List<ActivityHistoryGroup> groups,
+  ) {
+    if (controller.isLoading && !controller.hasLoaded) {
+      return const EmptyState.loading(
+        title: 'Loading activity…',
         description:
-            'Actions from cleanup, sorting, updates, and automation will appear here.',
+            'Gathering active operations, history, and Recovery records.',
       );
     }
 
+    if (!controller.hasLoaded && controller.errorMessage != null) {
+      return EmptyState.error(
+        title: 'Could not load activity',
+        description: controller.errorMessage!,
+        onAction: controller.refresh,
+      );
+    }
+
+    if (groups.isEmpty) {
+      return EmptyState(
+        icon: Icons.history_toggle_off,
+        title: 'No matching activity',
+        description: controller.searchQuery.trim().isNotEmpty
+            ? 'No history items match "${controller.searchQuery}".'
+            : 'Actions from cleanup, sorting, updates, and automation will appear here.',
+      );
+    }
+
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
     return Card(
       margin: EdgeInsets.zero,
-      child: ListView.separated(
-        itemCount: controller.items.length,
-        separatorBuilder: (_, _) => const Divider(height: 1),
-        itemBuilder: (context, index) {
-          final item = controller.items[index];
-          return _ActivityRow(
-            item: item,
-            isUndoing: controller.undoingId == item.id,
-            onUndo: item.canUndo ? () => controller.undo(item) : null,
-          );
-        },
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var g = 0; g < groups.length; g++) ...[
+            Container(
+              color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.45),
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.md,
+                vertical: AppSpacing.xs,
+              ),
+              child: Text(
+                '${groups[g].label} (${groups[g].items.length})',
+                style: theme.textTheme.labelMedium?.copyWith(
+                  color: colorScheme.onSurfaceVariant,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            for (var i = 0; i < groups[g].items.length; i++) ...[
+              if (i > 0) const Divider(height: 1),
+              _ActivityRow(
+                item: groups[g].items[i],
+                isSelected: controller.selectedHistoryIds.contains(
+                  groups[g].items[i].id,
+                ),
+                onToggleSelected: groups[g].items[i].canUndo
+                    ? () => controller.toggleHistorySelection(
+                          groups[g].items[i].id,
+                        )
+                    : null,
+                isUndoing:
+                    controller.undoingId == groups[g].items[i].id ||
+                    controller.isBatchUndoing,
+                onUndo: groups[g].items[i].canUndo
+                    ? () => controller.undo(groups[g].items[i])
+                    : null,
+              ),
+            ],
+            if (g < groups.length - 1) const Divider(height: 1),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _BatchUndoBar extends StatelessWidget {
+  const _BatchUndoBar({required this.controller});
+
+  final ActivityController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final selectedCount = controller.selectedUndoableItems.length;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.md,
+        vertical: AppSpacing.sm,
+      ),
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.45),
+        borderRadius: BorderRadius.circular(AppSpacing.controlRadius),
+        border: Border.all(color: colorScheme.outlineVariant),
+      ),
+      child: Wrap(
+        spacing: AppSpacing.sm,
+        runSpacing: AppSpacing.sm,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text(
+            selectedCount == 0
+                ? '${controller.undoableCount} undoable action(s)'
+                : '$selectedCount selected for batch undo',
+            style: theme.textTheme.labelLarge,
+          ),
+          TextButton(
+            onPressed: controller.isBatchUndoing
+                ? null
+                : controller.selectAllUndoable,
+            child: const Text('Select undoable'),
+          ),
+          if (selectedCount > 0) ...[
+            TextButton(
+              onPressed: controller.isBatchUndoing
+                  ? null
+                  : controller.clearHistorySelection,
+              child: const Text('Clear'),
+            ),
+            FilledButton.icon(
+              onPressed: controller.isBatchUndoing
+                  ? null
+                  : () => unawaited(controller.batchUndoSelected()),
+              icon: const Icon(Icons.undo, size: 16),
+              label: Text('Undo selected ($selectedCount)'),
+            ),
+          ],
+        ],
       ),
     );
   }
@@ -156,12 +426,18 @@ class _ActivityPageState extends State<ActivityPage> {
 
 class _FilterBar extends StatelessWidget {
   const _FilterBar({
+    required this.searchController,
+    required this.onSearchChanged,
+    required this.onClearSearch,
     required this.typeFilter,
     required this.dateFilter,
     required this.onTypeChanged,
     required this.onDateChanged,
   });
 
+  final TextEditingController searchController;
+  final ValueChanged<String> onSearchChanged;
+  final VoidCallback onClearSearch;
   final ActivityTypeFilter typeFilter;
   final ActivityDateFilter dateFilter;
   final ValueChanged<ActivityTypeFilter> onTypeChanged;
@@ -174,6 +450,25 @@ class _FilterBar extends StatelessWidget {
       runSpacing: AppSpacing.sm,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
+        SizedBox(
+          width: 240,
+          child: TextField(
+            controller: searchController,
+            onChanged: onSearchChanged,
+            decoration: InputDecoration(
+              hintText: 'Search actions, files, or outcomes...',
+              prefixIcon: const Icon(Icons.search, size: 18),
+              isDense: true,
+              suffixIcon: searchController.text.isEmpty
+                  ? null
+                  : IconButton(
+                      icon: const Icon(Icons.close, size: 16),
+                      tooltip: 'Clear search',
+                      onPressed: onClearSearch,
+                    ),
+            ),
+          ),
+        ),
         for (final filter in ActivityTypeFilter.values)
           FilterChip(
             label: Text(filter.label),
@@ -204,17 +499,22 @@ class _FilterBar extends StatelessWidget {
 class _ActivityRow extends StatelessWidget {
   const _ActivityRow({
     required this.item,
+    required this.isSelected,
+    required this.onToggleSelected,
     required this.isUndoing,
     required this.onUndo,
   });
 
   final ActivityItem item;
+  final bool isSelected;
+  final VoidCallback? onToggleSelected;
   final bool isUndoing;
   final VoidCallback? onUndo;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
     final localTime = item.createdAt.toLocal();
     final timeLabel =
         '${localTime.year}-${_two(localTime.month)}-${_two(localTime.day)} '
@@ -228,9 +528,19 @@ class _ActivityRow extends StatelessWidget {
     };
 
     return ListTile(
-      leading: CircleAvatar(
-        backgroundColor: theme.colorScheme.surfaceContainerHighest,
-        child: Icon(icon, size: 20),
+      leading: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (onToggleSelected != null)
+            Checkbox(
+              value: isSelected,
+              onChanged: (_) => onToggleSelected?.call(),
+            ),
+          CircleAvatar(
+            backgroundColor: colorScheme.surfaceContainerHighest,
+            child: Icon(icon, size: 20),
+          ),
+        ],
       ),
       title: Row(
         children: [
@@ -244,10 +554,37 @@ class _ActivityRow extends StatelessWidget {
           _StatusChip(status: item.status),
         ],
       ),
-      subtitle: Text(
-        '${item.subtitle} · $timeLabel',
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '${item.subtitle} · $timeLabel',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          if (item.outcomeSummary.isNotEmpty)
+            Text(
+              item.outcomeSummary,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: item.errorMessage != null
+                    ? colorScheme.error
+                    : colorScheme.onSurfaceVariant,
+              ),
+            ),
+          if (item.affectedFiles.isNotEmpty)
+            Text(
+              item.affectedFiles.length == 1
+                  ? 'File: ${item.affectedFiles.first}'
+                  : 'Files (${item.affectedFiles.length}): ${item.affectedFiles.first}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: colorScheme.onSurfaceVariant,
+              ),
+            ),
+        ],
       ),
       trailing: onUndo != null
           ? TextButton.icon(

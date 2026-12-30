@@ -30,6 +30,12 @@ enum ProtectedLocationCategory {
   /// Git repositories, project manifests, and source code files.
   sourceCode,
 
+  /// Backup archives, snapshots, and recovery/backup folders.
+  backup,
+
+  /// Cloud or peer-to-peer synchronized folders (e.g. Dropbox, Nextcloud, Syncthing).
+  syncFolder,
+
   /// User-selected protected folder from the Places list.
   userProtected,
 }
@@ -202,6 +208,47 @@ class ProtectedLocationChecker {
     '.gitignore',
   };
 
+  /// System backup paths protected by default.
+  static const Set<String> defaultSystemBackupPaths = <String>{
+    '/timeshift',
+    '/var/backups',
+  };
+
+  /// Relative directories under `$HOME` (or path segments) representing backups.
+  static const Set<String> defaultBackupSubdirs = <String>{
+    'backups',
+    'backup',
+    '.local/share/timeshift',
+    '.deja-dup',
+    'timeshift',
+  };
+
+  /// Relative directories under `$HOME` representing cloud/P2P sync folders.
+  static const Set<String> defaultSyncSubdirs = <String>{
+    'dropbox',
+    'google drive',
+    'onedrive',
+    'nextcloud',
+    'owncloud',
+    'sync',
+    'syncthing',
+    'icloud',
+    'mega',
+    'pcloud',
+    'protondrive',
+    'box',
+  };
+
+  /// Sync metadata marker filenames/folders indicating a synchronized directory.
+  static const Set<String> defaultSyncMarkerNames = <String>{
+    '.dropbox',
+    '.dropbox.attr',
+    '.stfolder',
+    '.owncloudsync.log',
+    '.nextcloudsync.log',
+    '.sync',
+  };
+
   final String? _homePath;
   final List<String> _userProtectedPaths;
 
@@ -303,6 +350,29 @@ class ProtectedLocationChecker {
           '.dart, .py, .js, .ts, .rs, .go, .c, .cpp',
         ],
       ),
+      DefaultProtectionGroup(
+        category: ProtectedLocationCategory.backup,
+        title: 'Backups',
+        description:
+            'Backup folders and system snapshots are protected from automatic cleanup and accidental deletion.',
+        examples: <String>[
+          '$resolvedHome/Backups',
+          '/timeshift',
+          '/var/backups',
+        ],
+      ),
+      DefaultProtectionGroup(
+        category: ProtectedLocationCategory.syncFolder,
+        title: 'Sync folders',
+        description:
+            'Cloud and peer-to-peer sync folders are protected from automation and require confirmation before changes.',
+        examples: <String>[
+          '$resolvedHome/Dropbox',
+          '$resolvedHome/Nextcloud',
+          '$resolvedHome/OneDrive',
+          '$resolvedHome/Syncthing',
+        ],
+      ),
     ];
   }
 
@@ -393,6 +463,24 @@ class ProtectedLocationChecker {
       }
     }
 
+    // 6. Backup locations are protected for all mutating operations.
+    if (operation != ProtectedOperation.scan && _isBackupPath(normalized)) {
+      return ProtectedLocationMatch(
+        path: normalized,
+        category: ProtectedLocationCategory.backup,
+        reason: 'Backup location protected by default',
+      );
+    }
+
+    // 7. Sync folders are protected during cleanup, filing, and automation.
+    if (operation != ProtectedOperation.scan && _isSyncFolderPath(normalized)) {
+      return ProtectedLocationMatch(
+        path: normalized,
+        category: ProtectedLocationCategory.syncFolder,
+        reason: 'Sync folder protected by default (changes affect synced devices)',
+      );
+    }
+
     return null;
   }
 
@@ -457,6 +545,57 @@ class ProtectedLocationChecker {
     return lower == '.git' ||
         lower.endsWith('/.git') ||
         lower.contains('/.git/');
+  }
+
+  bool _isBackupPath(String normalized) {
+    final lower = normalized.toLowerCase();
+    for (final sysBackup in defaultSystemBackupPaths) {
+      if (_matchesPrefix(lower, sysBackup)) {
+        return true;
+      }
+    }
+    if (_homePath != null && _homePath.isNotEmpty) {
+      final lowerHome = _homePath.toLowerCase();
+      for (final subdir in defaultBackupSubdirs) {
+        if (_matchesPrefix(lower, '$lowerHome/$subdir')) {
+          return true;
+        }
+      }
+    }
+    if (lower.contains('/storium/backups/') ||
+        lower.endsWith('/storium/backups') ||
+        lower.contains('/storage_keeper/backups/') ||
+        lower.endsWith('/storage_keeper/backups')) {
+      return true;
+    }
+    for (final subdir in defaultBackupSubdirs) {
+      if (lower.contains('/$subdir/') || lower.endsWith('/$subdir')) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  bool _isSyncFolderPath(String normalized) {
+    final lower = normalized.toLowerCase();
+    if (_homePath != null && _homePath.isNotEmpty) {
+      final lowerHome = _homePath.toLowerCase();
+      for (final subdir in defaultSyncSubdirs) {
+        if (_matchesPrefix(lower, '$lowerHome/$subdir')) {
+          return true;
+        }
+      }
+    }
+    for (final subdir in defaultSyncSubdirs) {
+      if (lower.contains('/$subdir/') || lower.endsWith('/$subdir')) {
+        return true;
+      }
+    }
+    final fileName = _basename(lower);
+    if (defaultSyncMarkerNames.contains(fileName)) {
+      return true;
+    }
+    return false;
   }
 
   bool _isSourceCodeFile(String normalized) {

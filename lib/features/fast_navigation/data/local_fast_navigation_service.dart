@@ -1,31 +1,66 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:storage_keeper/core/database/models/scan_cache_entry.dart';
+import 'package:storage_keeper/core/database/models/unified_index_models.dart';
 import 'package:storage_keeper/core/database/repositories/favourite_folders_repository.dart';
+import 'package:storage_keeper/core/database/repositories/index_volume_repository.dart';
+import 'package:storage_keeper/core/database/repositories/protected_locations_repository.dart';
 import 'package:storage_keeper/core/database/repositories/scan_cache_repository.dart';
+import 'package:storage_keeper/core/database/repositories/unified_index_repository.dart';
+import 'package:storage_keeper/core/services/protected_location_checker.dart';
+import 'package:storage_keeper/core/services/settings_service.dart';
 import 'package:storage_keeper/core/utils/byte_formatter.dart';
 import 'package:storage_keeper/features/dashboard/domain/attention_feed_engine.dart';
 import 'package:storage_keeper/features/dashboard/domain/recommendation_models.dart';
+import 'package:storage_keeper/features/developer/domain/developer_models.dart';
+import 'package:storage_keeper/features/developer/domain/developer_repo_service.dart';
+import 'package:storage_keeper/features/fast_navigation/data/installed_apps_catalog.dart';
 import 'package:storage_keeper/features/fast_navigation/domain/fast_navigation_models.dart';
 import 'package:storage_keeper/features/fast_navigation/domain/fast_navigation_service.dart';
+import 'package:storage_keeper/features/fast_navigation/domain/fuzzy_matcher.dart';
+import 'package:storage_keeper/features/fast_navigation/domain/natural_language_search_parser.dart';
 
 /// Local-only [FastNavigationService] indexing actions, screens, settings,
-/// recommendations, favourite folders, and cached files/folders without any
-/// network calls.
+/// recommendations, favourite folders, projects, apps, and indexed files/folders
+/// without any network calls or document-content indexing.
 class LocalFastNavigationService implements FastNavigationService {
   /// Creates a [LocalFastNavigationService].
   LocalFastNavigationService({
     this.scanCacheRepository,
+    this.unifiedIndexRepository,
+    this.indexVolumeRepository,
     this.favouriteFoldersRepository,
+    this.protectedLocationsRepository,
+    this.settingsService,
     this.attentionFeedEngine,
     this.recommendationsLoader,
+    this.developerRepoService,
+    this.projectsLoader,
+    this.installedAppsCatalog,
+    this.homeDirectoryPath,
+    this.clock,
     this.maxFileResults = 12,
     this.maxFolderResults = 8,
   });
 
-  /// Local SQLite scan cache used for fast file and folder search.
+  /// Local SQLite scan cache used for legacy fallback search.
   final ScanCacheRepository? scanCacheRepository;
+
+  /// Shared V3 unified index repository used for fast FTS5 file and folder search.
+  final UnifiedIndexRepository? unifiedIndexRepository;
+
+  /// Optional volume repository for drive filters and offline drive labels.
+  final IndexVolumeRepository? indexVolumeRepository;
 
   /// Optional repository of user favourite folders with numbered shortcuts.
   final FavouriteFoldersRepository? favouriteFoldersRepository;
+
+  /// Optional repository of user-protected locations (`SRC-09`).
+  final ProtectedLocationsRepository? protectedLocationsRepository;
+
+  /// Optional settings service for `never_touch_folders` and `media_excluded_folders` (`SRC-09`).
+  final SettingsService? settingsService;
 
   /// Optional Attention Feed engine used when [recommendationsLoader] is omitted.
   final AttentionFeedEngine? attentionFeedEngine;
@@ -33,11 +68,28 @@ class LocalFastNavigationService implements FastNavigationService {
   /// Optional fast loader for currently active recommendations.
   final Future<List<RecommendationItem>> Function()? recommendationsLoader;
 
-  /// Maximum number of file results returned per query.
+  /// Optional developer repository service for searching discovered projects (`SRC-01`).
+  final DeveloperRepoService? developerRepoService;
+
+  /// Optional fast loader for cached developer projects (`SRC-01`).
+  final Future<List<GitRepoInfo>> Function()? projectsLoader;
+
+  /// Optional catalog of locally installed `.desktop` applications (`SRC-01`).
+  final InstalledAppsCatalog? installedAppsCatalog;
+
+  /// Optional override for user's home directory (used for location filters).
+  final String? homeDirectoryPath;
+
+  /// Optional clock override for deterministic date filter parsing.
+  final DateTime Function()? clock;
+
+  /// Maximum number of file results returned per query when paginating.
   final int maxFileResults;
 
   /// Maximum number of folder results returned per query.
   final int maxFolderResults;
+
+  static const String _excludedFoldersSettingKey = 'media_excluded_folders';
 
   @override
   Future<FastNavigationSearchResults> search(
@@ -45,51 +97,147 @@ class LocalFastNavigationService implements FastNavigationService {
     bool includeLabs = false,
     bool includeHibernation = false,
     FastNavigationCategory? categoryFilter,
+    SearchFilters? filters,
+    bool parseNaturalLanguage = true,
+    int offset = 0,
+    int limit = 30,
   }) async {
     final trimmed = query.trim();
-    final lowerQuery = trimmed.toLowerCase();
+    final safeOffset = offset < 0 ? 0 : offset;
+    final safeLimit = limit < 1 ? 1 : limit;
 
-    final actions = _buildActions();
-    final screens = _buildScreens(
-      includeLabs: includeLabs,
-      includeHibernation: includeHibernation,
-    );
-    final settings = _buildSettings(includeLabs: includeLabs);
-    final favourites = await _loadFavourites();
-    final recommendations = await _loadRecommendations();
+    final volumes = await _loadVolumes();
+    final availableDrives = volumes
+        .where((v) => v.id != null)
+        .map(
+          (v) => SearchDriveOption(
+            volumeId: v.id!,
+            label: v.label.isNotEmpty ? v.label : v.mountPath,
+            mountPath: v.mountPath,
+            isOnline: v.isOnline,
+          ),
+        )
+        .toList(growable: false);
+    final volumeById = <int, IndexVolume>{
+      for (final v in volumes)
+        if (v.id != null) v.id!: v,
+    };
 
-    final allItems = <FastNavigationItem>[
-      ...favourites,
-      ...actions,
-      ...screens,
-      ...settings,
-      ...recommendations,
-    ];
+    final resolvedHome = _resolveHomeDirectory();
+    final parsed = parseNaturalLanguage && trimmed.isNotEmpty
+        ? NaturalLanguageSearchParser(
+            homeDirectoryPath: resolvedHome,
+            clock: clock,
+          ).parse(trimmed, availableDrives: availableDrives)
+        : ParsedSearchQuery(
+            originalQuery: query,
+            remainingText: trimmed,
+            filters: SearchFilters.empty,
+          );
 
-    if (trimmed.isNotEmpty) {
-      final fileAndFolderItems = await _searchFilesAndFolders(trimmed);
-      allItems.addAll(fileAndFolderItems);
+    final effectiveFilters = filters != null
+        ? parsed.filters.merge(filters)
+        : parsed.filters;
+    final textQuery = parsed.remainingText;
+    final lowerTextQuery = textQuery.toLowerCase();
+
+    final isSubsequentPage = safeOffset > 0;
+    final nonIndexedItems = <FastNavigationItem>[];
+
+    // Non-indexed categories only appear on the first page and when no
+    // file-specific structured filters (size/date/type/location/drive) are active.
+    final hasFileSpecificFilter = effectiveFilters.minSizeBytes != null ||
+        effectiveFilters.maxSizeBytes != null ||
+        effectiveFilters.minModifiedAtMs != null ||
+        effectiveFilters.maxModifiedAtMs != null ||
+        effectiveFilters.fileCategory != null ||
+        effectiveFilters.extensionFilter != null ||
+        effectiveFilters.locationPrefix != null ||
+        effectiveFilters.volumeId != null ||
+        effectiveFilters.onlineOnly != null;
+
+    if (!isSubsequentPage && !hasFileSpecificFilter) {
+      final actions = _buildActions();
+      final screens = _buildScreens(
+        includeLabs: includeLabs,
+        includeHibernation: includeHibernation,
+      );
+      final settings = _buildSettings(includeLabs: includeLabs);
+      final favourites = await _loadFavourites();
+      final recommendations = await _loadRecommendations();
+      final projects = await _loadProjects();
+      final apps = await _loadApps(
+        loadWhenEmpty: categoryFilter == FastNavigationCategory.app,
+        hasTextQuery: lowerTextQuery.isNotEmpty,
+      );
+
+      nonIndexedItems.addAll(<FastNavigationItem>[
+        ...favourites,
+        ...actions,
+        ...screens,
+        ...settings,
+        ...recommendations,
+        ...projects,
+        ...apps,
+      ]);
     }
 
-    final filtered = <FastNavigationItem>[];
-    for (final item in allItems) {
+    final scoredNonIndexed = <({FastNavigationItem item, int score})>[];
+    for (final item in nonIndexedItems) {
       if (categoryFilter != null && item.category != categoryFilter) {
         continue;
       }
-      if (lowerQuery.isEmpty || _matchesQuery(item, lowerQuery)) {
-        filtered.add(item);
+      if (lowerTextQuery.isEmpty) {
+        scoredNonIndexed.add((item: item, score: _categoryPriority(item.category)));
+      } else {
+        final score = _scoreItem(item, lowerTextQuery);
+        if (score > 0) {
+          scoredNonIndexed.add((item: item, score: score));
+        }
       }
     }
 
-    if (lowerQuery.isNotEmpty) {
-      filtered.sort(
-        (a, b) => _scoreItem(b, lowerQuery).compareTo(_scoreItem(a, lowerQuery)),
-      );
+    if (lowerTextQuery.isNotEmpty) {
+      scoredNonIndexed.sort((a, b) => b.score.compareTo(a.score));
     }
+
+    final shouldSearchIndex = trimmed.isNotEmpty ||
+        effectiveFilters.isNotEmpty ||
+        categoryFilter == FastNavigationCategory.file ||
+        categoryFilter == FastNavigationCategory.folder;
+
+    var indexedItems = <FastNavigationItem>[];
+    var hasMore = false;
+
+    if (shouldSearchIndex &&
+        (categoryFilter == null ||
+            categoryFilter == FastNavigationCategory.file ||
+            categoryFilter == FastNavigationCategory.folder)) {
+      final indexPage = await _searchFilesAndFolders(
+        textQuery: textQuery,
+        filters: effectiveFilters,
+        categoryFilter: categoryFilter ?? parsed.targetCategory,
+        volumeById: volumeById,
+        offset: safeOffset,
+        limit: safeLimit,
+      );
+      indexedItems = indexPage.items;
+      hasMore = indexPage.hasMore;
+    }
+
+    final combined = <FastNavigationItem>[
+      ...scoredNonIndexed.map((e) => e.item),
+      ...indexedItems,
+    ];
 
     return FastNavigationSearchResults(
       query: query,
-      items: List<FastNavigationItem>.unmodifiable(filtered),
+      items: List<FastNavigationItem>.unmodifiable(combined),
+      parsedQuery: parsed,
+      appliedFilters: effectiveFilters,
+      hasMore: hasMore,
+      nextOffset: hasMore ? safeOffset + indexedItems.length : safeOffset,
+      availableDrives: availableDrives,
     );
   }
 
@@ -157,6 +305,55 @@ class LocalFastNavigationService implements FastNavigationService {
         icon: FastNavigationIcon.autoCare,
         keywords: <String>['auto care', 'automation', 'schedule', 'background'],
         actionKind: FastNavigationActionKind.openAutoCare,
+      ),
+      const FastNavigationItem(
+        id: 'action:refresh_current',
+        title: 'Refresh current view',
+        subtitle: 'Reload data in the active destination',
+        category: FastNavigationCategory.action,
+        icon: FastNavigationIcon.storage,
+        shortcutHint: 'F5',
+        keywords: <String>['refresh', 'reload', 'sync', 'update'],
+        actionKind: FastNavigationActionKind.refreshCurrent,
+      ),
+      const FastNavigationItem(
+        id: 'action:toggle_sidebar',
+        title: 'Toggle navigation sidebar',
+        subtitle: 'Collapse or expand the side navigation rail',
+        category: FastNavigationCategory.action,
+        icon: FastNavigationIcon.home,
+        shortcutHint: 'Ctrl+B',
+        keywords: <String>['sidebar', 'collapse', 'expand', 'navigation', 'rail'],
+        actionKind: FastNavigationActionKind.toggleSidebar,
+      ),
+      const FastNavigationItem(
+        id: 'action:open_activity',
+        title: 'Open Activity & Operations',
+        subtitle: 'Monitor active tasks, history, batch undo, and Recovery',
+        category: FastNavigationCategory.action,
+        icon: FastNavigationIcon.activity,
+        shortcutHint: 'Alt+5',
+        keywords: <String>['activity', 'operations', 'history', 'undo', 'tasks'],
+        actionKind: FastNavigationActionKind.openActivity,
+      ),
+      const FastNavigationItem(
+        id: 'action:open_settings',
+        title: 'Open Settings',
+        subtitle: 'Preferences, privacy, protection, and authentication',
+        category: FastNavigationCategory.action,
+        icon: FastNavigationIcon.settings,
+        shortcutHint: 'Ctrl+,',
+        keywords: <String>['settings', 'preferences', 'privacy', 'protection'],
+        actionKind: FastNavigationActionKind.openSettings,
+      ),
+      const FastNavigationItem(
+        id: 'action:open_places',
+        title: 'Manage Favourite & Protected Folders',
+        subtitle: 'Configure favourite shortcuts and protected locations',
+        category: FastNavigationCategory.action,
+        icon: FastNavigationIcon.favourite,
+        keywords: <String>['places', 'favourites', 'protected', 'folders'],
+        actionKind: FastNavigationActionKind.openPlaces,
       ),
     ];
   }
@@ -445,37 +642,153 @@ class LocalFastNavigationService implements FastNavigationService {
         .toList(growable: false);
   }
 
-  Future<List<FastNavigationItem>> _searchFilesAndFolders(String query) async {
+  Future<List<IndexVolume>> _loadVolumes() async {
+    final repo = indexVolumeRepository;
+    if (repo == null) {
+      return const <IndexVolume>[];
+    }
+    try {
+      return await repo.listAll();
+    } catch (_) {
+      return const <IndexVolume>[];
+    }
+  }
+
+  Future<List<FastNavigationItem>> _loadProjects() async {
+    List<GitRepoInfo> repos;
+    try {
+      if (projectsLoader != null) {
+        repos = await projectsLoader!();
+      } else if (developerRepoService != null) {
+        final cached = await developerRepoService!.loadCachedResult();
+        repos = cached?.repositories ?? const <GitRepoInfo>[];
+      } else {
+        return const <FastNavigationItem>[];
+      }
+    } catch (_) {
+      return const <FastNavigationItem>[];
+    }
+
+    return repos.map((repo) {
+      final sizeLabel = ByteFormatter.format(repo.sizeBytes);
+      final branchPart =
+          repo.currentBranch.isNotEmpty ? ' · ${repo.currentBranch}' : '';
+      return FastNavigationItem(
+        id: 'project:${repo.path}',
+        title: repo.name,
+        subtitle: '${repo.projectType.label}$branchPart · $sizeLabel · ${repo.path}',
+        category: FastNavigationCategory.project,
+        icon: FastNavigationIcon.project,
+        keywords: <String>[
+          repo.projectType.label,
+          repo.currentBranch,
+          repo.path,
+          if (repo.hasUncommittedChanges) 'dirty uncommitted',
+        ],
+        path: repo.path,
+        parentFolderPath: _parentPath(repo.path),
+        sizeBytes: repo.sizeBytes,
+      );
+    }).toList(growable: false);
+  }
+
+  Future<List<FastNavigationItem>> _loadApps({
+    required bool loadWhenEmpty,
+    required bool hasTextQuery,
+  }) async {
+    final catalog = installedAppsCatalog;
+    if (catalog == null || (!hasTextQuery && !loadWhenEmpty)) {
+      return const <FastNavigationItem>[];
+    }
+    List<InstalledAppEntry> apps;
+    try {
+      apps = await catalog.listInstalledApps();
+    } catch (_) {
+      return const <FastNavigationItem>[];
+    }
+    return apps
+        .map(
+          (app) => FastNavigationItem(
+            id: 'app:${app.desktopId}',
+            title: app.name,
+            subtitle: app.comment.isNotEmpty
+                ? app.comment
+                : 'Installed application · ${app.desktopId}',
+            category: FastNavigationCategory.app,
+            icon: FastNavigationIcon.app,
+            keywords: <String>[
+              app.desktopId,
+              ...app.categories,
+              if (app.exec.isNotEmpty) app.exec,
+            ],
+            path: app.desktopFilePath.isEmpty ? null : app.desktopFilePath,
+            appDesktopId: app.desktopId,
+            appExec: app.exec.isEmpty ? null : app.exec,
+          ),
+        )
+        .toList(growable: false);
+  }
+
+  Future<({List<FastNavigationItem> items, bool hasMore})>
+      _searchFilesAndFolders({
+    required String textQuery,
+    required SearchFilters filters,
+    required FastNavigationCategory? categoryFilter,
+    required Map<int, IndexVolume> volumeById,
+    required int offset,
+    required int limit,
+  }) async {
+    final exclusionGuard = await _loadExclusionGuard();
+    final indexRepo = unifiedIndexRepository;
+    if (indexRepo != null) {
+      return _searchUnifiedIndex(
+        indexRepo: indexRepo,
+        textQuery: textQuery,
+        filters: filters,
+        categoryFilter: categoryFilter,
+        volumeById: volumeById,
+        exclusionGuard: exclusionGuard,
+        offset: offset,
+        limit: limit,
+      );
+    }
+
     final repo = scanCacheRepository;
     if (repo == null) {
-      return const <FastNavigationItem>[];
+      return const (items: <FastNavigationItem>[], hasMore: false);
     }
 
     List<ScanCacheEntry> matches;
     try {
       matches = await repo.searchByPath(
-        query,
-        limit: maxFileResults + maxFolderResults * 2,
+        textQuery,
+        limit: limit + 1,
       );
     } catch (_) {
-      return const <FastNavigationItem>[];
+      return const (items: <FastNavigationItem>[], hasMore: false);
     }
 
     if (matches.isEmpty) {
-      return const <FastNavigationItem>[];
+      return const (items: <FastNavigationItem>[], hasMore: false);
     }
 
-    final lowerQuery = query.toLowerCase();
+    final lowerQuery = textQuery.toLowerCase();
     final seenFolders = <String>{};
     final folderItems = <FastNavigationItem>[];
     final fileItems = <FastNavigationItem>[];
 
     for (final entry in matches) {
+      if (exclusionGuard.isExcluded(entry.path)) {
+        continue;
+      }
       final parent = _parentPath(entry.path);
       if (parent.isNotEmpty &&
-          parent.toLowerCase().contains(lowerQuery) &&
+          !exclusionGuard.isExcluded(parent) &&
+          (lowerQuery.isEmpty || parent.toLowerCase().contains(lowerQuery)) &&
           seenFolders.add(parent) &&
-          folderItems.length < maxFolderResults) {
+          folderItems.length < maxFolderResults &&
+          (categoryFilter == null ||
+              categoryFilter == FastNavigationCategory.folder)) {
         final folderName = _basename(parent);
         folderItems.add(
           FastNavigationItem(
@@ -490,7 +803,9 @@ class LocalFastNavigationService implements FastNavigationService {
         );
       }
 
-      if (fileItems.length < maxFileResults) {
+      if (fileItems.length < maxFileResults &&
+          (categoryFilter == null ||
+              categoryFilter == FastNavigationCategory.file)) {
         final fileName = _basename(entry.path);
         final formattedSize = ByteFormatter.format(entry.sizeBytes);
         fileItems.add(
@@ -503,59 +818,249 @@ class LocalFastNavigationService implements FastNavigationService {
             path: entry.path,
             parentFolderPath: parent,
             sizeBytes: entry.sizeBytes,
+            modifiedAtMs: entry.modifiedAt.millisecondsSinceEpoch,
           ),
         );
       }
     }
 
-    return <FastNavigationItem>[...folderItems, ...fileItems];
+    final combined = <FastNavigationItem>[...folderItems, ...fileItems];
+    final hasMore = matches.length > limit;
+    return (items: combined, hasMore: hasMore);
   }
 
-  bool _matchesQuery(FastNavigationItem item, String lowerQuery) {
-    if (item.title.toLowerCase().contains(lowerQuery)) {
-      return true;
+  Future<({List<FastNavigationItem> items, bool hasMore})> _searchUnifiedIndex({
+    required UnifiedIndexRepository indexRepo,
+    required String textQuery,
+    required SearchFilters filters,
+    required FastNavigationCategory? categoryFilter,
+    required Map<int, IndexVolume> volumeById,
+    required _SearchExclusionGuard exclusionGuard,
+    required int offset,
+    required int limit,
+  }) async {
+    final entryKind = switch (categoryFilter) {
+      FastNavigationCategory.folder => IndexEntryKind.directory,
+      FastNavigationCategory.file => IndexEntryKind.file,
+      _ => null,
+    };
+
+    final indexQuery = IndexEntryQuery(
+      volumeId: filters.volumeId,
+      onlineOnly: filters.onlineOnly,
+      category: filters.fileCategory,
+      entryKind: entryKind,
+      minLogicalSizeBytes: filters.minSizeBytes,
+      maxLogicalSizeBytes: filters.maxSizeBytes,
+      minModifiedAt: filters.minModifiedAtMs,
+      maxModifiedAt: filters.maxModifiedAtMs,
+      pathPrefix: filters.locationPrefix,
+      nameSuffix: filters.extensionFilter,
+    );
+
+    IndexPage<IndexEntry> page;
+    try {
+      page = await indexRepo.searchFts(
+        textQuery,
+        filters: indexQuery,
+        offset: offset,
+        limit: limit,
+      );
+    } catch (_) {
+      return const (items: <FastNavigationItem>[], hasMore: false);
     }
-    if (item.subtitle.toLowerCase().contains(lowerQuery)) {
-      return true;
-    }
-    if (item.path != null && item.path!.toLowerCase().contains(lowerQuery)) {
-      return true;
-    }
-    for (final keyword in item.keywords) {
-      if (keyword.toLowerCase().contains(lowerQuery)) {
-        return true;
+
+    var matches = page.items;
+    var hasMore = page.hasMore;
+
+    // Fuzzy / mid-word substring fallback on first page when FTS5 prefix
+    // search yields no hits for a non-empty text query (SRC-03).
+    if (matches.isEmpty && offset == 0 && textQuery.isNotEmpty) {
+      try {
+        final substringPage = await indexRepo.queryEntriesKeyset(
+          IndexEntryQuery(
+            volumeId: filters.volumeId,
+            onlineOnly: filters.onlineOnly,
+            category: filters.fileCategory,
+            entryKind: entryKind,
+            minLogicalSizeBytes: filters.minSizeBytes,
+            maxLogicalSizeBytes: filters.maxSizeBytes,
+            minModifiedAt: filters.minModifiedAtMs,
+            maxModifiedAt: filters.maxModifiedAtMs,
+            pathPrefix: filters.locationPrefix,
+            nameContains: textQuery,
+            nameSuffix: filters.extensionFilter,
+          ),
+          limit: limit,
+        );
+        if (substringPage.items.isNotEmpty) {
+          matches = substringPage.items;
+          hasMore = substringPage.hasMore;
+        } else {
+          // Bounded candidate pool for typo-tolerant fuzzy matching.
+          final candidatePage = await indexRepo.queryEntriesKeyset(
+            indexQuery,
+            limit: 150,
+          );
+          final scored = <({IndexEntry entry, int score})>[];
+          for (final candidate in candidatePage.items) {
+            final s = FuzzyMatcher.score(
+              query: textQuery,
+              candidate: candidate.name,
+              path: candidate.path,
+            );
+            if (s > 0) {
+              scored.add((entry: candidate, score: s));
+            }
+          }
+          scored.sort((a, b) => b.score.compareTo(a.score));
+          matches = scored.take(limit).map((e) => e.entry).toList(growable: false);
+          hasMore = scored.length > limit;
+        }
+      } catch (_) {
+        // Keep empty if fallback fails.
       }
     }
-    return false;
+
+    if (matches.isEmpty) {
+      return const (items: <FastNavigationItem>[], hasMore: false);
+    }
+
+    final seenFolders = <String>{};
+    final items = <FastNavigationItem>[];
+
+    for (final entry in matches) {
+      if (exclusionGuard.isExcluded(entry.path)) {
+        continue;
+      }
+
+      final volume = volumeById[entry.volumeId];
+      final driveLabel = volume != null && volume.label.isNotEmpty
+          ? volume.label
+          : (volume?.mountPath ?? '');
+      final isOffline = !entry.isVolumeOnline;
+      final offlineSuffix = isOffline ? ' · Offline drive' : '';
+
+      if (entry.entryKind == IndexEntryKind.directory) {
+        if (seenFolders.add(entry.path)) {
+          items.add(
+            FastNavigationItem(
+              id: 'folder:${entry.path}',
+              title: entry.name.isEmpty ? entry.path : entry.name,
+              subtitle: '${entry.path}$offlineSuffix',
+              category: FastNavigationCategory.folder,
+              icon: isOffline
+                  ? FastNavigationIcon.offlineDrive
+                  : FastNavigationIcon.folder,
+              path: entry.path,
+              parentFolderPath: _parentPath(entry.path),
+              modifiedAtMs: entry.modifiedAt,
+              isOfflineDrive: isOffline,
+              driveLabel: driveLabel.isEmpty ? null : driveLabel,
+            ),
+          );
+        }
+        continue;
+      }
+
+      final parent = _parentPath(entry.path);
+      final formattedSize = ByteFormatter.format(entry.logicalSizeBytes);
+      items.add(
+        FastNavigationItem(
+          id: 'file:${entry.path}',
+          title: entry.name.isEmpty ? entry.path : entry.name,
+          subtitle:
+              '$formattedSize · ${parent.isEmpty ? entry.path : parent}$offlineSuffix',
+          category: FastNavigationCategory.file,
+          icon: isOffline
+              ? FastNavigationIcon.offlineDrive
+              : FastNavigationIcon.file,
+          path: entry.path,
+          parentFolderPath: parent,
+          sizeBytes: entry.logicalSizeBytes,
+          modifiedAtMs: entry.modifiedAt,
+          isOfflineDrive: isOffline,
+          driveLabel: driveLabel.isEmpty ? null : driveLabel,
+        ),
+      );
+    }
+
+    return (items: items, hasMore: hasMore);
+  }
+
+  Future<_SearchExclusionGuard> _loadExclusionGuard() async {
+    ProtectedLocationChecker? checker;
+    if (protectedLocationsRepository != null || settingsService != null) {
+      try {
+        checker = await ProtectedLocationChecker.load(
+          protectedLocationsRepository,
+          settingsService: settingsService,
+          homeDirectoryPath: _resolveHomeDirectory(),
+        );
+      } catch (_) {
+        checker = null;
+      }
+    }
+
+    final excludedFolders = <String>[];
+    if (settingsService != null) {
+      try {
+        final raw = await settingsService!.getString(_excludedFoldersSettingKey);
+        if (raw != null && raw.trim().isNotEmpty) {
+          final decoded = jsonDecode(raw);
+          if (decoded is List) {
+            for (final entry in decoded.whereType<String>()) {
+              final normalized = ProtectedLocationChecker.normalizePath(entry);
+              if (normalized.isNotEmpty) {
+                excludedFolders.add(normalized);
+              }
+            }
+          }
+        }
+      } catch (_) {
+        // Ignore malformed exclusion list.
+      }
+    }
+
+    return _SearchExclusionGuard(
+      checker: checker,
+      excludedFolders: excludedFolders,
+    );
+  }
+
+  String _resolveHomeDirectory() {
+    final explicit = homeDirectoryPath;
+    if (explicit != null && explicit.trim().isNotEmpty) {
+      return explicit.trim();
+    }
+    return Platform.environment['HOME'] ?? '';
   }
 
   int _scoreItem(FastNavigationItem item, String lowerQuery) {
-    final lowerTitle = item.title.toLowerCase();
-    var score = 0;
-    if (lowerTitle == lowerQuery) {
-      score += 100;
-    } else if (lowerTitle.startsWith(lowerQuery)) {
-      score += 70;
-    } else if (lowerTitle.contains(lowerQuery)) {
-      score += 45;
-    } else if (item.keywords.any((k) => k.toLowerCase().contains(lowerQuery))) {
-      score += 30;
-    } else {
-      score += 15;
+    final baseScore = FuzzyMatcher.score(
+      query: lowerQuery,
+      candidate: item.title,
+      path: item.path ?? item.subtitle,
+      keywords: item.keywords,
+    );
+    if (baseScore <= 0) {
+      return 0;
     }
+    return baseScore + _categoryPriority(item.category);
+  }
 
-    // Slight priority boost for actions, screens, settings, recommendations.
-    score += switch (item.category) {
+  int _categoryPriority(FastNavigationCategory category) {
+    return switch (category) {
       FastNavigationCategory.action => 12,
       FastNavigationCategory.favourite => 11,
       FastNavigationCategory.screen => 10,
       FastNavigationCategory.setting => 8,
       FastNavigationCategory.recommendation => 6,
+      FastNavigationCategory.project => 5,
+      FastNavigationCategory.app => 5,
       FastNavigationCategory.folder => 4,
       FastNavigationCategory.file => 2,
     };
-
-    return score;
   }
 
   String _basename(String path) {
@@ -578,5 +1083,32 @@ class LocalFastNavigationService implements FastNavigationService {
       return index == 0 ? '/' : '';
     }
     return normalized.substring(0, index);
+  }
+}
+
+class _SearchExclusionGuard {
+  const _SearchExclusionGuard({
+    required this.checker,
+    required this.excludedFolders,
+  });
+
+  final ProtectedLocationChecker? checker;
+  final List<String> excludedFolders;
+
+  bool isExcluded(String path) {
+    final normalized = ProtectedLocationChecker.normalizePath(path);
+    if (normalized.isEmpty) {
+      return false;
+    }
+    for (final folder in excludedFolders) {
+      if (normalized == folder || normalized.startsWith('$folder/')) {
+        return true;
+      }
+    }
+    if (checker != null &&
+        checker!.isProtected(normalized, operation: ProtectedOperation.scan)) {
+      return true;
+    }
+    return false;
   }
 }

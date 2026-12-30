@@ -1,7 +1,8 @@
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
-/// Decoded image dimensions and bidirectional perceptual difference hashes.
+/// Decoded image dimensions and multi-orientation perceptual difference hashes.
 class DecodedImageHash {
   /// Creates a [DecodedImageHash].
   const DecodedImageHash({
@@ -10,6 +11,8 @@ class DecodedImageHash {
     required this.dHash,
     this.dHashVertical = 0,
     this.colorSignature,
+    this.rotatedDHashes,
+    this.rotatedDHashVerticals,
   });
 
   /// Original image width in pixels.
@@ -26,6 +29,14 @@ class DecodedImageHash {
 
   /// Optional 4x4 RGB color signature (48 bytes).
   final Uint8List? colorSignature;
+
+  /// Optional 64-bit horizontal difference hashes for 90°, 180°, and 270° CW
+  /// rotations (length 3 when populated).
+  final List<int>? rotatedDHashes;
+
+  /// Optional 64-bit vertical difference hashes for 90°, 180°, and 270° CW
+  /// rotations (length 3 when populated).
+  final List<int>? rotatedDHashVerticals;
 }
 
 /// Computes perceptual fingerprints (`dHash`) and similarity scores for images.
@@ -58,8 +69,107 @@ class PerceptualHasher {
     return (((64 - clamped) / 64) * 100).round();
   }
 
+  /// Encodes [hash] into a compact `v2:` string for persistent caching in
+  /// `index_entry_analysis.perceptual_hash`.
+  static String encodeFingerprint(DecodedImageHash hash) {
+    final rH = hash.rotatedDHashes;
+    final rV = hash.rotatedDHashVerticals;
+    final h90 = (rH != null && rH.length >= 3) ? rH[0] : hash.dHash;
+    final h180 = (rH != null && rH.length >= 3) ? rH[1] : hash.dHash;
+    final h270 = (rH != null && rH.length >= 3) ? rH[2] : hash.dHash;
+    final v90 = (rV != null && rV.length >= 3) ? rV[0] : hash.dHashVertical;
+    final v180 = (rV != null && rV.length >= 3) ? rV[1] : hash.dHashVertical;
+    final v270 = (rV != null && rV.length >= 3) ? rV[2] : hash.dHashVertical;
+
+    final buf = StringBuffer('v2:')
+      ..write(_hex64(hash.dHash))
+      ..write(':')
+      ..write(_hex64(hash.dHashVertical))
+      ..write(':')
+      ..write(_hex64(h90))
+      ..write(':')
+      ..write(_hex64(v90))
+      ..write(':')
+      ..write(_hex64(h180))
+      ..write(':')
+      ..write(_hex64(v180))
+      ..write(':')
+      ..write(_hex64(h270))
+      ..write(':')
+      ..write(_hex64(v270));
+
+    final color = hash.colorSignature;
+    if (color != null && color.length == 48) {
+      buf.write(':');
+      for (var i = 0; i < 48; i++) {
+        buf.write(color[i].toRadixString(16).padLeft(2, '0'));
+      }
+    }
+    return buf.toString();
+  }
+
+  /// Decodes a `v2:` cached fingerprint string into a [DecodedImageHash].
+  ///
+  /// Returns `null` if [encoded] is not a valid `v2:` fingerprint.
+  static DecodedImageHash? tryDecodeFingerprint(
+    String encoded, {
+    int width = 0,
+    int height = 0,
+  }) {
+    if (!encoded.startsWith('v2:')) {
+      return null;
+    }
+    final parts = encoded.split(':');
+    if (parts.length != 9 && parts.length != 10) {
+      return null;
+    }
+    final h0 = _parseHex64(parts[1]);
+    final v0 = _parseHex64(parts[2]);
+    final h90 = _parseHex64(parts[3]);
+    final v90 = _parseHex64(parts[4]);
+    final h180 = _parseHex64(parts[5]);
+    final v180 = _parseHex64(parts[6]);
+    final h270 = _parseHex64(parts[7]);
+    final v270 = _parseHex64(parts[8]);
+    if (h0 == null ||
+        v0 == null ||
+        h90 == null ||
+        v90 == null ||
+        h180 == null ||
+        v180 == null ||
+        h270 == null ||
+        v270 == null) {
+      return null;
+    }
+
+    Uint8List? color;
+    if (parts.length == 10 && parts[9].length == 96) {
+      final hex = parts[9];
+      final bytes = Uint8List(48);
+      for (var i = 0; i < 48; i++) {
+        final b = int.tryParse(hex.substring(i * 2, i * 2 + 2), radix: 16);
+        if (b == null) {
+          return null;
+        }
+        bytes[i] = b;
+      }
+      color = bytes;
+    }
+
+    return DecodedImageHash(
+      width: width,
+      height: height,
+      dHash: h0,
+      dHashVertical: v0,
+      colorSignature: color,
+      rotatedDHashes: <int>[h90, h180, h270],
+      rotatedDHashVerticals: <int>[v90, v180, v270],
+    );
+  }
+
   /// Computes combined perceptual similarity (`0..100`) using 128-bit
-  /// bidirectional `dHash` and (when available) 4x4 RGB color similarity.
+  /// bidirectional `dHash`, optional 90°/180°/270° rotated hashes, and
+  /// brightness/contrast-tolerant 4x4 RGB color similarity.
   static int combinedSimilarity({
     required int dHashA,
     required int dHashVA,
@@ -67,28 +177,161 @@ class PerceptualHasher {
     required int dHashB,
     required int dHashVB,
     required Uint8List? colorB,
+    List<int>? rotatedDHashesA,
+    List<int>? rotatedDHashVerticalsA,
+    int? minThresholdHint,
   }) {
-    final distH = hammingDistance(dHashA, dHashB);
-    final distV = hammingDistance(dHashVA, dHashVB);
-    final hashSim = ((128 - (distH + distV)) / 128) * 100.0;
+    final hasRotations =
+        rotatedDHashesA != null &&
+        rotatedDHashesA.length >= 3 &&
+        rotatedDHashVerticalsA != null &&
+        rotatedDHashVerticalsA.length >= 3;
+    final hasColor =
+        colorA != null &&
+        colorB != null &&
+        colorA.length == 48 &&
+        colorB.length == 48;
 
-    if (colorA == null ||
-        colorB == null ||
-        colorA.length != 48 ||
-        colorB.length != 48) {
-      return hashSim.round().clamp(0, 100);
+    var bestScore = 0;
+    final rotationCount = hasRotations ? 4 : 1;
+
+    for (var rot = 0; rot < rotationCount; rot++) {
+      final hA = rot == 0 ? dHashA : rotatedDHashesA![rot - 1];
+      final vA = rot == 0 ? dHashVA : rotatedDHashVerticalsA![rot - 1];
+      final distH = hammingDistance(hA, dHashB);
+      final distV = hammingDistance(vA, dHashVB);
+      final hashSim = ((128 - (distH + distV)) / 128.0) * 100.0;
+
+      if (!hasColor) {
+        final score = hashSim.round().clamp(0, 100);
+        if (score > bestScore) bestScore = score;
+        continue;
+      }
+
+      // Fast pre-filter: even with 100% color similarity, can this rotation
+      // beat both bestScore and minThresholdHint?
+      final upperBound = (hashSim * 0.65 + 35.0).round();
+      if (upperBound <= bestScore ||
+          (minThresholdHint != null && upperBound < minThresholdHint)) {
+        continue;
+      }
+
+      final colorSim = _colorSimilarity(colorA, colorB, rotationQuarterTurns: rot);
+      final int score;
+      if (colorSim.patternSim < 75.0 || colorSim.meanSim < 60.0) {
+        score = (hashSim * 0.40 + colorSim.combined * 0.60).round().clamp(0, 82);
+      } else {
+        score = (hashSim * 0.65 + colorSim.combined * 0.35).round().clamp(0, 100);
+      }
+      if (score > bestScore) {
+        bestScore = score;
+      }
     }
 
-    var totalDiff = 0;
-    for (var i = 0; i < 48; i++) {
-      totalDiff += (colorA[i] - colorB[i]).abs();
+    return bestScore;
+  }
+
+  static ({double patternSim, double meanSim, double combined}) _colorSimilarity(
+    Uint8List colorA,
+    Uint8List colorB, {
+    required int rotationQuarterTurns,
+  }) {
+    var sumRA = 0.0;
+    var sumGA = 0.0;
+    var sumBA = 0.0;
+    var sumRB = 0.0;
+    var sumGB = 0.0;
+    var sumBB = 0.0;
+
+    for (var i = 0; i < 48; i += 3) {
+      sumRA += colorA[i];
+      sumGA += colorA[i + 1];
+      sumBA += colorA[i + 2];
+      sumRB += colorB[i];
+      sumGB += colorB[i + 1];
+      sumBB += colorB[i + 2];
     }
-    final colorSim = 100.0 - ((totalDiff / (48 * 255)) * 100.0);
-    // Reject pairs whose overall color composition is clearly different.
-    if (colorSim < 90.0) {
-      return (hashSim * 0.4 + colorSim * 0.6).round().clamp(0, 84);
+
+    const n = 16.0;
+    final meanRA = sumRA / n;
+    final meanGA = sumGA / n;
+    final meanBA = sumBA / n;
+    final meanRB = sumRB / n;
+    final meanGB = sumGB / n;
+    final meanBB = sumBB / n;
+
+    final meanDiff =
+        ((meanRA - meanRB).abs() +
+            (meanGA - meanGB).abs() +
+            (meanBA - meanBB).abs()) /
+        (3.0 * 255.0);
+    final meanSim = (100.0 - meanDiff * 100.0).clamp(0.0, 100.0);
+
+    // Zero-mean L1 norms for contrast-invariant spatial color comparison.
+    var normA = 0.0;
+    var normB = 0.0;
+    for (var i = 0; i < 48; i += 3) {
+      normA +=
+          (colorA[i] - meanRA).abs() +
+          (colorA[i + 1] - meanGA).abs() +
+          (colorA[i + 2] - meanBA).abs();
+      normB +=
+          (colorB[i] - meanRB).abs() +
+          (colorB[i + 1] - meanGB).abs() +
+          (colorB[i + 2] - meanBB).abs();
     }
-    return (hashSim * 0.55 + colorSim * 0.45).round().clamp(0, 100);
+
+    // Floor norms at 16*3*8 = 384 so nearly solid images don't amplify noise.
+    final scaleA = math.max(normA / 48.0, 8.0);
+    final scaleB = math.max(normB / 48.0, 8.0);
+
+    var patternDiffSum = 0.0;
+    for (var gy = 0; gy < 4; gy++) {
+      for (var gx = 0; gx < 4; gx++) {
+        final (srcX, srcY) = switch (rotationQuarterTurns) {
+          1 => (gy, 3 - gx),
+          2 => (3 - gx, 3 - gy),
+          3 => (3 - gy, gx),
+          _ => (gx, gy),
+        };
+        final idxA = (srcY * 4 + srcX) * 3;
+        final idxB = (gy * 4 + gx) * 3;
+
+        final dR =
+            ((colorA[idxA] - meanRA) / scaleA -
+                    (colorB[idxB] - meanRB) / scaleB)
+                .abs();
+        final dG =
+            ((colorA[idxA + 1] - meanGA) / scaleA -
+                    (colorB[idxB + 1] - meanGB) / scaleB)
+                .abs();
+        final dB =
+            ((colorA[idxA + 2] - meanBA) / scaleA -
+                    (colorB[idxB + 2] - meanBB) / scaleB)
+                .abs();
+        patternDiffSum += dR + dG + dB;
+      }
+    }
+
+    // Typical max normalized L1 diff per component is ~2.0.
+    final patternSim = (100.0 - (patternDiffSum / (48.0 * 2.0)) * 100.0)
+        .clamp(0.0, 100.0);
+    final combined = patternSim * 0.70 + meanSim * 0.30;
+    return (patternSim: patternSim, meanSim: meanSim, combined: combined);
+  }
+
+  static String _hex64(int value) {
+    final hi = ((value >> 32) & 0xFFFFFFFF).toRadixString(16).padLeft(8, '0');
+    final lo = (value & 0xFFFFFFFF).toRadixString(16).padLeft(8, '0');
+    return '$hi$lo';
+  }
+
+  static int? _parseHex64(String hex) {
+    if (hex.length != 16) return null;
+    final hi = int.tryParse(hex.substring(0, 8), radix: 16);
+    final lo = int.tryParse(hex.substring(8, 16), radix: 16);
+    if (hi == null || lo == null) return null;
+    return (hi << 32) | lo;
   }
 
   /// Computes a 64-bit vertical `dHash` from an `8x9` row-major grayscale
@@ -140,59 +383,38 @@ class PerceptualHasher {
     return hash;
   }
 
-  /// Computes horizontal `dHash`, vertical `dHash`, and a 4x4 RGB color
-  /// signature from raw pixel bytes.
+  /// Computes horizontal `dHash`, vertical `dHash`, 90°/180°/270° rotated
+  /// hashes, and a 4x4 RGB color signature from raw pixel bytes.
   static DecodedImageHash fingerprintsFromPixels({
     required Uint8List pixels,
     required int width,
     required int height,
     required int channels,
+    int? originalWidth,
+    int? originalHeight,
   }) {
-    final dHashH = dHashFromPixels(
-      pixels: pixels,
-      width: width,
-      height: height,
-      channels: channels,
-    );
-
-    final gray8x9 = Uint8List(72);
-    for (var gy = 0; gy < 9; gy++) {
-      final yStart = (gy * height) ~/ 9;
-      final yEnd = (((gy + 1) * height) ~/ 9).clamp(yStart + 1, height);
-      for (var gx = 0; gx < 8; gx++) {
-        final xStart = (gx * width) ~/ 8;
-        final xEnd = (((gx + 1) * width) ~/ 8).clamp(xStart + 1, width);
-
-        var sum = 0;
-        var count = 0;
-        for (var y = yStart; y < yEnd; y++) {
-          final rowBase = y * width * channels;
-          for (var x = xStart; x < xEnd; x++) {
-            final idx = rowBase + x * channels;
-            if (channels == 1) {
-              sum += pixels[idx];
-            } else {
-              sum +=
-                  (299 * pixels[idx] +
-                      587 * pixels[idx + 1] +
-                      114 * pixels[idx + 2]) ~/
-                  1000;
-            }
-            count++;
-          }
-        }
-        gray8x9[gy * 8 + gx] = count > 0 ? (sum ~/ count) : 0;
-      }
+    final reportedWidth = originalWidth ?? width;
+    final reportedHeight = originalHeight ?? height;
+    if (width <= 0 || height <= 0 || pixels.isEmpty) {
+      return DecodedImageHash(
+        width: reportedWidth,
+        height: reportedHeight,
+        dHash: 0,
+      );
     }
-    final dHashV = dHashVerticalFromGray8x9(gray8x9);
 
-    final color4x4 = Uint8List(48);
-    for (var gy = 0; gy < 4; gy++) {
-      final yStart = (gy * height) ~/ 4;
-      final yEnd = (((gy + 1) * height) ~/ 4).clamp(yStart + 1, height);
-      for (var gx = 0; gx < 4; gx++) {
-        final xStart = (gx * width) ~/ 4;
-        final xEnd = (((gx + 1) * width) ~/ 4).clamp(xStart + 1, width);
+    // Single pass area-downsample to 32x32 RGB + grayscale so all 4 rotations
+    // and the 4x4 color signature share one fast pixel traversal.
+    const grid = 32;
+    final gray32 = Uint8List(grid * grid);
+    final rgb32 = Uint8List(grid * grid * 3);
+
+    for (var gy = 0; gy < grid; gy++) {
+      final yStart = ((gy * height) ~/ grid).clamp(0, height - 1);
+      final yEnd = (((gy + 1) * height) ~/ grid).clamp(yStart + 1, height);
+      for (var gx = 0; gx < grid; gx++) {
+        final xStart = ((gx * width) ~/ grid).clamp(0, width - 1);
+        final xEnd = (((gx + 1) * width) ~/ grid).clamp(xStart + 1, width);
 
         var sumR = 0;
         var sumG = 0;
@@ -215,22 +437,113 @@ class PerceptualHasher {
             count++;
           }
         }
-        final outIdx = (gy * 4 + gx) * 3;
-        if (count > 0) {
-          color4x4[outIdx] = sumR ~/ count;
-          color4x4[outIdx + 1] = sumG ~/ count;
-          color4x4[outIdx + 2] = sumB ~/ count;
+
+        final r = count > 0 ? sumR ~/ count : 0;
+        final g = count > 0 ? sumG ~/ count : 0;
+        final b = count > 0 ? sumB ~/ count : 0;
+        final gIdx = gy * grid + gx;
+        gray32[gIdx] = (299 * r + 587 * g + 114 * b) ~/ 1000;
+        final rgbIdx = gIdx * 3;
+        rgb32[rgbIdx] = r;
+        rgb32[rgbIdx + 1] = g;
+        rgb32[rgbIdx + 2] = b;
+      }
+    }
+
+    final (h0, v0) = _hashesFromGray32(gray32, rotationQuarterTurns: 0);
+    final (h90, v90) = _hashesFromGray32(gray32, rotationQuarterTurns: 1);
+    final (h180, v180) = _hashesFromGray32(gray32, rotationQuarterTurns: 2);
+    final (h270, v270) = _hashesFromGray32(gray32, rotationQuarterTurns: 3);
+
+    final color4x4 = Uint8List(48);
+    for (var gy = 0; gy < 4; gy++) {
+      final yStart = gy * 8;
+      final yEnd = yStart + 8;
+      for (var gx = 0; gx < 4; gx++) {
+        final xStart = gx * 8;
+        final xEnd = xStart + 8;
+        var sumR = 0;
+        var sumG = 0;
+        var sumB = 0;
+        for (var y = yStart; y < yEnd; y++) {
+          for (var x = xStart; x < xEnd; x++) {
+            final idx = (y * grid + x) * 3;
+            sumR += rgb32[idx];
+            sumG += rgb32[idx + 1];
+            sumB += rgb32[idx + 2];
+          }
         }
+        final outIdx = (gy * 4 + gx) * 3;
+        color4x4[outIdx] = sumR >> 6;
+        color4x4[outIdx + 1] = sumG >> 6;
+        color4x4[outIdx + 2] = sumB >> 6;
       }
     }
 
     return DecodedImageHash(
-      width: width,
-      height: height,
-      dHash: dHashH,
-      dHashVertical: dHashV,
+      width: reportedWidth,
+      height: reportedHeight,
+      dHash: h0,
+      dHashVertical: v0,
       colorSignature: color4x4,
+      rotatedDHashes: <int>[h90, h180, h270],
+      rotatedDHashVerticals: <int>[v90, v180, v270],
     );
+  }
+
+  static (int, int) _hashesFromGray32(
+    Uint8List gray32, {
+    required int rotationQuarterTurns,
+  }) {
+    int sampleGray(int x, int y) {
+      final (sx, sy) = switch (rotationQuarterTurns) {
+        1 => (y, 31 - x),
+        2 => (31 - x, 31 - y),
+        3 => (31 - y, x),
+        _ => (x, y),
+      };
+      return gray32[sy * 32 + sx];
+    }
+
+    final gray9x8 = Uint8List(72);
+    for (var gy = 0; gy < 8; gy++) {
+      final y0 = (gy * 32) ~/ 8;
+      final y1 = ((gy + 1) * 32) ~/ 8;
+      for (var gx = 0; gx < 9; gx++) {
+        final x0 = (gx * 32) ~/ 9;
+        final x1 = (((gx + 1) * 32) ~/ 9).clamp(x0 + 1, 32);
+        var sum = 0;
+        var count = 0;
+        for (var y = y0; y < y1; y++) {
+          for (var x = x0; x < x1; x++) {
+            sum += sampleGray(x, y);
+            count++;
+          }
+        }
+        gray9x8[gy * 9 + gx] = count > 0 ? sum ~/ count : 0;
+      }
+    }
+
+    final gray8x9 = Uint8List(72);
+    for (var gy = 0; gy < 9; gy++) {
+      final y0 = (gy * 32) ~/ 9;
+      final y1 = (((gy + 1) * 32) ~/ 9).clamp(y0 + 1, 32);
+      for (var gx = 0; gx < 8; gx++) {
+        final x0 = (gx * 32) ~/ 8;
+        final x1 = ((gx + 1) * 32) ~/ 8;
+        var sum = 0;
+        var count = 0;
+        for (var y = y0; y < y1; y++) {
+          for (var x = x0; x < x1; x++) {
+            sum += sampleGray(x, y);
+            count++;
+          }
+        }
+        gray8x9[gy * 8 + gx] = count > 0 ? sum ~/ count : 0;
+      }
+    }
+
+    return (dHashFromGray9x8(gray9x8), dHashVerticalFromGray8x9(gray8x9));
   }
 
   /// Computes a 64-bit `dHash` from raw RGB or RGBA pixel bytes using box/area
@@ -610,17 +923,41 @@ class PerceptualHasher {
 
   static Future<DecodedImageHash?> _hashWithFfmpeg(String path) async {
     try {
-      final probeResult = await Process.run('ffprobe', <String>[
-        '-v',
-        'error',
-        '-select_streams',
-        'v:0',
-        '-show_entries',
-        'stream=width,height',
-        '-of',
-        'csv=p=0:s=x',
-        path,
+      final results = await Future.wait<ProcessResult>(<Future<ProcessResult>>[
+        Process.run('ffprobe', <String>[
+          '-v',
+          'error',
+          '-select_streams',
+          'v:0',
+          '-show_entries',
+          'stream=width,height',
+          '-of',
+          'csv=p=0:s=x',
+          path,
+        ]),
+        Process.run(
+          'ffmpeg',
+          <String>[
+            '-v',
+            'error',
+            '-i',
+            path,
+            '-frames:v',
+            '1',
+            '-vf',
+            'scale=32:32:flags=area',
+            '-f',
+            'rawvideo',
+            '-pix_fmt',
+            'rgb24',
+            '-',
+          ],
+          stdoutEncoding: null,
+        ),
       ]);
+
+      final probeResult = results[0];
+      final result = results[1];
 
       var width = 0;
       var height = 0;
@@ -632,38 +969,22 @@ class PerceptualHasher {
         }
       }
 
-      final result = await Process.run(
-        'ffmpeg',
-        <String>[
-          '-v',
-          'error',
-          '-i',
-          path,
-          '-frames:v',
-          '1',
-          '-vf',
-          'scale=9:8:flags=area',
-          '-f',
-          'rawvideo',
-          '-pix_fmt',
-          'gray',
-          '-',
-        ],
-        stdoutEncoding: null,
-      );
-
       if (result.exitCode != 0) {
         return null;
       }
       final stdoutBytes = result.stdout;
-      if (stdoutBytes is! List<int> || stdoutBytes.length < 72) {
+      const expectedBytes = 32 * 32 * 3;
+      if (stdoutBytes is! List<int> || stdoutBytes.length < expectedBytes) {
         return null;
       }
-      final gray = Uint8List.fromList(stdoutBytes.sublist(0, 72));
-      return DecodedImageHash(
-        width: width,
-        height: height,
-        dHash: dHashFromGray9x8(gray),
+      final rgb = Uint8List.fromList(stdoutBytes.sublist(0, expectedBytes));
+      return fingerprintsFromPixels(
+        pixels: rgb,
+        width: 32,
+        height: 32,
+        channels: 3,
+        originalWidth: width > 0 ? width : 32,
+        originalHeight: height > 0 ? height : 32,
       );
     } catch (_) {
       return null;

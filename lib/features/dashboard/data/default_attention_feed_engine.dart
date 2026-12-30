@@ -6,6 +6,7 @@ import 'package:storage_keeper/core/database/repositories/recommendations_reposi
 import '../domain/attention_feed_engine.dart';
 import '../domain/recommendation_models.dart';
 import '../domain/recommendation_provider.dart';
+import 'recommendation_deduplicator.dart';
 import 'recommendation_ranker.dart';
 
 /// Pure-Dart, offline implementation of [AttentionFeedEngine].
@@ -21,11 +22,13 @@ class DefaultAttentionFeedEngine implements AttentionFeedEngine {
     required RecommendationsRepository recommendationsRepository,
     required IgnoredItemsRepository ignoredItemsRepository,
     this.ranker = const RecommendationRanker(),
+    RecommendationDeduplicator? deduplicator,
     DateTime Function()? clock,
     this.defaultSnoozeDuration = const Duration(hours: 24),
   })  : _providers = List<RecommendationProvider>.unmodifiable(providers),
         _recommendationsRepo = recommendationsRepository,
         _ignoredRepo = ignoredItemsRepository,
+        deduplicator = deduplicator ?? RecommendationDeduplicator(ranker: ranker),
         _clock = clock ?? _defaultUtcClock;
 
   /// `item_type` used in `ignored_items` for ignored Attention Feed cards.
@@ -38,6 +41,9 @@ class DefaultAttentionFeedEngine implements AttentionFeedEngine {
 
   /// Deterministic ranker used to score and order recommendations.
   final RecommendationRanker ranker;
+
+  /// Deduplicator used to suppress overlapping suggestions (`HOM-05`).
+  final RecommendationDeduplicator deduplicator;
 
   final DateTime Function() _clock;
 
@@ -55,22 +61,21 @@ class DefaultAttentionFeedEngine implements AttentionFeedEngine {
   @override
   Future<List<RecommendationItem>> refresh() async {
     final now = _nowUtc();
-    final collected = <String, RecommendationCandidate>{};
+    final rawCandidates = <RecommendationCandidate>[];
 
     for (final provider in _providers) {
       try {
         final candidates = await provider.getRecommendations();
-        for (final candidate in candidates) {
-          final existing = collected[candidate.key];
-          if (existing == null ||
-              ranker.compareCandidates(candidate, existing) < 0) {
-            collected[candidate.key] = candidate;
-          }
-        }
+        rawCandidates.addAll(candidates);
       } catch (_) {
         // Isolate individual provider failures so the rest of the feed loads.
       }
     }
+
+    final deduplicated = deduplicator.deduplicateCandidates(rawCandidates);
+    final collected = <String, RecommendationCandidate>{
+      for (final candidate in deduplicated) candidate.key: candidate,
+    };
 
     final existingRows = await _recommendationsRepo.getAll();
     final rowsByKey = <String, RecommendationEntry>{};

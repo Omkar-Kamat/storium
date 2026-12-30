@@ -29,8 +29,20 @@ abstract final class AppSpacing {
   /// Standard compact corner radius for badges and small chips (`6.0`).
   static const double badgeRadius = 6;
 
-  /// Fixed width of the desktop navigation sidebar (`224.0`).
+  /// Expanded width of the desktop navigation sidebar (`224.0`).
   static const double sidebarWidth = 224;
+
+  /// Collapsed rail width of the desktop navigation sidebar (`68.0`).
+  static const double sidebarCollapsedWidth = 68;
+
+  /// Interactive hit width of a resizable split-pane divider (`8.0`).
+  static const double dividerHitWidth = 8;
+
+  /// Standard height of the desktop workspace toolbar (`48.0`).
+  static const double toolbarHeight = 48;
+
+  /// Minimum width of a desktop grid tile (`176.0`).
+  static const double gridTileMinWidth = 176;
 
   /// Standard compact height for desktop file/list rows (`48.0`).
   static const double listRowHeight = 48;

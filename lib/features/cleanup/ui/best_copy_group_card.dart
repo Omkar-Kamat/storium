@@ -19,7 +19,10 @@ class BestCopyGroupCard extends StatelessWidget {
     required this.onSetKeepPath,
     required this.onToggleRemoval,
     required this.onShowInFolder,
+    this.isCopyProtected,
     this.onSelectSuggestedExact,
+    this.onCompareSideBySide,
+    this.onProtectCopy,
     super.key,
   });
 
@@ -31,6 +34,10 @@ class BestCopyGroupCard extends StatelessWidget {
 
   /// Returns `true` if [path] is marked to move to Recovery.
   final bool Function(String path) isSelectedForRemoval;
+
+  /// Optional predicate returning `true` if [item] is protected as an
+  /// intentional backup or preferred copy (`DUP-09`).
+  final bool Function(DuplicateItem item)? isCopyProtected;
 
   /// Returns cached thumbnail bytes for [path], or `null` while loading.
   final Uint8List? Function(String path) thumbnailFor;
@@ -47,18 +54,31 @@ class BestCopyGroupCard extends StatelessWidget {
   /// Optional quick-select callback for exact duplicate groups.
   final VoidCallback? onSelectSuggestedExact;
 
+  /// Optional callback to open the side-by-side synchronised zoom comparison.
+  final void Function([String? candidatePath])? onCompareSideBySide;
+
+  /// Optional callback to mark a copy as a protected preferred copy.
+  final void Function(String path)? onProtectCopy;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final isExact = group.kind == DuplicateKind.exact;
 
+    bool checkProtected(DuplicateItem item) =>
+        isCopyProtected?.call(item) ?? item.isProtectedCopy;
+
     var removalBytes = 0;
     var removalCount = 0;
+    var selectableExtraCount = 0;
     for (final item in group.items) {
       if (isSelectedForRemoval(item.path)) {
         removalBytes += item.sizeBytes;
         removalCount++;
+      }
+      if (item.path != keepPath && !checkProtected(item)) {
+        selectableExtraCount++;
       }
     }
 
@@ -66,6 +86,7 @@ class BestCopyGroupCard extends StatelessWidget {
           (item) => item?.path == group.suggestedKeepPath,
           orElse: () => null,
         );
+    final reasons = group.recommendationReasons;
     final explanation = group.keepExplanation.isNotEmpty
         ? group.keepExplanation
         : (suggestedItem?.keepReason ?? '');
@@ -133,9 +154,17 @@ class BestCopyGroupCard extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: AppSpacing.sm),
+              if (onCompareSideBySide != null) ...[
+                OutlinedButton.icon(
+                  onPressed: () => onCompareSideBySide!(),
+                  icon: const Icon(Icons.compare_outlined, size: 16),
+                  label: const Text('Compare side by side'),
+                ),
+                const SizedBox(width: AppSpacing.xs),
+              ],
               if (isExact &&
                   onSelectSuggestedExact != null &&
-                  removalCount < group.items.length - 1) ...[
+                  removalCount < selectableExtraCount) ...[
                 TextButton(
                   onPressed: onSelectSuggestedExact,
                   child: const Text('Select extra copies'),
@@ -159,10 +188,13 @@ class BestCopyGroupCard extends StatelessWidget {
               ),
             ],
           ),
-          if (explanation.isNotEmpty && suggestedItem != null) ...[
+          if ((reasons.isNotEmpty || explanation.isNotEmpty) &&
+              suggestedItem != null) ...[
             const SizedBox(height: AppSpacing.xs),
             Text(
-              'Suggested to keep ${suggestedItem.name}: $explanation',
+              reasons.isNotEmpty
+                  ? 'Suggested to keep ${suggestedItem.name}: ${reasons.join(' • ')}'
+                  : 'Suggested to keep ${suggestedItem.name}: $explanation',
               style: theme.textTheme.bodySmall?.copyWith(
                 color: colorScheme.primary,
                 fontWeight: FontWeight.w500,
@@ -182,6 +214,7 @@ class BestCopyGroupCard extends StatelessWidget {
                     isKeep: group.items[i].path == keepPath,
                     isSuggestedKeep:
                         group.items[i].path == group.suggestedKeepPath,
+                    isProtected: checkProtected(group.items[i]),
                     isMarkedForRemoval:
                         isSelectedForRemoval(group.items[i].path),
                     thumbnail: group.items[i].isImage
@@ -191,6 +224,12 @@ class BestCopyGroupCard extends StatelessWidget {
                     onToggleRemoval: (selected) =>
                         onToggleRemoval(group.items[i].path, selected),
                     onShowInFolder: () => onShowInFolder(group.items[i].path),
+                    onCompare: onCompareSideBySide == null
+                        ? null
+                        : () => onCompareSideBySide!(group.items[i].path),
+                    onProtectCopy: onProtectCopy == null
+                        ? null
+                        : () => onProtectCopy!(group.items[i].path),
                   ),
                   if (i < group.items.length - 1)
                     const SizedBox(width: AppSpacing.md),
@@ -210,22 +249,28 @@ class _BestCopyTile extends StatelessWidget {
     required this.item,
     required this.isKeep,
     required this.isSuggestedKeep,
+    required this.isProtected,
     required this.isMarkedForRemoval,
     required this.thumbnail,
     required this.onSetKeep,
     required this.onToggleRemoval,
     required this.onShowInFolder,
+    this.onCompare,
+    this.onProtectCopy,
   });
 
   final DuplicateGroup group;
   final DuplicateItem item;
   final bool isKeep;
   final bool isSuggestedKeep;
+  final bool isProtected;
   final bool isMarkedForRemoval;
   final Uint8List? thumbnail;
   final VoidCallback onSetKeep;
   final ValueChanged<bool> onToggleRemoval;
   final VoidCallback onShowInFolder;
+  final VoidCallback? onCompare;
+  final VoidCallback? onProtectCopy;
 
   @override
   Widget build(BuildContext context) {
@@ -254,45 +299,37 @@ class _BestCopyTile extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          ClipRRect(
+          InkWell(
             borderRadius: BorderRadius.circular(6),
-            child: Container(
-              height: 120,
-              width: double.infinity,
-              color: colorScheme.surfaceContainerHighest,
-              child: thumbnail != null
-                  ? Image.memory(
-                      thumbnail!,
-                      fit: BoxFit.contain,
-                      errorBuilder: (_, _, _) => Icon(
-                        Icons.broken_image_outlined,
+            onTap: onCompare,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(6),
+              child: Container(
+                height: 120,
+                width: double.infinity,
+                color: colorScheme.surfaceContainerHighest,
+                child: thumbnail != null
+                    ? Image.memory(
+                        thumbnail!,
+                        fit: BoxFit.contain,
+                        errorBuilder: (_, _, _) => Icon(
+                          Icons.broken_image_outlined,
+                          color: colorScheme.onSurfaceVariant,
+                        ),
+                      )
+                    : Icon(
+                        item.isImage
+                            ? Icons.image_outlined
+                            : Icons.insert_drive_file_outlined,
+                        size: 36,
                         color: colorScheme.onSurfaceVariant,
                       ),
-                    )
-                  : Icon(
-                      item.isImage
-                          ? Icons.image_outlined
-                          : Icons.insert_drive_file_outlined,
-                      size: 36,
-                      color: colorScheme.onSurfaceVariant,
-                    ),
+              ),
             ),
           ),
           const SizedBox(height: AppSpacing.sm),
           Row(
             children: [
-              if (isSuggestedKeep)
-                _SmallBadge(
-                  label: 'Suggested',
-                  background: colorScheme.primary.withValues(alpha: 0.14),
-                  foreground: colorScheme.primary,
-                ),
-              if (item.isEditedHint)
-                _SmallBadge(
-                  label: 'Edited',
-                  background: colorScheme.tertiaryContainer,
-                  foreground: colorScheme.onTertiaryContainer,
-                ),
               Expanded(
                 child: Text(
                   item.name,
@@ -309,11 +346,52 @@ class _BestCopyTile extends StatelessWidget {
               ),
             ],
           ),
+          if (isSuggestedKeep ||
+              item.isEditedHint ||
+              item.isPreferredLocation ||
+              isProtected) ...[
+            const SizedBox(height: 4),
+            Wrap(
+              spacing: 4,
+              runSpacing: 4,
+              children: [
+                if (isSuggestedKeep)
+                  _SmallBadge(
+                    label: 'Suggested',
+                    background: colorScheme.primary.withValues(alpha: 0.14),
+                    foreground: colorScheme.primary,
+                  ),
+                if (item.isEditedHint)
+                  _SmallBadge(
+                    label: 'Edited',
+                    background: colorScheme.tertiaryContainer,
+                    foreground: colorScheme.onTertiaryContainer,
+                  ),
+                if (item.isPreferredLocation)
+                  _SmallBadge(
+                    label: 'Preferred',
+                    background: colorScheme.secondaryContainer,
+                    foreground: colorScheme.onSecondaryContainer,
+                  ),
+                if (isProtected)
+                  _SmallBadge(
+                    label: 'Protected backup',
+                    background: colorScheme.primaryContainer,
+                    foreground: colorScheme.onPrimaryContainer,
+                  ),
+              ],
+            ),
+          ],
           const SizedBox(height: 4),
           _MetaRow(
             label: 'Resolution',
             value: item.resolutionLabel ?? (item.isImage ? 'Unknown' : '—'),
           ),
+          if (item.qualityLabel.isNotEmpty)
+            _MetaRow(
+              label: 'Quality',
+              value: item.qualityLabel,
+            ),
           _MetaRow(
             label: 'Size',
             value: ByteFormatter.format(item.sizeBytes),
@@ -331,7 +409,19 @@ class _BestCopyTile extends StatelessWidget {
               label: 'Match',
               value: '${item.similarityToAnchor}%',
             ),
-          if (item.keepReason.isNotEmpty) ...[
+          if (isProtected) ...[
+            const SizedBox(height: 4),
+            Text(
+              item.protectionReason.isNotEmpty
+                  ? item.protectionReason
+                  : 'Protected as preferred copy',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: colorScheme.primary,
+              ),
+            ),
+          ] else if (item.keepReason.isNotEmpty) ...[
             const SizedBox(height: 4),
             Text(
               item.keepReason,
@@ -357,13 +447,26 @@ class _BestCopyTile extends StatelessWidget {
                         child: const Text('Keep this'),
                       ),
               ),
+              if (!isProtected && onProtectCopy != null) ...[
+                const SizedBox(width: AppSpacing.xs),
+                IconButton(
+                  tooltip: 'Protect as preferred copy',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: onProtectCopy,
+                  icon: const Icon(Icons.shield_outlined, size: 18),
+                ),
+              ],
               if (!isKeep) ...[
                 const SizedBox(width: AppSpacing.xs),
                 Tooltip(
-                  message: 'Move to Recovery',
+                  message: isProtected
+                      ? 'Protected backup or preferred copy cannot be moved'
+                      : 'Move to Recovery',
                   child: Checkbox(
-                    value: isMarkedForRemoval,
-                    onChanged: (checked) => onToggleRemoval(checked ?? false),
+                    value: !isProtected && isMarkedForRemoval,
+                    onChanged: isProtected
+                        ? null
+                        : (checked) => onToggleRemoval(checked ?? false),
                   ),
                 ),
               ],

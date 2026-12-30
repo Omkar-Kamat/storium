@@ -1,7 +1,7 @@
 /// SQLite schema definitions and table/column constants for Storium.
 abstract final class AppDatabaseSchema {
   /// Current SQLite schema version stored in `PRAGMA user_version`.
-  static const int currentVersion = 3;
+  static const int currentVersion = 8;
 
   /// Name of the action log table.
   static const String actionLogTable = 'action_log';
@@ -47,6 +47,40 @@ abstract final class AppDatabaseSchema {
 
   /// Name of the V2 Auto Care settings table.
   static const String autoCareSettingsTable = 'auto_care_settings';
+
+  /// Name of the V3 unified index volumes table.
+  static const String indexVolumesTable = 'index_volumes';
+
+  /// Name of the V3 unified index scan sessions and generations table.
+  static const String indexScanSessionsTable = 'index_scan_sessions';
+
+  /// Name of the V3 unified index files and directories table.
+  static const String indexEntriesTable = 'index_entries';
+
+  /// Name of the V3 FTS5 full-text search virtual table for filenames and paths (IDX-08).
+  static const String indexEntriesFtsTable = 'index_entries_fts';
+
+  /// Name of the V3 unified index directory aggregates table.
+  static const String indexDirectoryAggregatesTable =
+      'index_directory_aggregates';
+
+  /// Name of the V3 unified index entry fingerprints/analysis table.
+  static const String indexEntryAnalysisTable = 'index_entry_analysis';
+
+  /// Name of the V3 durable operation pipeline journal table.
+  static const String operationJournalsTable = 'operation_journals';
+
+  /// Name of the V3 durable operation pipeline step journal table.
+  static const String operationJournalStepsTable = 'operation_journal_steps';
+
+  /// Name of the V3 compact historical storage snapshots table.
+  static const String storageSnapshotsTable = 'storage_snapshots';
+
+  /// Name of the V3 compact snapshot file-level detail table.
+  static const String storageSnapshotFilesTable = 'storage_snapshot_files';
+
+  /// Name of the V3 persistent external-drive profiles table (DRV-01, DRV-02).
+  static const String driveProfilesTable = 'drive_profiles';
 
   /// DDL statements executed when initializing schema version 1.
   static const List<String> createV1Statements = <String>[
@@ -255,5 +289,299 @@ abstract final class AppDatabaseSchema {
       updated_at INTEGER NOT NULL
     )
     ''',
+  ];
+
+  /// DDL statements executed when migrating to schema version 4 (V3 shared index).
+  static const List<String> createV4Statements = <String>[
+    '''
+    CREATE TABLE $indexVolumesTable (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      volume_key TEXT NOT NULL UNIQUE,
+      device_id INTEGER,
+      mount_path TEXT NOT NULL,
+      label TEXT NOT NULL DEFAULT '',
+      filesystem_type TEXT NOT NULL DEFAULT '',
+      is_removable INTEGER NOT NULL DEFAULT 0,
+      is_online INTEGER NOT NULL DEFAULT 1,
+      total_bytes INTEGER,
+      available_bytes INTEGER,
+      supports_hard_links INTEGER NOT NULL DEFAULT 1,
+      supports_allocated_size INTEGER NOT NULL DEFAULT 1,
+      last_seen_at INTEGER NOT NULL,
+      last_scanned_at INTEGER,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    )
+    ''',
+    'CREATE INDEX idx_index_volumes_online ON $indexVolumesTable (is_online, mount_path)',
+    'CREATE INDEX idx_index_volumes_mount_path ON $indexVolumesTable (mount_path)',
+    '''
+    CREATE TABLE $indexScanSessionsTable (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      volume_id INTEGER NOT NULL REFERENCES $indexVolumesTable(id) ON DELETE CASCADE,
+      root_path TEXT NOT NULL,
+      generation INTEGER NOT NULL,
+      scan_kind TEXT NOT NULL DEFAULT 'full',
+      status TEXT NOT NULL DEFAULT 'running',
+      started_at INTEGER NOT NULL,
+      completed_at INTEGER,
+      last_checkpoint_at INTEGER,
+      checkpoint_cursor TEXT,
+      files_discovered INTEGER NOT NULL DEFAULT 0,
+      dirs_discovered INTEGER NOT NULL DEFAULT 0,
+      logical_bytes INTEGER NOT NULL DEFAULT 0,
+      allocated_bytes INTEGER NOT NULL DEFAULT 0,
+      error_count INTEGER NOT NULL DEFAULT 0,
+      skipped_count INTEGER NOT NULL DEFAULT 0,
+      is_stale INTEGER NOT NULL DEFAULT 0,
+      error_message TEXT
+    )
+    ''',
+    'CREATE INDEX idx_index_scan_sessions_volume_gen ON $indexScanSessionsTable (volume_id, generation DESC)',
+    'CREATE INDEX idx_index_scan_sessions_status ON $indexScanSessionsTable (status, started_at DESC)',
+    'CREATE INDEX idx_index_scan_sessions_root ON $indexScanSessionsTable (root_path, generation DESC)',
+    '''
+    CREATE TABLE $indexEntriesTable (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      volume_id INTEGER NOT NULL REFERENCES $indexVolumesTable(id) ON DELETE CASCADE,
+      parent_id INTEGER REFERENCES $indexEntriesTable(id) ON DELETE CASCADE,
+      path TEXT NOT NULL UNIQUE,
+      name TEXT NOT NULL,
+      entry_kind TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'other',
+      device_id INTEGER,
+      inode INTEGER,
+      link_count INTEGER NOT NULL DEFAULT 1,
+      is_hard_linked INTEGER NOT NULL DEFAULT 0,
+      logical_size_bytes INTEGER NOT NULL DEFAULT 0,
+      allocated_size_bytes INTEGER NOT NULL DEFAULT 0,
+      modified_at INTEGER NOT NULL,
+      accessed_at INTEGER,
+      changed_at INTEGER,
+      created_at_fs INTEGER,
+      permissions INTEGER,
+      is_hidden INTEGER NOT NULL DEFAULT 0,
+      scan_generation INTEGER NOT NULL DEFAULT 0,
+      last_seen_session_id INTEGER REFERENCES $indexScanSessionsTable(id) ON DELETE SET NULL,
+      freshness_state TEXT NOT NULL DEFAULT 'fresh',
+      indexed_at INTEGER NOT NULL
+    )
+    ''',
+    'CREATE INDEX idx_index_entries_parent_name ON $indexEntriesTable (parent_id, name ASC, id ASC)',
+    'CREATE INDEX idx_index_entries_parent_size ON $indexEntriesTable (parent_id, logical_size_bytes DESC, id ASC)',
+    'CREATE INDEX idx_index_entries_parent_alloc ON $indexEntriesTable (parent_id, allocated_size_bytes DESC, id ASC)',
+    'CREATE INDEX idx_index_entries_parent_mtime ON $indexEntriesTable (parent_id, modified_at DESC, id ASC)',
+    'CREATE INDEX idx_index_entries_volume_inode ON $indexEntriesTable (volume_id, device_id, inode)',
+    'CREATE INDEX idx_index_entries_category_size ON $indexEntriesTable (category, logical_size_bytes DESC, id ASC)',
+    'CREATE INDEX idx_index_entries_volume_gen ON $indexEntriesTable (volume_id, scan_generation)',
+    'CREATE INDEX idx_index_entries_name ON $indexEntriesTable (name COLLATE NOCASE)',
+    '''
+    CREATE TABLE $indexDirectoryAggregatesTable (
+      directory_id INTEGER PRIMARY KEY REFERENCES $indexEntriesTable(id) ON DELETE CASCADE,
+      volume_id INTEGER NOT NULL REFERENCES $indexVolumesTable(id) ON DELETE CASCADE,
+      direct_file_count INTEGER NOT NULL DEFAULT 0,
+      direct_dir_count INTEGER NOT NULL DEFAULT 0,
+      recursive_file_count INTEGER NOT NULL DEFAULT 0,
+      recursive_dir_count INTEGER NOT NULL DEFAULT 0,
+      logical_size_bytes INTEGER NOT NULL DEFAULT 0,
+      allocated_size_bytes INTEGER NOT NULL DEFAULT 0,
+      unique_inode_count INTEGER NOT NULL DEFAULT 0,
+      category_breakdown_json TEXT NOT NULL DEFAULT '{}',
+      scan_generation INTEGER NOT NULL DEFAULT 0,
+      computed_at INTEGER NOT NULL
+    )
+    ''',
+    'CREATE INDEX idx_index_dir_agg_volume_size ON $indexDirectoryAggregatesTable (volume_id, logical_size_bytes DESC)',
+    '''
+    CREATE TABLE $indexEntryAnalysisTable (
+      entry_id INTEGER PRIMARY KEY REFERENCES $indexEntriesTable(id) ON DELETE CASCADE,
+      partial_hash TEXT,
+      sha256 TEXT,
+      perceptual_hash TEXT,
+      media_width INTEGER,
+      media_height INTEGER,
+      media_duration_ms INTEGER,
+      validated_mtime INTEGER NOT NULL,
+      validated_size_bytes INTEGER NOT NULL,
+      validated_inode INTEGER,
+      analyzed_at INTEGER NOT NULL
+    )
+    ''',
+    'CREATE INDEX idx_index_analysis_sha256 ON $indexEntryAnalysisTable (sha256)',
+    'CREATE INDEX idx_index_analysis_partial_hash ON $indexEntryAnalysisTable (partial_hash)',
+    'CREATE INDEX idx_index_analysis_phash ON $indexEntryAnalysisTable (perceptual_hash)',
+  ];
+
+  /// DDL statements executed when upgrading to schema version 5.
+  static const List<String> createV5Statements = <String>[
+    '''
+    CREATE TABLE $operationJournalsTable (
+      id TEXT PRIMARY KEY,
+      plan_version INTEGER NOT NULL DEFAULT 1,
+      kind TEXT NOT NULL,
+      entry_point TEXT NOT NULL,
+      status TEXT NOT NULL,
+      supports_undo INTEGER NOT NULL DEFAULT 1,
+      undo_limitation_reason TEXT,
+      approval_granted INTEGER NOT NULL DEFAULT 0,
+      approval_summary TEXT,
+      total_steps INTEGER NOT NULL DEFAULT 0,
+      completed_steps INTEGER NOT NULL DEFAULT 0,
+      failed_steps INTEGER NOT NULL DEFAULT 0,
+      skipped_steps INTEGER NOT NULL DEFAULT 0,
+      potential_savings_bytes INTEGER NOT NULL DEFAULT 0,
+      held_in_recovery_bytes INTEGER NOT NULL DEFAULT 0,
+      actually_reclaimed_bytes INTEGER NOT NULL DEFAULT 0,
+      error_message TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      completed_at INTEGER
+    )
+    ''',
+    'CREATE INDEX idx_op_journals_status ON $operationJournalsTable (status, updated_at DESC)',
+    'CREATE INDEX idx_op_journals_created ON $operationJournalsTable (created_at DESC)',
+    '''
+    CREATE TABLE $operationJournalStepsTable (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      operation_id TEXT NOT NULL REFERENCES $operationJournalsTable(id) ON DELETE CASCADE,
+      step_index INTEGER NOT NULL,
+      step_kind TEXT NOT NULL,
+      source_path TEXT NOT NULL,
+      destination_path TEXT,
+      staging_path TEXT,
+      actual_destination_path TEXT,
+      expected_size_bytes INTEGER,
+      expected_modified_ms INTEGER,
+      expected_device_id INTEGER,
+      expected_inode INTEGER,
+      expected_changed_ms INTEGER,
+      verified_sha256 TEXT,
+      bytes_processed INTEGER NOT NULL DEFAULT 0,
+      is_cross_device INTEGER NOT NULL DEFAULT 0,
+      is_reversible INTEGER NOT NULL DEFAULT 1,
+      status TEXT NOT NULL,
+      action_log_id INTEGER REFERENCES $actionLogTable(id) ON DELETE SET NULL,
+      trash_index_id INTEGER REFERENCES $trashIndexTable(id) ON DELETE SET NULL,
+      failure_code TEXT,
+      error_message TEXT,
+      updated_at INTEGER NOT NULL,
+      UNIQUE(operation_id, step_index)
+    )
+    ''',
+    'CREATE INDEX idx_op_steps_operation ON $operationJournalStepsTable (operation_id, step_index ASC)',
+    'CREATE INDEX idx_op_steps_status ON $operationJournalStepsTable (operation_id, status)',
+  ];
+
+  /// DDL statements executed when upgrading to schema version 6 (SNP-01..06).
+  static const List<String> createV6Statements = <String>[
+    '''
+    CREATE TABLE $storageSnapshotsTable (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      snapshot_key TEXT NOT NULL UNIQUE,
+      volume_key TEXT NOT NULL,
+      volume_label TEXT NOT NULL DEFAULT '',
+      root_path TEXT NOT NULL,
+      snapshot_date TEXT NOT NULL,
+      captured_at INTEGER NOT NULL,
+      total_bytes INTEGER NOT NULL DEFAULT 0,
+      allocated_bytes INTEGER NOT NULL DEFAULT 0,
+      file_count INTEGER NOT NULL DEFAULT 0,
+      dir_count INTEGER NOT NULL DEFAULT 0,
+      skipped_count INTEGER NOT NULL DEFAULT 0,
+      is_stale INTEGER NOT NULL DEFAULT 0,
+      detail_level TEXT NOT NULL DEFAULT 'detailed',
+      category_breakdown_json TEXT NOT NULL DEFAULT '{}',
+      folder_breakdown_json TEXT NOT NULL DEFAULT '[]'
+    )
+    ''',
+    'CREATE INDEX idx_storage_snapshots_volume_time ON $storageSnapshotsTable (volume_key, captured_at DESC)',
+    'CREATE INDEX idx_storage_snapshots_date ON $storageSnapshotsTable (snapshot_date DESC, captured_at DESC)',
+    'CREATE INDEX idx_storage_snapshots_detail ON $storageSnapshotsTable (detail_level, captured_at)',
+    '''
+    CREATE TABLE $storageSnapshotFilesTable (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      snapshot_id INTEGER NOT NULL REFERENCES $storageSnapshotsTable(id) ON DELETE CASCADE,
+      path TEXT NOT NULL,
+      name TEXT NOT NULL,
+      parent_path TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'other',
+      size_bytes INTEGER NOT NULL DEFAULT 0,
+      modified_at INTEGER NOT NULL DEFAULT 0,
+      UNIQUE(snapshot_id, path)
+    )
+    ''',
+    'CREATE INDEX idx_storage_snapshot_files_snap_size ON $storageSnapshotFilesTable (snapshot_id, size_bytes DESC)',
+    'CREATE INDEX idx_storage_snapshot_files_snap_path ON $storageSnapshotFilesTable (snapshot_id, path)',
+  ];
+
+  /// DDL statements executed when upgrading to schema version 7 (IDX-08).
+  ///
+  /// Indexes filenames, paths, and semantic categories only — never document
+  /// text contents or embeddings.
+  static const List<String> createV7Statements = <String>[
+    '''
+    CREATE VIRTUAL TABLE $indexEntriesFtsTable USING fts5(
+      name,
+      path,
+      category,
+      content='$indexEntriesTable',
+      content_rowid='id',
+      tokenize='unicode61 remove_diacritics 2'
+    )
+    ''',
+    '''
+    CREATE TRIGGER trg_index_entries_ai AFTER INSERT ON $indexEntriesTable BEGIN
+      INSERT INTO $indexEntriesFtsTable(rowid, name, path, category)
+      VALUES (new.id, new.name, new.path, new.category);
+    END
+    ''',
+    '''
+    CREATE TRIGGER trg_index_entries_ad AFTER DELETE ON $indexEntriesTable BEGIN
+      INSERT INTO $indexEntriesFtsTable($indexEntriesFtsTable, rowid, name, path, category)
+      VALUES ('delete', old.id, old.name, old.path, old.category);
+    END
+    ''',
+    '''
+    CREATE TRIGGER trg_index_entries_au AFTER UPDATE ON $indexEntriesTable BEGIN
+      INSERT INTO $indexEntriesFtsTable($indexEntriesFtsTable, rowid, name, path, category)
+      VALUES ('delete', old.id, old.name, old.path, old.category);
+      INSERT INTO $indexEntriesFtsTable(rowid, name, path, category)
+      VALUES (new.id, new.name, new.path, new.category);
+    END
+    ''',
+    '''
+    INSERT INTO $indexEntriesFtsTable(rowid, name, path, category)
+    SELECT id, name, path, category FROM $indexEntriesTable
+    ''',
+  ];
+
+  /// DDL statements executed when upgrading to schema version 8 (DRV-01, DRV-02).
+  static const List<String> createV8Statements = <String>[
+    '''
+    CREATE TABLE $driveProfilesTable (
+      volume_key TEXT PRIMARY KEY,
+      volume_id INTEGER REFERENCES $indexVolumesTable(id) ON DELETE CASCADE,
+      fs_uuid TEXT,
+      part_uuid TEXT,
+      hardware_serial TEXT,
+      wwn TEXT,
+      model TEXT,
+      vendor TEXT,
+      display_name TEXT NOT NULL DEFAULT '',
+      filesystem_type TEXT NOT NULL DEFAULT '',
+      total_bytes INTEGER NOT NULL DEFAULT 0,
+      auto_scan_on_connect INTEGER NOT NULL DEFAULT 1,
+      include_hidden INTEGER NOT NULL DEFAULT 0,
+      max_depth INTEGER,
+      excluded_paths_json TEXT NOT NULL DEFAULT '[]',
+      resource_profile TEXT NOT NULL DEFAULT 'balanced',
+      last_mount_path TEXT,
+      last_reconciled_at INTEGER,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    )
+    ''',
+    'CREATE INDEX idx_drive_profiles_volume_id ON $driveProfilesTable (volume_id)',
+    'CREATE INDEX idx_drive_profiles_fs_uuid ON $driveProfilesTable (fs_uuid)',
   ];
 }

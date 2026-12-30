@@ -11,6 +11,7 @@ class AppContextMenuItem {
     this.shortcutHint,
     this.isDestructive = false,
     this.enabled = true,
+    this.isDividerBefore = false,
   });
 
   /// Plain-language action label.
@@ -30,6 +31,9 @@ class AppContextMenuItem {
 
   /// Whether the item can be clicked.
   final bool enabled;
+
+  /// Whether to render a divider immediately before this item.
+  final bool isDividerBefore;
 }
 
 /// Shows a native-style desktop context menu at [globalPosition].
@@ -60,7 +64,8 @@ Future<void> showAppContextMenu({
     position: position,
     elevation: 3,
     items: <PopupMenuEntry<int>>[
-      for (var i = 0; i < items.length; i++)
+      for (var i = 0; i < items.length; i++) ...[
+        if (items[i].isDividerBefore && i > 0) const PopupMenuDivider(),
         PopupMenuItem<int>(
           value: i,
           enabled: items[i].enabled,
@@ -106,6 +111,7 @@ Future<void> showAppContextMenu({
             ],
           ),
         ),
+      ],
     ],
   );
 

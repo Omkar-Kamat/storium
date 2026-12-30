@@ -11,6 +11,22 @@ abstract interface class SmartCleanupService {
     int oldFileThresholdDays = 90,
   });
 
+  /// Builds one deduplicated cleanup plan from [items] (`CLN-07`, `CLN-08`).
+  ///
+  /// Collapses duplicate paths and child paths covered by a selected parent
+  /// directory, excludes protected items, and separates Recovery moves from
+  /// native package artifacts.
+  SmartCleanupPlan buildCleanupPlan(List<SmartCleanupItem> items);
+
+  /// Executes an approved [plan] through the shared operation pipeline and
+  /// unified administrator session (`CLN-08`, `CLN-09`, `CLN-10`).
+  ///
+  /// Throws [ArgumentError] if [userApproved] is `false`.
+  Future<SmartCleanupExecutionResult> executeCleanupPlan(
+    SmartCleanupPlan plan, {
+    required bool userApproved,
+  });
+
   /// Moves approved [items] to Recovery (`SafeTrashService`).
   ///
   /// Protected items are always skipped and never moved.

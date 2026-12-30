@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:storage_keeper/core/operations/operation_models.dart';
 import 'package:storage_keeper/core/services/safe_trash_models.dart';
 import 'package:storage_keeper/features/developer/domain/developer_cache_models.dart';
 import 'package:storage_keeper/features/developer/domain/developer_cache_service.dart';
@@ -43,6 +44,12 @@ class _FakeRepoService implements DeveloperRepoService {
 
   @override
   Future<void> saveScanFolders(List<String> folders) async {}
+
+  @override
+  Future<DeveloperScanResult> discoverProjectsFromIndex({
+    List<String> folders = const <String>[],
+  }) =>
+      scanRepositories(folders);
 
   @override
   Future<DeveloperScanResult> scanRepositories(
@@ -217,6 +224,34 @@ class _FakeCacheService implements DeveloperCacheService {
   }
 
   @override
+  Future<HibernationPlan> prepareHibernationPlan(
+    List<HibernationProjectSummary> projects, {
+    bool confirmedUncommitted = false,
+  }) async {
+    return HibernationPlan(
+      projects: projects,
+      includedArtifacts: projects.expand((p) => p.artifacts).toList(),
+      blockedProjects: const <HibernationProjectSummary>[],
+      protectedCategories: const <String>[],
+      totalRecoverableBytes: projects.fold<int>(
+        0,
+        (s, p) => s + p.recoverableBytes,
+      ),
+      retentionDays: 7,
+    );
+  }
+
+  @override
+  Future<DeveloperCleanResult> executeHibernationPlan(
+    HibernationPlan plan, {
+    bool confirmedUncommitted = false,
+  }) =>
+      hibernateProjects(
+        plan.projects,
+        confirmedUncommitted: confirmedUncommitted,
+      );
+
+  @override
   Future<DeveloperCleanResult> hibernateProjects(
     List<HibernationProjectSummary> projects, {
     bool confirmedUncommitted = false,
@@ -236,6 +271,48 @@ class _FakeCacheService implements DeveloperCacheService {
 
   @override
   Future<void> dismissHibernatedProject(String repoPath) async {}
+
+  @override
+  Future<WakeProjectPlan> buildWakeProjectPlan(
+    HibernatedProjectRecord manifest,
+  ) async {
+    return WakeProjectPlan(
+      manifest: manifest,
+      steps: manifest.effectiveSteps,
+      supportedCommands: manifest.restorationCommands
+          .where((c) => c.isSupported)
+          .toList(growable: false),
+      manualSteps: const <RestorationCommand>[],
+      canUndoFromRecovery: false,
+    );
+  }
+
+  @override
+  Future<WakeProjectResult> executeWakeProject(
+    WakeProjectPlan plan, {
+    required bool approved,
+    Set<String>? selectedCommandIds,
+  }) async {
+    return WakeProjectResult(
+      manifest: plan.manifest,
+      commandResults: const <RestorationRunResult>[],
+      updatedState: ProjectHibernationState.active,
+    );
+  }
+
+  @override
+  Future<OperationUndoResult> undoHibernation(
+    HibernatedProjectRecord manifest,
+  ) async {
+    return const OperationUndoResult(
+      operationId: 'fake',
+      supported: true,
+      revertedCount: 0,
+      skippedCount: 0,
+      failedCount: 0,
+      indexUpdated: false,
+    );
+  }
 
   @override
   Future<RestorationRunResult> runRestorationCommand(

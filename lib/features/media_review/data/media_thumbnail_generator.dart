@@ -14,7 +14,7 @@ class MediaThumbnailGenerator {
   final String ffmpegExecutable;
   final String? _cacheRootOverride;
 
-  /// Resolves the root cache directory (`$XDG_CACHE_HOME/storage_keeper`).
+  /// Resolves the root cache directory (`$XDG_CACHE_HOME/storium`).
   Directory resolveCacheRoot() {
     final override = _cacheRootOverride;
     if (override != null && override.isNotEmpty) {
@@ -23,13 +23,13 @@ class MediaThumbnailGenerator {
     final env = Platform.environment;
     final xdgCache = env['XDG_CACHE_HOME']?.trim();
     if (xdgCache != null && xdgCache.isNotEmpty) {
-      return Directory('$xdgCache/storage_keeper');
+      return Directory('$xdgCache/storium');
     }
     final home = env['HOME']?.trim();
     if (home != null && home.isNotEmpty) {
-      return Directory('$home/.cache/storage_keeper');
+      return Directory('$home/.cache/storium');
     }
-    return Directory('${Directory.current.path}/.storage_keeper_cache');
+    return Directory('${Directory.current.path}/.storium_cache');
   }
 
   /// Computes a deterministic 64-bit FNV-1a cache key for [item].

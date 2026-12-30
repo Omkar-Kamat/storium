@@ -346,6 +346,7 @@ class HeadlessCliOptions {
     this.taskKind,
     this.isAutoCareTask = false,
     this.dryRun = false,
+    this.readOnly = false,
     this.showHelp = false,
     this.listTasks = false,
     this.errorMessage,
@@ -362,6 +363,9 @@ class HeadlessCliOptions {
 
   /// Whether `--dry-run` was passed.
   final bool dryRun;
+
+  /// Whether `--read-only` was passed (SAF-14, SAF-15).
+  final bool readOnly;
 
   /// Whether `--help` or `-h` was passed.
   final bool showHelp;

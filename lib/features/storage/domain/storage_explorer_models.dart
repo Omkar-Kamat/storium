@@ -147,6 +147,150 @@ class ExplorerBreadcrumb {
   final String path;
 }
 
+/// Size filter presets for the Storage Explorer and treemap (EXP-05).
+enum ExplorerSizeFilter {
+  /// No size restriction.
+  any('Any size'),
+
+  /// Files/folders under 1 MiB.
+  under1Mb('< 1 MB'),
+
+  /// Files/folders at least 10 MiB.
+  over10Mb('>= 10 MB'),
+
+  /// Files/folders at least 100 MiB.
+  over100Mb('>= 100 MB'),
+
+  /// Files/folders at least 1 GiB.
+  over1Gb('>= 1 GB');
+
+  const ExplorerSizeFilter(this.label);
+
+  /// Human-readable filter label.
+  final String label;
+
+  /// Minimum logical size in bytes, or `null` if unbounded below.
+  int? get minBytes => switch (this) {
+    ExplorerSizeFilter.any => null,
+    ExplorerSizeFilter.under1Mb => null,
+    ExplorerSizeFilter.over10Mb => 10 * 1024 * 1024,
+    ExplorerSizeFilter.over100Mb => 100 * 1024 * 1024,
+    ExplorerSizeFilter.over1Gb => 1024 * 1024 * 1024,
+  };
+
+  /// Maximum logical size in bytes, or `null` if unbounded above.
+  int? get maxBytes => switch (this) {
+    ExplorerSizeFilter.under1Mb => 1024 * 1024 - 1,
+    _ => null,
+  };
+
+  /// Returns whether [sizeBytes] satisfies this filter.
+  bool matches(int sizeBytes) {
+    final min = minBytes;
+    if (min != null && sizeBytes < min) {
+      return false;
+    }
+    final max = maxBytes;
+    if (max != null && sizeBytes > max) {
+      return false;
+    }
+    return true;
+  }
+}
+
+/// Age filter presets for the Storage Explorer and treemap (EXP-05).
+enum ExplorerAgeFilter {
+  /// No age restriction.
+  any('Any age'),
+
+  /// Modified within the last 7 days.
+  last7Days('Last 7 days'),
+
+  /// Modified within the last 30 days.
+  last30Days('Last 30 days'),
+
+  /// Not modified for at least 90 days.
+  olderThan90Days('90+ days old'),
+
+  /// Not modified for at least 365 days.
+  olderThan1Year('1+ year old');
+
+  const ExplorerAgeFilter(this.label);
+
+  /// Human-readable filter label.
+  final String label;
+
+  /// Minimum modification epoch ms (inclusive), or `null`.
+  int? minModifiedAtMs(DateTime now) => switch (this) {
+    ExplorerAgeFilter.last7Days =>
+      now.subtract(const Duration(days: 7)).millisecondsSinceEpoch,
+    ExplorerAgeFilter.last30Days =>
+      now.subtract(const Duration(days: 30)).millisecondsSinceEpoch,
+    _ => null,
+  };
+
+  /// Maximum modification epoch ms (inclusive), or `null`.
+  int? maxModifiedAtMs(DateTime now) => switch (this) {
+    ExplorerAgeFilter.olderThan90Days =>
+      now.subtract(const Duration(days: 90)).millisecondsSinceEpoch,
+    ExplorerAgeFilter.olderThan1Year =>
+      now.subtract(const Duration(days: 365)).millisecondsSinceEpoch,
+    _ => null,
+  };
+
+  /// Returns whether [modifiedAt] satisfies this filter relative to [now].
+  bool matches(DateTime modifiedAt, {DateTime? now}) {
+    final ref = now ?? DateTime.now().toUtc();
+    final ms = modifiedAt.toUtc().millisecondsSinceEpoch;
+    final minMs = minModifiedAtMs(ref);
+    if (minMs != null && ms < minMs) {
+      return false;
+    }
+    final maxMs = maxModifiedAtMs(ref);
+    if (maxMs != null && ms > maxMs) {
+      return false;
+    }
+    return true;
+  }
+}
+
+/// Honest accounting separating indexed, inaccessible, and unaccounted storage
+/// on the active volume (EXP-07).
+class StorageSpaceBreakdown {
+  /// Creates a [StorageSpaceBreakdown].
+  const StorageSpaceBreakdown({
+    this.volumeTotalBytes = 0,
+    this.volumeUsedBytes = 0,
+    this.volumeFreeBytes = 0,
+    this.indexedBytes = 0,
+    this.volumeIndexedBytes = 0,
+    this.inaccessibleCount = 0,
+    this.unaccountedBytes = 0,
+  });
+
+  /// Total capacity of the mounted volume.
+  final int volumeTotalBytes;
+
+  /// OS-reported used bytes on the mounted volume.
+  final int volumeUsedBytes;
+
+  /// OS-reported free bytes on the mounted volume.
+  final int volumeFreeBytes;
+
+  /// Total indexed bytes in the current folder/filter scope.
+  final int indexedBytes;
+
+  /// Total indexed bytes under the volume/scan root.
+  final int volumeIndexedBytes;
+
+  /// Number of inaccessible or skipped locations during the latest scan.
+  final int inaccessibleCount;
+
+  /// Used bytes on the volume not accounted for by the indexed root
+  /// (e.g., OS/system directories, other users, filesystem overhead).
+  final int unaccountedBytes;
+}
+
 /// Complete view state returned by [StorageExplorerService] for a folder or search.
 class ExplorerViewSnapshot {
   /// Creates an [ExplorerViewSnapshot].
@@ -160,6 +304,7 @@ class ExplorerViewSnapshot {
     required this.totalScannedBytes,
     required this.totalFileCount,
     this.isSearchActive = false,
+    this.spaceBreakdown = const StorageSpaceBreakdown(),
   });
 
   /// Root directory of the drive/scan overview.
@@ -188,6 +333,9 @@ class ExplorerViewSnapshot {
 
   /// Whether [entries] are the result of a global/subtree search.
   final bool isSearchActive;
+
+  /// Breakdown of indexed, inaccessible, unaccounted, and free storage.
+  final StorageSpaceBreakdown spaceBreakdown;
 }
 
 /// Loaded preview payload for an [ExplorerEntry].

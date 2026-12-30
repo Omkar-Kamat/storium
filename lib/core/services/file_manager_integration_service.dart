@@ -1,5 +1,18 @@
 import 'dart:io';
 
+import '../database/models/action_log_entry.dart';
+import '../database/models/trash_index_entry.dart';
+import '../database/repositories/action_log_repository.dart';
+import '../database/repositories/operation_journal_repository.dart';
+import '../database/repositories/trash_index_repository.dart';
+import '../operations/operation_file_system.dart';
+import '../operations/operation_models.dart';
+import '../operations/operation_pipeline.dart';
+import '../operations/operation_scheduler.dart';
+import '../safety/safety_models.dart';
+import '../safety/safety_policy.dart';
+import 'settings_service.dart';
+
 /// Status of Storage Keeper's Ubuntu file manager (Nautilus) integration.
 class FileManagerIntegrationStatus {
   /// Creates a [FileManagerIntegrationStatus].
@@ -47,8 +60,20 @@ class LocalFileManagerIntegrationService
     this.dataHomeOverride,
     this.executablePathOverride,
     Future<bool> Function()? checkNautilusInstalled,
+    this.operationPipeline,
+    this.operationScheduler,
+    this.safetyPolicy,
   }) : _checkNautilusInstalled =
-            checkNautilusInstalled ?? _defaultCheckNautilusInstalled;
+           checkNautilusInstalled ?? _defaultCheckNautilusInstalled;
+
+  /// Optional shared [OperationPipeline] for file removal.
+  final OperationPipeline? operationPipeline;
+
+  /// Optional shared [OperationScheduler].
+  final OperationScheduler? operationScheduler;
+
+  /// Optional central [SafetyPolicy].
+  final SafetyPolicy? safetyPolicy;
 
   /// Optional override for `$XDG_DATA_HOME` (primarily for tests).
   final String? dataHomeOverride;
@@ -58,8 +83,10 @@ class LocalFileManagerIntegrationService
 
   final Future<bool> Function() _checkNautilusInstalled;
 
-  static const String _scriptFileName = 'Open in Storage Keeper';
-  static const String _desktopFileName = 'storage-keeper-folder.desktop';
+  static const String _scriptFileName = 'Open in Storium';
+  static const String _desktopFileName = 'storium-folder.desktop';
+  static const String _legacyScriptFileName = 'Open in Storage Keeper';
+  static const String _legacyDesktopFileName = 'storage-keeper-folder.desktop';
 
   @override
   Future<FileManagerIntegrationStatus> getStatus() async {
@@ -78,10 +105,10 @@ class LocalFileManagerIntegrationService
     } else if (installed) {
       message =
           'Installed. Right-click any folder in Files and choose '
-          'Scripts -> Open in Storage Keeper or Open With -> Open in Storage Keeper.';
+          'Scripts -> Open in Storium or Open With -> Open in Storium.';
     } else {
       message =
-          'Not installed. Add "Open in Storage Keeper" to Ubuntu Files '
+          'Not installed. Add "Open in Storium" to Ubuntu Files '
           'for one-click folder analysis.';
     }
 
@@ -111,18 +138,67 @@ class LocalFileManagerIntegrationService
     await desktopFile.parent.create(recursive: true);
     await desktopFile.writeAsString(buildDesktopEntry(executable));
 
+    // Remove any legacy Storage Keeper integration files so there are no duplicates.
+    final dataHome = _resolveDataHome();
+    for (final legacyPath in <String>[
+      '$dataHome/nautilus/scripts/$_legacyScriptFileName',
+      '$dataHome/applications/$_legacyDesktopFileName',
+    ]) {
+      final legacyFile = File(legacyPath);
+      if (legacyFile.existsSync()) {
+        try {
+          legacyFile.deleteSync();
+        } catch (_) {
+          // Best-effort cleanup of legacy file.
+        }
+      }
+    }
+
     return getStatus();
   }
 
   @override
   Future<FileManagerIntegrationStatus> uninstall() async {
-    final scriptFile = File(_resolveScriptPath());
-    if (scriptFile.existsSync()) {
-      await scriptFile.delete();
+    final pathsToRemove = <String>[];
+    final dataHome = _resolveDataHome();
+    for (final candidate in <String>[
+      _resolveScriptPath(),
+      _resolveDesktopPath(),
+      '$dataHome/nautilus/scripts/$_legacyScriptFileName',
+      '$dataHome/applications/$_legacyDesktopFileName',
+    ]) {
+      if (File(candidate).existsSync()) {
+        pathsToRemove.add(candidate);
+      }
     }
-    final desktopFile = File(_resolveDesktopPath());
-    if (desktopFile.existsSync()) {
-      await desktopFile.delete();
+    if (pathsToRemove.isNotEmpty) {
+      final pipeline = operationPipeline ??
+          DefaultOperationPipeline(
+            safetyPolicy: safetyPolicy ??
+                DefaultSafetyPolicy(settingsService: _NoopIntegrationSettings()),
+            fileSystem: LocalOperationFileSystem(),
+            journalRepository: InMemoryOperationJournalRepository(),
+            actionLogRepository: _NoopIntegrationActionLog(),
+            trashIndexRepository: _NoopIntegrationTrashIndex(),
+            holdingDirectoryPath: Directory.systemTemp.path,
+          );
+      final scheduler =
+          operationScheduler ?? DefaultOperationScheduler(pipeline: pipeline);
+      final plan = await pipeline.preparePlan(
+        OperationRequest(
+          kind: PipelineOperationKind.purge,
+          entryPoint: SafetyEntryPoint.ui,
+          items: pathsToRemove
+              .map((p) => OperationRequestItem(sourcePath: p))
+              .toList(growable: false),
+        ),
+      );
+      final handle = scheduler.submitPlan(
+        plan,
+        approval: const OperationApproval(userApproved: true),
+        priority: OperationPriority.userImmediate,
+      );
+      await handle.result;
     }
     return getStatus();
   }
@@ -161,8 +237,8 @@ fi
     final quotedExec = '"${executablePath.replaceAll('"', '\\"')}"';
     return '''[Desktop Entry]
 Type=Application
-Name=Open in Storage Keeper
-Comment=Analyse or organise this folder in Storage Keeper
+Name=Open in Storium
+Comment=Analyse or organise this folder in Storium
 Exec=$quotedExec --open-folder=%f
 Icon=drive-harddisk
 Terminal=false
@@ -213,4 +289,104 @@ Categories=Utility;FileManager;
       return false;
     }
   }
+}
+
+class _NoopIntegrationSettings implements SettingsService {
+  @override
+  Future<bool> containsKey(String key) async => false;
+
+  @override
+  Future<bool?> getBool(String key) async => null;
+
+  @override
+  Future<DateTime?> getDateTime(String key) async => null;
+
+  @override
+  Future<double?> getDouble(String key) async => null;
+
+  @override
+  Future<int?> getInt(String key) async => null;
+
+  @override
+  Future<String?> getString(String key) async => null;
+
+  @override
+  Future<void> remove(String key) async {}
+
+  @override
+  Future<void> setBool(String key, {required bool value}) async {}
+
+  @override
+  Future<void> setDateTime(String key, DateTime value) async {}
+
+  @override
+  Future<void> setDouble(String key, double value) async {}
+
+  @override
+  Future<void> setInt(String key, int value) async {}
+
+  @override
+  Future<void> setString(String key, String value) async {}
+}
+
+class _NoopIntegrationActionLog implements ActionLogRepository {
+  int _id = 1;
+
+  @override
+  Future<ActionLogEntry?> getById(int id) async => null;
+
+  @override
+  Future<List<ActionLogEntry>> getByTargetPath(String targetPath) async =>
+      const <ActionLogEntry>[];
+
+  @override
+  Future<List<ActionLogEntry>> getRecent({
+    int limit = 50,
+    ActionLogStatus? status,
+  }) async =>
+      const <ActionLogEntry>[];
+
+  @override
+  Future<ActionLogEntry> insert(ActionLogEntry entry) async =>
+      entry.copyWith(id: _id++);
+
+  @override
+  Future<void> markUndone(int id, {DateTime? undoneAt}) async {}
+
+  @override
+  Future<void> updateStatus(
+    int id,
+    ActionLogStatus status, {
+    DateTime? undoneAt,
+  }) async {}
+}
+
+class _NoopIntegrationTrashIndex implements TrashIndexRepository {
+  @override
+  Future<void> deleteById(int id) async {}
+
+  @override
+  Future<List<TrashIndexEntry>> getActive() async => const <TrashIndexEntry>[];
+
+  @override
+  Future<TrashIndexEntry?> getByHoldingPath(String holdingPath) async => null;
+
+  @override
+  Future<TrashIndexEntry?> getById(int id) async => null;
+
+  @override
+  Future<List<TrashIndexEntry>> getExpired(DateTime asOf) async =>
+      const <TrashIndexEntry>[];
+
+  @override
+  Future<int> getTotalActiveBytes() async => 0;
+
+  @override
+  Future<TrashIndexEntry> insert(TrashIndexEntry entry) async => entry;
+
+  @override
+  Future<void> markRestored(int id, {DateTime? restoredAt}) async {}
+
+  @override
+  Future<void> updateHoldingPath(int id, String newHoldingPath) async {}
 }

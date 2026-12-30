@@ -252,5 +252,90 @@ void main() {
 
       expect(selected?.id, 'fav:/home/tester/Invoices');
     });
+
+    testWidgets(
+      'shows interpreted filter chips, unsupported query notice, offline badge, and structured filters',
+      (tester) async {
+        final db = AppDatabase.openInMemory();
+        addTearDown(db.close);
+        final indexRepo = SqliteUnifiedIndexRepository(db);
+        final volumeRepo = SqliteIndexVolumeRepository(db);
+        final nowMs = DateTime(2026, 12, 29, 10).millisecondsSinceEpoch;
+        final offlineVol = await volumeRepo.upsertVolume(
+          IndexVolume(
+            volumeKey: 'usb-1',
+            mountPath: '/media/tester/BackupUSB',
+            label: 'BackupUSB',
+            isRemovable: true,
+            isOnline: false,
+            lastSeenAt: nowMs,
+            createdAt: nowMs,
+            updatedAt: nowMs,
+          ),
+        );
+        await indexRepo.upsertEntry(
+          IndexEntry(
+            volumeId: offlineVol.id!,
+            path: '/media/tester/BackupUSB/movie_4k.mp4',
+            name: 'movie_4k.mp4',
+            entryKind: IndexEntryKind.file,
+            category: 'video',
+            logicalSizeBytes: 2400000000,
+            modifiedAt: nowMs,
+            freshnessState: IndexFreshnessState.offline,
+            indexedAt: nowMs,
+          ),
+        );
+
+        final service = LocalFastNavigationService(
+          unifiedIndexRepository: indexRepo,
+          indexVolumeRepository: volumeRepo,
+          homeDirectoryPath: '/home/tester',
+        );
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: CommandPaletteDialog(service: service),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Projects and Apps category chips exist (SRC-01).
+        expect(find.text('Projects'), findsOneWidget);
+        expect(find.text('Apps'), findsOneWidget);
+
+        // Toggle structured filters bar (SRC-04).
+        await tester.tap(find.byIcon(Icons.tune));
+        await tester.pumpAndSettle();
+        expect(find.text('Any type'), findsOneWidget);
+        expect(find.text('Any size'), findsOneWidget);
+
+        // Natural-language query shows interpreted chips & offline badge (SRC-05, SRC-06, SRC-08).
+        await tester.enterText(
+          find.byType(TextField),
+          'videos larger than 1 GB',
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Interpreted:'), findsOneWidget);
+        expect(find.text('Type: Video'), findsOneWidget);
+        expect(find.text('Size: > 1.0 GB'), findsOneWidget);
+        expect(find.text('movie_4k.mp4'), findsOneWidget);
+        expect(find.text('Offline · BackupUSB'), findsOneWidget);
+
+        // Unsupported query shows explicit notice without guessing (SRC-06).
+        await tester.enterText(
+          find.byType(TextField),
+          'documents about tax return',
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('Document-content and semantic qualifiers are not supported'),
+          findsOneWidget,
+        );
+      },
+    );
   });
 }

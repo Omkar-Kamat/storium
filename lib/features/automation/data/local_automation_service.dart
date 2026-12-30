@@ -3,6 +3,7 @@ import 'dart:io';
 
 import '../../../core/database/models/action_log_entry.dart';
 import '../../../core/database/repositories/action_log_repository.dart';
+import '../../../core/safety/safety.dart';
 import '../../../core/services/notification_service.dart';
 import '../../../core/services/safe_trash_service.dart';
 import '../../../core/services/settings_service.dart';
@@ -42,8 +43,11 @@ class LocalAutomationService implements AutomationService {
     this.developerCacheService,
     AutomationFolderPicker? folderPicker,
     DateTime Function()? clock,
+    SafetyPolicy? safetyPolicy,
   })  : _folderPicker = folderPicker ?? _defaultFolderPicker,
-        _clock = clock ?? _defaultUtcClock;
+        _clock = clock ?? _defaultUtcClock,
+        _safetyPolicy = safetyPolicy ??
+            DefaultSafetyPolicy(settingsService: settingsService);
 
   static const String _keyJobs = 'automation_jobs_v1';
   static const String _keyNeverTouchFolders = 'media_excluded_folders';
@@ -98,6 +102,7 @@ class LocalAutomationService implements AutomationService {
 
   final AutomationFolderPicker _folderPicker;
   final DateTime Function() _clock;
+  final SafetyPolicy _safetyPolicy;
 
   static DateTime _defaultUtcClock() => DateTime.now().toUtc();
 
@@ -163,9 +168,12 @@ class LocalAutomationService implements AutomationService {
 
   @override
   Future<AutomationConfig> saveJobConfig(AutomationJobConfig jobConfig) async {
+    final sanitized = jobConfig.task == AutomationTaskKind.purgeExpiredTrash
+        ? jobConfig.copyWith(isEnabled: false)
+        : jobConfig;
     final jobs = await _readJobs();
     final updated = jobs
-        .map((j) => j.task == jobConfig.task ? jobConfig : j)
+        .map((j) => j.task == sanitized.task ? sanitized : j)
         .toList(growable: false);
     await _writeJobs(updated);
     await schedulerService.syncJobs(updated);
@@ -206,6 +214,23 @@ class LocalAutomationService implements AutomationService {
     bool dryRun = false,
   }) async {
     final now = _clock().toUtc();
+    if (!dryRun && _isMutatingTask(task)) {
+      try {
+        await _safetyPolicy.ensureWritable(
+          entryPoint: SafetyEntryPoint.automation,
+          operation: SafetyOperationKind.automation,
+        );
+      } on SafetyPolicyException catch (error) {
+        return AutomationTaskRunResult(
+          task: task,
+          dryRun: dryRun,
+          success: false,
+          summary: error.message,
+          errorMessage: error.message,
+          ranAt: now,
+        );
+      }
+    }
     final AutomationTaskRunResult result;
 
     switch (task) {
@@ -240,6 +265,20 @@ class LocalAutomationService implements AutomationService {
     }
 
     return result;
+  }
+
+  static bool _isMutatingTask(AutomationTaskKind task) {
+    return switch (task) {
+      AutomationTaskKind.safeJunkCleanup ||
+      AutomationTaskKind.purgeExpiredTrash ||
+      AutomationTaskKind.installUpdates ||
+      AutomationTaskKind.devFetchRepos =>
+        true,
+      AutomationTaskKind.updateChecks ||
+      AutomationTaskKind.devCheckDependencies ||
+      AutomationTaskKind.devStaleBuildSuggestion =>
+        false,
+    };
   }
 
   @override
@@ -394,21 +433,15 @@ class LocalAutomationService implements AutomationService {
         );
       }
 
-      final purgeResult = await safeTrashService.purgeExpired(asOf: now);
-      final formatted = ByteFormatter.format(purgeResult.freedBytes);
       return AutomationTaskRunResult(
         task: AutomationTaskKind.purgeExpiredTrash,
         dryRun: false,
-        success: purgeResult.failures.isEmpty,
-        summary: purgeResult.purgedCount == 0
-            ? 'No expired Safe Trash items to purge.'
-            : 'Purged ${purgeResult.purgedCount} expired Safe Trash item(s) ($formatted).',
+        success: false,
+        summary:
+            'Recovery is never purged automatically. Review and purge items manually in Activity.',
+        errorMessage:
+            'Automatic Recovery purge is disabled to protect recoverable files.',
         ranAt: now,
-        itemsAffected: purgeResult.purgedCount,
-        bytesReclaimed: purgeResult.freedBytes,
-        errorMessage: purgeResult.failures.isEmpty
-            ? null
-            : '${purgeResult.failures.length} expired item(s) failed to purge.',
       );
     } catch (error) {
       return AutomationTaskRunResult(

@@ -13,10 +13,20 @@ abstract interface class StorageExplorerService {
     String? rootPath,
     String? folderPath,
     StorageCategory? categoryFilter,
+    ExplorerSizeFilter sizeFilter = ExplorerSizeFilter.any,
+    ExplorerAgeFilter ageFilter = ExplorerAgeFilter.any,
+    String? locationFilter,
     String searchQuery = '',
     ExplorerSortField sortField = ExplorerSortField.size,
     ExplorerSortDirection sortDirection = ExplorerSortDirection.descending,
     bool forceReloadIndex = false,
+  });
+
+  /// Collects indexed file entries for [entry] (either the file itself or
+  /// files inside the selected folder) to send into a review workflow (EXP-06).
+  Future<List<ExplorerEntry>> collectFilesForReview(
+    ExplorerEntry entry, {
+    int limit = 200,
   });
 
   /// Loads a local preview for [entry] without blocking the UI isolate.

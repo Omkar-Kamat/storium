@@ -19,6 +19,12 @@ abstract interface class DeveloperRepoService {
   /// Loads the most recently cached scan result, if any.
   Future<DeveloperScanResult?> loadCachedResult();
 
+  /// Discovers supported projects directly from the shared unified index
+  /// (`DEV-01`), optionally scoped to [folders].
+  Future<DeveloperScanResult> discoverProjectsFromIndex({
+    List<String> folders = const <String>[],
+  });
+
   /// Scans [folders] for all Git repositories (including nested ones)
   /// without making any network calls or modifying any repository.
   Future<DeveloperScanResult> scanRepositories(

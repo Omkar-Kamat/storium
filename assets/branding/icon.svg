@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <!-- Neutral soft white rounded-square tile -->
+    <linearGradient id="tileBg" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#ECF1F6"/>
+    </linearGradient>
+
+    <!-- Subtle top-edge highlight on the tile -->
+    <linearGradient id="tileTopHighlight" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="1.0"/>
+      <stop offset="22%" stop-color="#FFFFFF" stop-opacity="0.0"/>
+    </linearGradient>
+
+    <!-- Accent family: deep teal to indigo gradient -->
+    <linearGradient id="accentGradient" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0F766E"/>
+      <stop offset="52%" stop-color="#1D5F8A"/>
+      <stop offset="100%" stop-color="#3730A3"/>
+    </linearGradient>
+
+    <!-- Subtle highlight at the top edge of the accent slab -->
+    <linearGradient id="accentHighlight" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.30"/>
+      <stop offset="40%" stop-color="#FFFFFF" stop-opacity="0.0"/>
+    </linearGradient>
+
+    <!-- Quieter lower slab tints -->
+    <linearGradient id="middleSlabFill" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#AEBFD1"/>
+      <stop offset="100%" stop-color="#94A7BC"/>
+    </linearGradient>
+
+    <linearGradient id="bottomSlabFill" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#CED9E5"/>
+      <stop offset="100%" stop-color="#BAC8D7"/>
+    </linearGradient>
+
+    <!-- Gentle GNOME-style drop shadow for the rounded square -->
+    <filter id="tileShadow" x="-12%" y="-10%" width="124%" height="126%">
+      <feDropShadow dx="0" dy="14" stdDeviation="18" flood-color="#0F172A" flood-opacity="0.14"/>
+    </filter>
+
+    <!-- Gentle shadow under the stacked slabs -->
+    <filter id="slabShadow" x="-12%" y="-20%" width="124%" height="155%">
+      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#0F172A" flood-opacity="0.15"/>
+    </filter>
+
+    <!-- Slightly deeper shadow under the top accent slab -->
+    <filter id="accentSlabShadow" x="-12%" y="-20%" width="124%" height="160%">
+      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#1E3A5F" flood-opacity="0.24"/>
+    </filter>
+  </defs>
+
+  <!-- Layer 1: Rounded square base (GNOME app icon grid, ~10% padding) -->
+  <g id="layer-tile" filter="url(#tileShadow)">
+    <rect id="tile-base" x="104" y="104" width="816" height="816" rx="184" ry="184" fill="url(#tileBg)"/>
+    <rect id="tile-border" x="105.5" y="105.5" width="813" height="813" rx="182.5" ry="182.5" fill="none" stroke="#CBD5E1" stroke-opacity="0.75" stroke-width="3"/>
+    <rect id="tile-highlight" x="107" y="107" width="810" height="810" rx="181" ry="181" fill="none" stroke="url(#tileTopHighlight)" stroke-width="4"/>
+  </g>
+
+  <!-- Layer 2: Bottom slab (quietest tint, shifted left to form S base) -->
+  <g id="layer-slab-bottom" filter="url(#slabShadow)">
+    <rect id="slab-bottom" x="232" y="616" width="464" height="112" rx="46" ry="46" fill="url(#bottomSlabFill)"/>
+  </g>
+
+  <!-- Layer 3: Middle slab (quieter tint, centered bridge) -->
+  <g id="layer-slab-middle" filter="url(#slabShadow)">
+    <rect id="slab-middle" x="264" y="456" width="496" height="112" rx="46" ry="46" fill="url(#middleSlabFill)"/>
+  </g>
+
+  <!-- Layer 4: Top slab (deep teal to indigo accent, shifted right to form S crown) -->
+  <g id="layer-slab-top" filter="url(#accentSlabShadow)">
+    <rect id="slab-top" x="328" y="296" width="464" height="112" rx="46" ry="46" fill="url(#accentGradient)"/>
+    <rect id="slab-top-highlight" x="330" y="298" width="460" height="108" rx="44" ry="44" fill="url(#accentHighlight)"/>
+  </g>
+</svg>

@@ -8,6 +8,9 @@ import '../../../core/database/repositories/favourite_folders_repository.dart';
 import '../../../core/database/repositories/inbox_items_repository.dart';
 import '../../../core/database/repositories/protected_locations_repository.dart';
 import '../../../core/database/repositories/reviewed_markers_repository.dart';
+import '../../../core/preview/data/local_quick_look_service.dart';
+import '../../../core/preview/domain/quick_look_models.dart';
+import '../../../core/preview/domain/quick_look_service.dart';
 import '../../../core/services/learned_filing_preferences_models.dart';
 import '../../../core/services/learned_filing_preferences_service.dart';
 import '../../../core/services/protected_location_checker.dart';
@@ -32,39 +35,12 @@ class LocalInboxSwipeReviewService implements InboxSwipeReviewService {
     required this.settingsService,
     this.protectedLocationsRepository,
     this.learnedFilingPreferencesService,
+    QuickLookService? quickLookService,
     DateTime Function()? clock,
-  }) : _clock = clock ?? DateTime.now;
+  })  : _quickLookService = quickLookService ?? LocalQuickLookService(),
+        _clock = clock ?? DateTime.now;
 
-  static const int _maxFullImageBytes = 25 * 1024 * 1024;
-  static const int _maxTextPreviewBytes = 16 * 1024;
-
-  static const Set<String> _textExtensions = <String>{
-    'txt',
-    'md',
-    'markdown',
-    'json',
-    'yaml',
-    'yml',
-    'csv',
-    'tsv',
-    'log',
-    'xml',
-    'html',
-    'htm',
-    'css',
-    'js',
-    'ts',
-    'dart',
-    'py',
-    'sh',
-    'bash',
-    'zsh',
-    'conf',
-    'cfg',
-    'ini',
-    'toml',
-    'sql',
-  };
+  final QuickLookService _quickLookService;
 
   /// File Inbox service for keep/Recovery/preview delegation.
   final FileInboxService fileInboxService;
@@ -308,92 +284,31 @@ class LocalInboxSwipeReviewService implements InboxSwipeReviewService {
 
   @override
   Future<InboxFullPreviewData> loadFullPreview(FileInboxItem item) async {
-    final file = File(item.path);
-    if (!await file.exists()) {
+    final payload = await _quickLookService.loadPreview(
+      QuickLookItem(
+        path: item.path,
+        displayName: item.name,
+        sizeBytes: item.sizeBytes,
+        modifiedAt: item.modifiedAt,
+        categoryLabel: item.kind.label,
+        parentPath: item.folder,
+        thumbnailPath: item.thumbnailPath,
+      ),
+    );
+    if (payload.errorMessage != null &&
+        payload.imageBytes == null &&
+        payload.textContent == null) {
       return InboxFullPreviewData(
         item: item,
-        errorMessage: 'File no longer exists on disk.',
+        errorMessage: payload.errorMessage,
       );
     }
-
-    if (item.kind == FileInboxKind.photo) {
-      try {
-        final stat = await file.stat();
-        if (stat.size > _maxFullImageBytes) {
-          return InboxFullPreviewData(
-            item: item,
-            errorMessage:
-                'Full-size preview is skipped for images over 25 MB.',
-          );
-        }
-        final bytes = await file.readAsBytes();
-        return InboxFullPreviewData(item: item, imageBytes: bytes);
-      } catch (error) {
-        return InboxFullPreviewData(
-          item: item,
-          errorMessage: 'Could not load full image: $error',
-        );
-      }
-    }
-
-    if (item.kind == FileInboxKind.document) {
-      final ext = _extensionLower(item.name);
-      if (ext == 'pdf') {
-        final pdfText = await _tryExtractPdfText(item.path);
-        if (pdfText != null && pdfText.isNotEmpty) {
-          final truncated = pdfText.length > _maxTextPreviewBytes;
-          return InboxFullPreviewData(
-            item: item,
-            textPreview: truncated
-                ? pdfText.substring(0, _maxTextPreviewBytes)
-                : pdfText,
-            isTruncated: truncated,
-          );
-        }
-        return InboxFullPreviewData(item: item);
-      }
-      if (_textExtensions.contains(ext)) {
-        try {
-          final bytes = await file
-              .openRead(0, _maxTextPreviewBytes + 1)
-              .fold<List<int>>(<int>[], (acc, chunk) => acc..addAll(chunk));
-          final truncated = bytes.length > _maxTextPreviewBytes;
-          final slice = truncated
-              ? bytes.sublist(0, _maxTextPreviewBytes)
-              : bytes;
-          final text = utf8.decode(slice, allowMalformed: true);
-          return InboxFullPreviewData(
-            item: item,
-            textPreview: text,
-            isTruncated: truncated,
-          );
-        } catch (error) {
-          return InboxFullPreviewData(
-            item: item,
-            errorMessage: 'Could not read document preview: $error',
-          );
-        }
-      }
-    }
-
-    return InboxFullPreviewData(item: item);
-  }
-
-  Future<String?> _tryExtractPdfText(String path) async {
-    try {
-      final result = await Process.run('pdftotext', <String>[
-        '-l',
-        '3',
-        path,
-        '-',
-      ]);
-      if (result.exitCode == 0 && result.stdout is String) {
-        return (result.stdout as String).trim();
-      }
-    } catch (_) {
-      // pdftotext is optional; fall back to metadata card cleanly.
-    }
-    return null;
+    return InboxFullPreviewData(
+      item: item,
+      imageBytes: payload.imageBytes,
+      textPreview: payload.textContent,
+      isTruncated: payload.isTruncated,
+    );
   }
 
   @override
@@ -483,13 +398,5 @@ class LocalInboxSwipeReviewService implements InboxSwipeReviewService {
       return path;
     }
     return path.substring(idx + 1);
-  }
-
-  String _extensionLower(String name) {
-    final idx = name.lastIndexOf('.');
-    if (idx < 0 || idx == name.length - 1) {
-      return '';
-    }
-    return name.substring(idx + 1).toLowerCase();
   }
 }

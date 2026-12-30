@@ -63,6 +63,15 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
 
   List<FastNavigationItem> _items = const <FastNavigationItem>[];
   FastNavigationCategory? _categoryFilter;
+  SearchFilters _manualFilters = SearchFilters.empty;
+  SearchFilters _appliedFilters = SearchFilters.empty;
+  ParsedSearchQuery? _parsedQuery;
+  List<SearchDriveOption> _availableDrives = const <SearchDriveOption>[];
+  bool _parseNaturalLanguage = true;
+  bool _showFiltersPanel = false;
+  bool _hasMore = false;
+  int _nextOffset = 0;
+  bool _isLoadingMore = false;
   int _selectedIndex = 0;
   bool _isLoading = true;
   bool _didActivate = false;
@@ -89,15 +98,80 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
       includeLabs: widget.includeLabs,
       includeHibernation: widget.includeHibernation,
       categoryFilter: _categoryFilter,
+      filters: _manualFilters.isEmpty ? null : _manualFilters,
+      parseNaturalLanguage: _parseNaturalLanguage,
     );
     if (!mounted || generation != _searchGeneration) {
       return;
     }
     setState(() {
       _items = results.items;
+      _parsedQuery = results.parsedQuery;
+      _appliedFilters = results.appliedFilters;
+      _hasMore = results.hasMore;
+      _nextOffset = results.nextOffset;
+      _availableDrives = results.availableDrives;
       _isLoading = false;
-      _selectedIndex = _items.isEmpty ? 0 : _selectedIndex.clamp(0, _items.length - 1);
+      _isLoadingMore = false;
+      _selectedIndex =
+          _items.isEmpty ? 0 : _selectedIndex.clamp(0, _items.length - 1);
     });
+  }
+
+  Future<void> _loadMore() async {
+    if (_isLoadingMore || !_hasMore) {
+      return;
+    }
+    final generation = _searchGeneration;
+    setState(() {
+      _isLoadingMore = true;
+    });
+    final results = await widget.service.search(
+      _queryController.text,
+      includeLabs: widget.includeLabs,
+      includeHibernation: widget.includeHibernation,
+      categoryFilter: _categoryFilter,
+      filters: _manualFilters.isEmpty ? null : _manualFilters,
+      parseNaturalLanguage: _parseNaturalLanguage,
+      offset: _nextOffset,
+    );
+    if (!mounted || generation != _searchGeneration) {
+      return;
+    }
+    setState(() {
+      _items = <FastNavigationItem>[..._items, ...results.items];
+      _hasMore = results.hasMore;
+      _nextOffset = results.nextOffset;
+      _isLoadingMore = false;
+    });
+  }
+
+  void _removeInterpretedField(SearchFilterField field) {
+    // Convert remaining interpreted filters to manual filters, disable NL
+    // re-parsing for this query, or clear the specific field.
+    final current = _appliedFilters;
+    final updated = switch (field) {
+      SearchFilterField.type => current.copyWith(clearFileCategory: true),
+      SearchFilterField.extension =>
+        current.copyWith(clearExtensionFilter: true),
+      SearchFilterField.size =>
+        current.copyWith(clearMinSize: true, clearMaxSize: true),
+      SearchFilterField.date =>
+        current.copyWith(clearMinModifiedAt: true, clearMaxModifiedAt: true),
+      SearchFilterField.location =>
+        current.copyWith(clearLocationPrefix: true, clearLocationLabel: true),
+      SearchFilterField.drive => current.copyWith(
+          clearVolumeId: true,
+          clearDriveLabel: true,
+          clearOnlineOnly: true,
+        ),
+    };
+    setState(() {
+      _parseNaturalLanguage = false;
+      _manualFilters = updated;
+      _selectedIndex = 0;
+    });
+    unawaited(_runSearch());
   }
 
   void _moveSelection(int delta) {
@@ -226,33 +300,61 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
                   AppSpacing.md,
                   AppSpacing.sm,
                 ),
-                child: TextField(
-                  controller: _queryController,
-                  focusNode: _searchFocusNode,
-                  autofocus: true,
+                child: Semantics(
+                  textField: true,
+                  label: 'Command palette and universal search',
+                  child: TextField(
+                    controller: _queryController,
+                    focusNode: _searchFocusNode,
+                    autofocus: true,
                   textInputAction: TextInputAction.go,
                   onChanged: (_) {
                     _selectedIndex = 0;
+                    _parseNaturalLanguage = true;
                     unawaited(_runSearch());
                   },
                   onSubmitted: (_) => _activateSelected(),
                   decoration: InputDecoration(
                     hintText:
-                        'Type a command, screen, setting, recommendation, folder, or file…',
+                        'Search files, folders, projects, apps, commands, or ask e.g. "videos larger than 1 GB"…',
                     prefixIcon: const Icon(Icons.search),
-                    suffixIcon: _queryController.text.isEmpty
-                        ? null
-                        : IconButton(
+                    suffixIcon: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: _showFiltersPanel
+                              ? 'Hide structured filters'
+                              : 'Show structured filters',
+                          onPressed: () {
+                            setState(() {
+                              _showFiltersPanel = !_showFiltersPanel;
+                            });
+                          },
+                          icon: Icon(
+                            Icons.tune,
+                            size: 18,
+                            color: _appliedFilters.isNotEmpty || _showFiltersPanel
+                                ? colorScheme.primary
+                                : null,
+                          ),
+                        ),
+                        if (_queryController.text.isNotEmpty)
+                          IconButton(
                             tooltip: 'Clear search',
                             onPressed: () {
                               _queryController.clear();
                               _selectedIndex = 0;
+                              _parseNaturalLanguage = true;
+                              _manualFilters = SearchFilters.empty;
                               unawaited(_runSearch());
                             },
                             icon: const Icon(Icons.close, size: 18),
                           ),
+                      ],
+                    ),
                     border: InputBorder.none,
                   ),
+                ),
                 ),
               ),
               Padding(
@@ -297,6 +399,32 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
                 ),
               ),
               const Divider(height: 1),
+              if (_showFiltersPanel)
+                _StructuredFilterBar(
+                  filters: _manualFilters,
+                  availableDrives: _availableDrives,
+                  onChanged: (updated) {
+                    setState(() {
+                      _manualFilters = updated;
+                      _selectedIndex = 0;
+                    });
+                    unawaited(_runSearch());
+                  },
+                  onClear: () {
+                    setState(() {
+                      _manualFilters = SearchFilters.empty;
+                      _parseNaturalLanguage = false;
+                      _selectedIndex = 0;
+                    });
+                    unawaited(_runSearch());
+                  },
+                ),
+              if ((_parsedQuery?.chips.isNotEmpty ?? false) ||
+                  (_parsedQuery?.hasUnsupportedParts ?? false))
+                _InterpretedFiltersBanner(
+                  parsedQuery: _parsedQuery!,
+                  onRemoveChip: _removeInterpretedField,
+                ),
               Flexible(
                 child: _isLoading
                     ? const Center(
@@ -310,7 +438,7 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
                             padding: const EdgeInsets.all(AppSpacing.xl),
                             child: Center(
                               child: Text(
-                                'No matching actions, screens, settings, recommendations, or files.',
+                                'No matching actions, screens, projects, apps, or files.',
                                 style: theme.textTheme.bodyMedium?.copyWith(
                                   color: colorScheme.onSurfaceVariant,
                                 ),
@@ -322,8 +450,29 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
                             controller: _scrollController,
                             shrinkWrap: true,
                             itemExtent: _scaledRowExtent(context),
-                            itemCount: _items.length,
+                            itemCount: _items.length + (_hasMore ? 1 : 0),
                             itemBuilder: (context, index) {
+                              if (index == _items.length) {
+                                return Center(
+                                  child: TextButton.icon(
+                                    onPressed: _isLoadingMore ? null : _loadMore,
+                                    icon: _isLoadingMore
+                                        ? const SizedBox(
+                                            width: 14,
+                                            height: 14,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                            ),
+                                          )
+                                        : const Icon(Icons.expand_more, size: 18),
+                                    label: Text(
+                                      _isLoadingMore
+                                          ? 'Loading more…'
+                                          : 'Load more results',
+                                    ),
+                                  ),
+                                );
+                              }
                               final item = _items[index];
                               final selected = index == _selectedIndex;
                               return _CommandPaletteRow(
@@ -347,13 +496,17 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
                 ),
                 child: Row(
                   children: [
-                    Text(
-                      '↑↓ Navigate · Enter Open · Esc Close',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: colorScheme.onSurfaceVariant,
+                    Flexible(
+                      child: Text(
+                        '↑↓ Navigate · Enter Open · Esc Close',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: colorScheme.onSurfaceVariant,
+                        ),
                       ),
                     ),
-                    const Spacer(),
+                    const SizedBox(width: AppSpacing.md),
                     Icon(
                       Icons.lock_outline,
                       size: 14,
@@ -417,10 +570,14 @@ class _CommandPaletteRow extends StatelessWidget {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
 
-    return MouseRegion(
-      onEnter: (_) => onHover(),
-      child: InkWell(
-        onTap: onTap,
+    return Semantics(
+      selected: selected,
+      button: true,
+      label: '${item.title}, ${item.category.label}. ${item.subtitle}',
+      child: MouseRegion(
+        onEnter: (_) => onHover(),
+        child: InkWell(
+          onTap: onTap,
         child: Container(
           color: selected
               ? colorScheme.primaryContainer.withValues(alpha: 0.45)
@@ -464,6 +621,28 @@ class _CommandPaletteRow extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: AppSpacing.sm),
+              if (item.isOfflineDrive) ...[
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.xs,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: colorScheme.errorContainer.withValues(alpha: 0.7),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    item.driveLabel != null
+                        ? 'Offline · ${item.driveLabel}'
+                        : 'Offline drive',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: colorScheme.onErrorContainer,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: AppSpacing.xs),
+              ],
               if (item.shortcutNumber != null) ...[
                 Container(
                   width: 24,
@@ -503,6 +682,7 @@ class _CommandPaletteRow extends StatelessWidget {
           ),
         ),
       ),
+    ),
     );
   }
 
@@ -524,6 +704,281 @@ class _CommandPaletteRow extends StatelessWidget {
       FastNavigationIcon.autoCare => Icons.auto_awesome_outlined,
       FastNavigationIcon.labs => Icons.science_outlined,
       FastNavigationIcon.favourite => Icons.star_outline_rounded,
+      FastNavigationIcon.project => Icons.code_outlined,
+      FastNavigationIcon.app => Icons.apps_outlined,
+      FastNavigationIcon.offlineDrive => Icons.usb_off_outlined,
     };
+  }
+}
+
+class _InterpretedFiltersBanner extends StatelessWidget {
+  const _InterpretedFiltersBanner({
+    required this.parsedQuery,
+    required this.onRemoveChip,
+  });
+
+  final ParsedSearchQuery parsedQuery;
+  final ValueChanged<SearchFilterField> onRemoveChip;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.lg,
+        AppSpacing.xs,
+        AppSpacing.lg,
+        AppSpacing.xs,
+      ),
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainerLow,
+        border: Border(
+          bottom: BorderSide(color: colorScheme.outlineVariant),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (parsedQuery.chips.isNotEmpty)
+            Wrap(
+              spacing: AppSpacing.xs,
+              runSpacing: AppSpacing.xs,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  'Interpreted:',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: colorScheme.onSurfaceVariant,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                for (final chip in parsedQuery.chips)
+                  InputChip(
+                    label: Text(chip.label),
+                    visualDensity: VisualDensity.compact,
+                    onDeleted: () => onRemoveChip(chip.field),
+                  ),
+              ],
+            ),
+          if (parsedQuery.hasUnsupportedParts &&
+              parsedQuery.unsupportedReason != null)
+            Padding(
+              padding: EdgeInsets.only(
+                top: parsedQuery.chips.isNotEmpty ? AppSpacing.xs : 0,
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.info_outline,
+                    size: 14,
+                    color: colorScheme.tertiary,
+                  ),
+                  const SizedBox(width: AppSpacing.xs),
+                  Expanded(
+                    child: Text(
+                      parsedQuery.unsupportedReason!,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: colorScheme.tertiary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _StructuredFilterBar extends StatelessWidget {
+  const _StructuredFilterBar({
+    required this.filters,
+    required this.availableDrives,
+    required this.onChanged,
+    required this.onClear,
+  });
+
+  final SearchFilters filters;
+  final List<SearchDriveOption> availableDrives;
+  final ValueChanged<SearchFilters> onChanged;
+  final VoidCallback onClear;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final now = DateTime.now();
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.lg,
+        vertical: AppSpacing.xs,
+      ),
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainerLowest,
+        border: Border(
+          bottom: BorderSide(color: colorScheme.outlineVariant),
+        ),
+      ),
+      child: Wrap(
+        spacing: AppSpacing.sm,
+        runSpacing: AppSpacing.xs,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          DropdownButton<String?>(
+            value: filters.fileCategory,
+            hint: const Text('Type'),
+            isDense: true,
+            underline: const SizedBox.shrink(),
+            items: const <DropdownMenuItem<String?>>[
+              DropdownMenuItem(child: Text('Any type')),
+              DropdownMenuItem(value: 'video', child: Text('Video')),
+              DropdownMenuItem(value: 'image', child: Text('Image')),
+              DropdownMenuItem(value: 'audio', child: Text('Audio')),
+              DropdownMenuItem(value: 'document', child: Text('Document')),
+              DropdownMenuItem(value: 'archive', child: Text('Archive')),
+              DropdownMenuItem(value: 'code', child: Text('Code')),
+            ],
+            onChanged: (value) {
+              onChanged(
+                filters.copyWith(
+                  fileCategory: value,
+                  clearFileCategory: value == null,
+                ),
+              );
+            },
+          ),
+          DropdownButton<int?>(
+            value: filters.minSizeBytes,
+            hint: const Text('Size'),
+            isDense: true,
+            underline: const SizedBox.shrink(),
+            items: const <DropdownMenuItem<int?>>[
+              DropdownMenuItem(child: Text('Any size')),
+              DropdownMenuItem(value: 10000000, child: Text('> 10 MB')),
+              DropdownMenuItem(value: 100000000, child: Text('> 100 MB')),
+              DropdownMenuItem(value: 1000000000, child: Text('> 1 GB')),
+            ],
+            onChanged: (value) {
+              onChanged(
+                filters.copyWith(
+                  minSizeBytes: value,
+                  clearMinSize: value == null,
+                ),
+              );
+            },
+          ),
+          DropdownButton<String>(
+            value: _datePresetValue(filters),
+            isDense: true,
+            underline: const SizedBox.shrink(),
+            items: const <DropdownMenuItem<String>>[
+              DropdownMenuItem(value: 'any', child: Text('Any date')),
+              DropdownMenuItem(value: '7d', child: Text('Last 7 days')),
+              DropdownMenuItem(value: '30d', child: Text('Last 30 days')),
+              DropdownMenuItem(value: 'old90d', child: Text('Older than 90 days')),
+            ],
+            onChanged: (value) {
+              if (value == null || value == 'any') {
+                onChanged(
+                  filters.copyWith(
+                    clearMinModifiedAt: true,
+                    clearMaxModifiedAt: true,
+                  ),
+                );
+              } else if (value == '7d') {
+                onChanged(
+                  filters.copyWith(
+                    minModifiedAtMs: now
+                        .subtract(const Duration(days: 7))
+                        .millisecondsSinceEpoch,
+                    clearMaxModifiedAt: true,
+                  ),
+                );
+              } else if (value == '30d') {
+                onChanged(
+                  filters.copyWith(
+                    minModifiedAtMs: now
+                        .subtract(const Duration(days: 30))
+                        .millisecondsSinceEpoch,
+                    clearMaxModifiedAt: true,
+                  ),
+                );
+              } else if (value == 'old90d') {
+                onChanged(
+                  filters.copyWith(
+                    clearMinModifiedAt: true,
+                    maxModifiedAtMs: now
+                        .subtract(const Duration(days: 90))
+                        .millisecondsSinceEpoch,
+                  ),
+                );
+              }
+            },
+          ),
+          if (availableDrives.isNotEmpty)
+            DropdownButton<int?>(
+              value: filters.volumeId,
+              hint: const Text('Drive'),
+              isDense: true,
+              underline: const SizedBox.shrink(),
+              items: <DropdownMenuItem<int?>>[
+                const DropdownMenuItem(child: Text('All drives')),
+                for (final drive in availableDrives)
+                  DropdownMenuItem(
+                    value: drive.volumeId,
+                    child: Text(
+                      drive.isOnline ? drive.label : '${drive.label} (Offline)',
+                    ),
+                  ),
+              ],
+              onChanged: (value) {
+                final matched = availableDrives
+                    .where((d) => d.volumeId == value)
+                    .firstOrNull;
+                onChanged(
+                  filters.copyWith(
+                    volumeId: value,
+                    clearVolumeId: value == null,
+                    driveLabel: matched?.label,
+                    clearDriveLabel: value == null,
+                  ),
+                );
+              },
+            ),
+          if (filters.isNotEmpty)
+            TextButton(
+              onPressed: onClear,
+              child: Text(
+                'Clear filters',
+                style: theme.textTheme.labelSmall,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  static String _datePresetValue(SearchFilters filters) {
+    if (filters.maxModifiedAtMs != null && filters.minModifiedAtMs == null) {
+      return 'old90d';
+    }
+    if (filters.minModifiedAtMs != null) {
+      final days = DateTime.now()
+          .difference(DateTime.fromMillisecondsSinceEpoch(filters.minModifiedAtMs!))
+          .inDays;
+      if (days <= 8) {
+        return '7d';
+      }
+      if (days <= 32) {
+        return '30d';
+      }
+    }
+    return 'any';
   }
 }

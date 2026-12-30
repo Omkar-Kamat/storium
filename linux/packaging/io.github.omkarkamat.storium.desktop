@@ -1,0 +1,22 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Storium
+GenericName=Clean, Organise & Maintain
+Comment=Clean storage safely, organise files with swipe review, and maintain Ubuntu updates
+Exec=storium %U
+Icon=storium
+Terminal=false
+Categories=Utility;FileTools;
+Keywords=storage;cleaner;organise;maintain;duplicates;media;swipe;updates;recovery;ubuntu;
+StartupWMClass=io.github.omkarkamat.storium
+StartupNotify=true
+Actions=QuickClean;SwipeReview;
+
+[Desktop Action QuickClean]
+Name=Quick Clean Safe Junk
+Exec=storium --task=safe-junk-cleanup
+
+[Desktop Action SwipeReview]
+Name=Open Minimised to Tray
+Exec=storium --minimized

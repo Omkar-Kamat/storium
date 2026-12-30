@@ -3,12 +3,12 @@ import 'dart:math' as math;
 import '../domain/recommendation_models.dart';
 
 /// Deterministic, offline ranker that scores and sorts [RecommendationCandidate]s
-/// by user benefit (reclaimable size and affected items) and urgency.
+/// by urgency, confidence, and potential benefit (reclaimable size and items).
 class RecommendationRanker {
   /// Creates a [RecommendationRanker].
   const RecommendationRanker();
 
-  /// Computes a deterministic ranking score for [candidate].
+  /// Computes a deterministic ranking score for [candidate] (`HOM-02`).
   ///
   /// Higher scores indicate higher priority in the Attention Feed.
   double score(RecommendationCandidate candidate) {
@@ -17,6 +17,13 @@ class RecommendationRanker {
       RecommendationUrgency.high => 300.0,
       RecommendationUrgency.medium => 150.0,
       RecommendationUrgency.low => 50.0,
+    };
+
+    final confidenceScore = switch (candidate.confidence) {
+      RecommendationConfidence.verified => 90.0,
+      RecommendationConfidence.high => 65.0,
+      RecommendationConfidence.medium => 35.0,
+      RecommendationConfidence.low => 10.0,
     };
 
     final sizeBenefit = candidate.sizeBytes <= 0
@@ -33,7 +40,7 @@ class RecommendationRanker {
             math.log(1.0 + candidate.itemCount) * 14.0,
           );
 
-    return urgencyScore + sizeBenefit + itemBenefit;
+    return urgencyScore + confidenceScore + sizeBenefit + itemBenefit;
   }
 
   /// Converts a floating-point [score] into an integer priority for SQLite.
@@ -52,6 +59,12 @@ class RecommendationRanker {
     final urgencyCompare = b.urgency.weight.compareTo(a.urgency.weight);
     if (urgencyCompare != 0) {
       return urgencyCompare;
+    }
+
+    final confidenceCompare =
+        b.confidence.weight.compareTo(a.confidence.weight);
+    if (confidenceCompare != 0) {
+      return confidenceCompare;
     }
 
     final sizeCompare = b.sizeBytes.compareTo(a.sizeBytes);

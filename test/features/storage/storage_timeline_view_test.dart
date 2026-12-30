@@ -1,10 +1,12 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:storage_keeper/core/database/models/storage_snapshot_record.dart';
 import 'package:storage_keeper/core/database/models/trash_index_entry.dart';
 import 'package:storage_keeper/core/services/safe_trash_models.dart';
 import 'package:storage_keeper/core/theme/app_theme.dart';
 import 'package:storage_keeper/features/dashboard/domain/storage_category.dart';
 import 'package:storage_keeper/features/dashboard/domain/storage_scan_models.dart';
+import 'package:storage_keeper/features/storage/domain/snapshot_retention_policy.dart';
 import 'package:storage_keeper/features/storage/domain/storage_explorer_models.dart';
 import 'package:storage_keeper/features/storage/domain/storage_explorer_service.dart';
 import 'package:storage_keeper/features/storage/domain/storage_timeline_models.dart';
@@ -20,15 +22,41 @@ class _FakeStorageTimelineService implements StorageTimelineService {
   });
 
   Map<TimelinePeriod, StorageTimelineReport> reportsByPeriod;
+  SnapshotRetentionPolicy policy = const SnapshotRetentionPolicy();
 
   @override
-  Future<StorageTimelineReport> loadReport(TimelinePeriod period) async {
+  Future<StorageTimelineReport> loadReport(
+    TimelinePeriod period, {
+    String? volumeKey,
+    String? baselineSnapshotKey,
+    String? currentSnapshotKey,
+  }) async {
     return reportsByPeriod[period] ?? StorageTimelineReport.empty(period);
+  }
+
+  @override
+  Future<SnapshotRetentionPolicy> getRetentionPolicy() async => policy;
+
+  @override
+  Future<void> updateRetentionPolicy(SnapshotRetentionPolicy next) async {
+    policy = next;
+  }
+
+  @override
+  Future<SnapshotRetentionResult> applyRetentionNow() async {
+    return const SnapshotRetentionResult(compactedCount: 0, prunedCount: 0);
   }
 }
 
 class _FakeStorageExplorerService implements StorageExplorerService {
   String? lastNavigatedFolder;
+
+  @override
+  Future<List<ExplorerEntry>> collectFilesForReview(
+    ExplorerEntry entry, {
+    int limit = 200,
+  }) async =>
+      entry.isFolder ? const <ExplorerEntry>[] : <ExplorerEntry>[entry];
 
   @override
   Future<String> resolveRootPath() async => '/home/user';
@@ -38,6 +66,9 @@ class _FakeStorageExplorerService implements StorageExplorerService {
     String? rootPath,
     String? folderPath,
     StorageCategory? categoryFilter,
+    ExplorerSizeFilter sizeFilter = ExplorerSizeFilter.any,
+    ExplorerAgeFilter ageFilter = ExplorerAgeFilter.any,
+    String? locationFilter,
     String searchQuery = '',
     ExplorerSortField sortField = ExplorerSortField.size,
     ExplorerSortDirection sortDirection = ExplorerSortDirection.descending,
@@ -268,6 +299,101 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(explorerService.lastNavigatedFolder, '/home/user/Projects');
+    },
+  );
+
+  testWidgets(
+    'shows aggregate-only notice, stale/inaccessible banners, and snapshot pair picker',
+    (tester) async {
+      final snapA = TimelineSnapshotOption(
+        snapshotKey: 'vol::2026-12-01',
+        volumeKey: 'vol',
+        volumeLabel: 'Home NVMe',
+        rootPath: '/home/user',
+        date: '2026-12-01',
+        capturedAt: DateTime.utc(2026, 12, 2),
+        totalBytes: 1000,
+        allocatedBytes: 1000,
+        fileCount: 5,
+        detailLevel: SnapshotDetailLevel.aggregate,
+      );
+      final snapB = TimelineSnapshotOption(
+        snapshotKey: 'vol::2026-12-28',
+        volumeKey: 'vol',
+        volumeLabel: 'Home NVMe',
+        rootPath: '/home/user',
+        date: '2026-12-28',
+        capturedAt: DateTime.utc(2026, 12, 28),
+        totalBytes: 3000,
+        allocatedBytes: 3000,
+        fileCount: 6,
+        detailLevel: SnapshotDetailLevel.detailed,
+        skippedCount: 2,
+        isStale: true,
+      );
+
+      final service = _FakeStorageTimelineService(
+        reportsByPeriod: {
+          TimelinePeriod.days7: StorageTimelineReport(
+            period: TimelinePeriod.days7,
+            historyStatus: TimelineHistoryStatus.ready,
+            rootPath: '/home/user',
+            baselineDate: '2026-12-01',
+            currentDate: '2026-12-28',
+            baselineBytes: 1000,
+            currentBytes: 3000,
+            netDeltaBytes: 2000,
+            dailyPoints: const <TimelineDailyPoint>[],
+            categoryChanges: const <TimelineCategoryChange>[],
+            folderChanges: const <TimelineFolderChange>[],
+            isPartialWindow: false,
+            recordedDaysCount: 2,
+            availableSnapshots: <TimelineSnapshotOption>[snapB, snapA],
+            baselineSnapshot: snapA,
+            currentSnapshot: snapB,
+            fileDetailStatus: SnapshotFileDetailStatus.aggregateOnly,
+            fileDetailNotice:
+                'One or both selected snapshots are aggregate-only summaries.',
+            dataHealth: const TimelineDataHealth(
+              hasStaleData: true,
+              hasInaccessibleData: true,
+              skippedCount: 2,
+              staleReason: 'Compared snapshot is incomplete.',
+              inaccessibleReason:
+                  '2 unreadable locations were excluded from this comparison.',
+            ),
+          ),
+        },
+      );
+
+      final controller = StorageTimelineController(service: service);
+      await controller.load(autoRecordIfEmpty: false);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: Scaffold(
+            body: StorageTimelineView(
+              controller: controller,
+              onOpenFolder: (_) async {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('File-level changes (aggregate-only snapshots)'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Compared snapshot is incomplete.'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('2 unreadable locations were excluded from this comparison.'),
+        findsOneWidget,
+      );
     },
   );
 }

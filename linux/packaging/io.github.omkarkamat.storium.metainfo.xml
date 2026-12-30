@@ -20,17 +20,22 @@
       <li>Ctrl+K Fast Navigation, Places (favourite folders &amp; protected locations), external drive support, and hidden Developer Labs</li>
     </ul>
   </description>
-  <launchable type="desktop-id">storage_keeper.desktop</launchable>
+  <launchable type="desktop-id">io.github.omkarkamat.storium.desktop</launchable>
   <url type="homepage">https://github.com/Omkar-Kamat/storium</url>
   <url type="bugtracker">https://github.com/Omkar-Kamat/storium/issues</url>
   <developer id="io.github.omkarkamat">
     <name>Omkar Kamat</name>
   </developer>
   <provides>
-    <binary>storage_keeper</binary>
+    <binary>storium</binary>
   </provides>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="3.0.0" date="2026-12-30">
+      <description>
+        <p>Storium 3.0.0: unified persistent file index, transactional safety pipeline, Polkit-backed single-session maintenance helper, interactive storage treemap, snapshot comparison, smart inbox, bulk rename, Quick Look, Wake Project, unified Auto Care, and external drive profiles.</p>
+      </description>
+    </release>
     <release version="2.0.0" date="2026-12-22">
       <description>
         <p>Storium 2.0.0: redesigned around Clean, Organise, and Maintain with Home Attention Feed, Storage Explorer, Smart Cleanup, Best Copy, File Inbox, Recovery, Auto Care, Fast Navigation (Ctrl+K), and hidden Developer Labs.</p>

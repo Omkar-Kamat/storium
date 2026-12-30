@@ -3,6 +3,8 @@ import 'dart:isolate';
 
 import '../../../core/database/models/trash_index_entry.dart';
 import '../../../core/database/repositories/protected_locations_repository.dart';
+import '../../../core/safety/safety_models.dart';
+import '../../../core/safety/safety_policy.dart';
 import '../../../core/services/protected_location_checker.dart';
 import '../../../core/services/safe_trash_models.dart';
 import '../../../core/services/safe_trash_service.dart';
@@ -24,8 +26,15 @@ class LocalCleanupService implements CleanupService {
     this.packageDownloadsPath = '/var/cache/apt/archives',
     this.crashReportsPath = '/var/crash',
     DateTime Function()? clock,
+    SafetyPolicy? safetyPolicy,
   })  : _explicitHomePath = homeDirectoryPath,
-        _clock = clock ?? _defaultUtcClock;
+        _clock = clock ?? _defaultUtcClock,
+        _safetyPolicy = safetyPolicy ??
+            DefaultSafetyPolicy(
+              settingsService: settingsService,
+              protectedLocationsRepository: protectedLocationsRepository,
+              homeDirectoryPath: homeDirectoryPath,
+            );
 
   /// Notice displayed for categories that require administrator privileges.
   static const String adminPhaseNotice = 'Handled in the Updates phase';
@@ -60,6 +69,7 @@ class LocalCleanupService implements CleanupService {
 
   final String? _explicitHomePath;
   final DateTime Function() _clock;
+  final SafetyPolicy _safetyPolicy;
 
   static DateTime _defaultUtcClock() => DateTime.now().toUtc();
 
@@ -153,6 +163,11 @@ class LocalCleanupService implements CleanupService {
       );
     }
 
+    await _safetyPolicy.ensureWritable(
+      entryPoint: SafetyEntryPoint.ui,
+      operation: SafetyOperationKind.cleanup,
+    );
+
     final movedEntries = <TrashIndexEntry>[];
     final failures = <CleanupFailure>[];
     var recoveredBytes = 0;
@@ -206,6 +221,11 @@ class LocalCleanupService implements CleanupService {
         failures: <CleanupFailure>[],
       );
     }
+
+    await _safetyPolicy.ensureWritable(
+      entryPoint: SafetyEntryPoint.ui,
+      operation: SafetyOperationKind.restore,
+    );
 
     var restoredCount = 0;
     var restoredBytes = 0;

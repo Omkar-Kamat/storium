@@ -1,4 +1,5 @@
 import '../../cleanup/domain/duplicate_models.dart';
+import '../../updates/domain/update_models.dart';
 
 /// Top-level safety and action classification for Smart Cleanup items.
 enum SmartCleanupGroup {
@@ -24,6 +25,15 @@ enum SmartCleanupFilter {
 
   /// Verified caches and developer build output.
   cachesAndBuildOutput('Caches & build output'),
+
+  /// Old installers, incomplete downloads, and unnecessary temp files.
+  installersAndTemp('Installers & temp'),
+
+  /// Native package manager artifacts (APT, Snap, Flatpak, system logs/crashes).
+  packageArtifacts('Package artifacts'),
+
+  /// Potentially abandoned application data for manual review.
+  abandonedAppData('Abandoned app data'),
 
   /// Large files above the size threshold.
   largeFiles('Large files'),
@@ -60,6 +70,48 @@ enum SmartCleanupSortField {
   final String label;
 }
 
+/// Detailed classification of a Smart Cleanup item (`CLN-01` to `CLN-06`).
+enum SmartCleanupItemKind {
+  /// Verified disposable application cache.
+  disposableCache,
+
+  /// Verified developer build output.
+  buildOutput,
+
+  /// Important application state (protected).
+  applicationState,
+
+  /// Old installer package or disk image.
+  oldInstaller,
+
+  /// Incomplete download file.
+  incompleteDownload,
+
+  /// Unnecessary temporary or backup file.
+  temporaryFile,
+
+  /// Native package manager artifact (APT, Snap, Flatpak, logs, crash).
+  packageArtifact,
+
+  /// Potentially abandoned app data needing manual review.
+  abandonedAppData,
+
+  /// Exact duplicate or similar photo.
+  duplicate,
+
+  /// Large file.
+  largeFile,
+
+  /// Older file or download.
+  oldFile,
+
+  /// Protected because an app, dev process, or file lock is active (`CLN-06`).
+  activeProtected,
+
+  /// Protected user folder, system path, or source code.
+  protectedLocation,
+}
+
 /// Reliability of a file's last-opened timestamp.
 enum LastOpenedStatus {
   /// A distinct last-opened (`atime`) timestamp was observed on disk.
@@ -88,6 +140,14 @@ class SmartCleanupItem {
     this.duplicateGroupId,
     this.isSuggestedKeep = false,
     this.rebuildNote,
+    this.itemKind = SmartCleanupItemKind.oldFile,
+    this.appName,
+    this.consequence,
+    this.regenerationRequirement,
+    this.requiresAdmin = false,
+    this.isIrreversible = false,
+    this.isProtectedByActiveProcess = false,
+    this.packageCleanupOption,
   });
 
   /// Absolute path on disk.
@@ -132,7 +192,31 @@ class SmartCleanupItem {
   /// Optional note explaining how a regenerable item is rebuilt.
   final String? rebuildNote;
 
-  /// Whether this item can be selected and moved to Recovery.
+  /// Detailed classification kind (`CLN-01` to `CLN-06`).
+  final SmartCleanupItemKind itemKind;
+
+  /// Recognised application name, if applicable (`CLN-01`).
+  final String? appName;
+
+  /// Plain-language consequence of removing this item (`CLN-07`).
+  final String? consequence;
+
+  /// Plain-language explanation of what must be regenerated (`CLN-07`).
+  final String? regenerationRequirement;
+
+  /// Whether executing this item requires administrator authorisation (`CLN-10`).
+  final bool requiresAdmin;
+
+  /// Whether removal bypasses file Recovery (e.g. native package cleanup).
+  final bool isIrreversible;
+
+  /// Whether this item is protected due to a running app/dev process (`CLN-06`).
+  final bool isProtectedByActiveProcess;
+
+  /// Backing native package cleanup option for [SmartCleanupItemKind.packageArtifact].
+  final PostUpdateCleanupOption? packageCleanupOption;
+
+  /// Whether this item can be selected and included in a cleanup plan.
   bool get isSelectable => group != SmartCleanupGroup.protected;
 
   /// Human-friendly description of when the file was last opened or why we
@@ -255,4 +339,168 @@ class SmartCleanupMoveResult {
 
   /// Paths that could not be moved.
   final List<String> failedPaths;
+}
+
+/// A deduplicated entry inside a [SmartCleanupPlan] (`CLN-07`, `CLN-08`).
+class SmartCleanupPlanEntry {
+  /// Creates a [SmartCleanupPlanEntry].
+  const SmartCleanupPlanEntry({
+    required this.item,
+    required this.potentialSavingsBytes,
+    required this.consequence,
+    required this.regenerationRequirement,
+    required this.isPackageArtifact,
+  });
+
+  /// Underlying cleanup item.
+  final SmartCleanupItem item;
+
+  /// Honest deduplicated potential saving in bytes.
+  final int potentialSavingsBytes;
+
+  /// Plain-language consequence of executing this entry.
+  final String consequence;
+
+  /// What must be regenerated or why it cannot be regenerated.
+  final String regenerationRequirement;
+
+  /// Whether this entry runs via native package manager cleanup (`CLN-04`)
+  /// rather than moving files to Recovery.
+  final bool isPackageArtifact;
+}
+
+/// One deduplicated Smart Cleanup plan requiring explicit user approval
+/// (`CLN-07`, `CLN-08`).
+class SmartCleanupPlan {
+  /// Creates a [SmartCleanupPlan].
+  const SmartCleanupPlan({
+    required this.planId,
+    required this.createdAt,
+    required this.entries,
+    required this.potentialSavingsBytes,
+    required this.recoverableBytes,
+    required this.immediateReclaimCandidateBytes,
+    required this.requiresAdminAuth,
+    required this.hasIrreversibleItems,
+    this.deduplicatedOverlapCount = 0,
+    this.skippedProtectedPaths = const <String>[],
+    this.warnings = const <String>[],
+  });
+
+  /// Unique plan identifier.
+  final String planId;
+
+  /// UTC timestamp when the plan was constructed.
+  final DateTime createdAt;
+
+  /// Deduplicated, non-overlapping entries to clean.
+  final List<SmartCleanupPlanEntry> entries;
+
+  /// Total estimated potential savings across all deduplicated entries.
+  final int potentialSavingsBytes;
+
+  /// Bytes that will move to Recovery (still on disk until Recovery is emptied).
+  final int recoverableBytes;
+
+  /// Bytes from native package artifacts that free disk space immediately.
+  final int immediateReclaimCandidateBytes;
+
+  /// Whether executing this plan requires administrator authorisation (`CLN-10`).
+  final bool requiresAdminAuth;
+
+  /// Whether any entry bypasses file Recovery (e.g. native package cleanup).
+  final bool hasIrreversibleItems;
+
+  /// Number of overlapping/duplicate selections collapsed during deduplication.
+  final int deduplicatedOverlapCount;
+
+  /// Protected paths that were excluded from the plan.
+  final List<String> skippedProtectedPaths;
+
+  /// Plain-language warnings surfaced before approval.
+  final List<String> warnings;
+
+  /// Whether there is at least one actionable entry.
+  bool get isEmpty => entries.isEmpty;
+
+  /// Recoverable file/folder entries routed through Recovery.
+  List<SmartCleanupPlanEntry> get recoverableEntries => entries
+      .where((entry) => !entry.isPackageArtifact)
+      .toList(growable: false);
+
+  /// Native package manager artifact entries (`CLN-04`).
+  List<SmartCleanupPlanEntry> get packageArtifactEntries => entries
+      .where((entry) => entry.isPackageArtifact)
+      .toList(growable: false);
+}
+
+/// Result of executing an approved [SmartCleanupPlan], measuring actual
+/// reclaimed disk space separately from Recovery (`CLN-09`, `CLN-10`).
+class SmartCleanupExecutionResult {
+  /// Creates a [SmartCleanupExecutionResult].
+  const SmartCleanupExecutionResult({
+    required this.planId,
+    required this.movedCount,
+    required this.packageCleanupsCompleted,
+    required this.potentialSavingsBytes,
+    required this.heldInRecoveryBytes,
+    required this.actuallyReclaimedBytes,
+    required this.reconciliationNote,
+    this.measuredFreeSpaceBeforeBytes,
+    this.measuredFreeSpaceAfterBytes,
+    this.movedPaths = const <String>[],
+    this.trashEntryIds = const <int>[],
+    this.failedPaths = const <String>[],
+    this.operationId,
+    this.adminAuthCancelled = false,
+    this.errorMessage,
+  });
+
+  /// Executed plan identifier.
+  final String planId;
+
+  /// Number of files/folders moved to Recovery.
+  final int movedCount;
+
+  /// Number of native package cleanup tasks completed.
+  final int packageCleanupsCompleted;
+
+  /// Total potential savings of the approved plan.
+  final int potentialSavingsBytes;
+
+  /// Bytes moved to Recovery (still occupying disk space until emptied).
+  final int heldInRecoveryBytes;
+
+  /// Actual disk space freed by execution (strictly separate from Recovery).
+  final int actuallyReclaimedBytes;
+
+  /// Plain-language summary explaining Recovery vs actual freed space.
+  final String reconciliationNote;
+
+  /// Measured free space on target volume before execution, if available.
+  final int? measuredFreeSpaceBeforeBytes;
+
+  /// Measured free space on target volume after execution, if available.
+  final int? measuredFreeSpaceAfterBytes;
+
+  /// Original paths moved to Recovery.
+  final List<String> movedPaths;
+
+  /// Created Recovery (`trash_index`) entry IDs for Undo.
+  final List<int> trashEntryIds;
+
+  /// Paths or package tasks that failed.
+  final List<String> failedPaths;
+
+  /// Shared operation pipeline ID if executed via `OperationPipeline`.
+  final String? operationId;
+
+  /// Whether execution stopped because administrator authentication was cancelled.
+  final bool adminAuthCancelled;
+
+  /// Error message if any failure occurred.
+  final String? errorMessage;
+
+  /// Total completed items (Recovery moves + package cleanups).
+  int get totalCompletedCount => movedCount + packageCleanupsCompleted;
 }

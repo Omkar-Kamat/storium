@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:storage_keeper/core/auth/auth.dart';
 import 'package:storage_keeper/core/services/notification_service.dart';
 import 'package:storage_keeper/features/updates/domain/update_models.dart';
 import 'package:storage_keeper/features/updates/domain/update_service.dart';
@@ -11,13 +12,24 @@ class UpdatesController extends ChangeNotifier {
   UpdatesController({
     required this._service,
     this._notificationService,
+    this._adminSessionService,
     this.backgroundCheckInterval = const Duration(minutes: 30),
     this.enablePeriodicBackgroundChecks = true,
     DateTime Function()? clock,
-  }) : _clock = clock ?? DateTime.now;
+  }) : _clock = clock ?? DateTime.now {
+    final sessionService = _adminSessionService;
+    if (sessionService != null) {
+      _adminSessionStatus = sessionService.currentStatus;
+      _adminStatusSub = sessionService.statusStream.listen((status) {
+        _adminSessionStatus = status;
+        _notify();
+      });
+    }
+  }
 
   final UpdateService _service;
   final DesktopNotificationService? _notificationService;
+  final AdminSessionService? _adminSessionService;
 
   /// Interval between automatic background checks while the screen is active.
   final Duration backgroundCheckInterval;
@@ -60,6 +72,11 @@ class UpdatesController extends ChangeNotifier {
 
   Timer? _backgroundTimer;
   Future<void>? _activeCheck;
+  StreamSubscription<AdminSessionStatus>? _adminStatusSub;
+  AdminSessionStatus? _adminSessionStatus;
+
+  /// Current administrator session status, when connected.
+  AdminSessionStatus? get adminSessionStatus => _adminSessionStatus;
 
   /// Most recent update snapshot, if any.
   UpdateCheckSnapshot? get snapshot => _snapshot;
@@ -626,6 +643,11 @@ class UpdatesController extends ChangeNotifier {
     }
   }
 
+  /// Immediately locks any active administrator maintenance session.
+  Future<void> lockAdminSession() async {
+    await _adminSessionService?.lockNow();
+  }
+
   void _notify() {
     if (!_disposed) {
       notifyListeners();
@@ -637,6 +659,7 @@ class UpdatesController extends ChangeNotifier {
     _disposed = true;
     _backgroundTimer?.cancel();
     _backgroundTimer = null;
+    unawaited(_adminStatusSub?.cancel());
     super.dispose();
   }
 }

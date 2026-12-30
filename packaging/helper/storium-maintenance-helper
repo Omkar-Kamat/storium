@@ -1,0 +1,1048 @@
+#!/usr/bin/python3
+"""Storium restricted root maintenance helper (D-Bus system service).
+
+Exposes typed maintenance operations over the system D-Bus
+(`io.github.omkarkamat.storium.Maintenance`) gated by Polkit (`auth_admin`)
+and a bounded, caller-bound in-memory session.
+
+Security invariants:
+- Never executes shell strings, arbitrary commands, or caller-supplied paths.
+- Verifies real D-Bus peer identity (UID, PID, /proc/<pid>/stat starttime,
+  and systemd-logind session) on every request; ignores client-supplied IDs.
+- Binds sessions to (sender, uid, pid, starttime, logind_session, scope_digest).
+- Revokes sessions immediately on LockSession, inactivity timeout, hard max
+  lifetime, D-Bus NameOwnerChanged disconnect, or logind screen lock.
+- Never SIGKILLs an active package-manager transaction; lets the current
+  atomic command finish before tearing down a revoked/expired session.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import secrets
+import signal
+import stat
+import subprocess
+import sys
+import threading
+import time
+from dataclasses import dataclass, field
+from typing import Any, Callable
+
+import gi
+
+gi.require_version("Gio", "2.0")
+gi.require_version("GLib", "2.0")
+from gi.repository import Gio, GLib  # noqa: E402
+
+BUS_NAME = "io.github.omkarkamat.storium.Maintenance"
+OBJECT_PATH = "/io/github/omkarkamat/storium/Maintenance"
+INTERFACE_NAME = "io.github.omkarkamat.storium.Maintenance"
+
+POLKIT_ACTION_SESSION = "io.github.omkarkamat.storium.maintenance.session"
+POLKIT_ACTION_PER_OP = "io.github.omkarkamat.storium.maintenance.per-op"
+POLKIT_ACTION_DESTRUCTIVE = "io.github.omkarkamat.storium.maintenance.system-destructive"
+
+VALID_TIMEOUT_MINUTES = (5, 15, 30, 60)
+DEFAULT_TIMEOUT_MINUTES = 15
+HARD_MAX_LIFETIME_SECONDS = 3600  # 60 minutes hard cap (120m if 60m timeout)
+MAX_APT_PACKAGES = 500
+MAX_SNAP_NAMES = 200
+MAX_SNAP_REVISIONS = 200
+MAX_FLATPAK_IDS = 200
+
+APT_PACKAGE_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9.+\-:]{0,127}$")
+SNAP_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9\-]{0,63}$")
+SNAP_REVISION_RE = re.compile(r"^[0-9]{1,12}$")
+FLATPAK_ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._\-]{0,254}$")
+
+ALLOWED_OPERATIONS = frozenset(
+    {
+        "apt.refresh",
+        "apt.upgrade",
+        "apt.autoremove",
+        "apt.clean",
+        "apt.remove",
+        "snap.refresh",
+        "snap.remove",
+        "snap.remove_revision",
+        "flatpak.update",
+        "flatpak.uninstall",
+        "flatpak.uninstall_unused",
+        "logs.prune_rotated",
+        "crash.prune_reports",
+        "system.reboot",
+    }
+)
+
+HIGH_RISK_OPERATIONS = frozenset({"system.reboot"})
+
+CLEAN_ENV = {
+    "PATH": "/usr/sbin:/usr/bin:/sbin:/bin",
+    "DEBIAN_FRONTEND": "noninteractive",
+    "LC_ALL": "C.UTF-8",
+    "LANG": "C.UTF-8",
+}
+
+INTROSPECTION_XML = f"""
+<node>
+  <interface name="{INTERFACE_NAME}">
+    <method name="OpenSession">
+      <arg type="s" name="mode" direction="in"/>
+      <arg type="u" name="inactivity_timeout_minutes" direction="in"/>
+      <arg type="as" name="allowed_operations" direction="in"/>
+      <arg type="s" name="plan_digest" direction="in"/>
+      <arg type="b" name="lock_on_screen_lock" direction="in"/>
+      <arg type="s" name="session_id" direction="out"/>
+      <arg type="t" name="expires_at_epoch_ms" direction="out"/>
+    </method>
+    <method name="ExecuteOperation">
+      <arg type="s" name="session_id" direction="in"/>
+      <arg type="s" name="operation_id" direction="in"/>
+      <arg type="s" name="payload_json" direction="in"/>
+      <arg type="i" name="exit_code" direction="out"/>
+      <arg type="s" name="stdout_text" direction="out"/>
+      <arg type="s" name="stderr_text" direction="out"/>
+    </method>
+    <method name="LockSession">
+      <arg type="s" name="session_id" direction="in"/>
+      <arg type="b" name="revoked" direction="out"/>
+    </method>
+    <method name="GetSessionStatus">
+      <arg type="s" name="session_id" direction="in"/>
+      <arg type="b" name="active" direction="out"/>
+      <arg type="t" name="expires_at_epoch_ms" direction="out"/>
+      <arg type="s" name="state" direction="out"/>
+    </method>
+    <signal name="SessionRevoked">
+      <arg type="s" name="session_id"/>
+      <arg type="s" name="reason"/>
+    </signal>
+  </interface>
+</node>
+"""
+
+
+class HelperError(Exception):
+    """Typed error mapped to a structured D-Bus error name."""
+
+    def __init__(self, dbus_error: str, message: str) -> None:
+        super().__init__(message)
+        self.dbus_error = dbus_error
+        self.message = message
+
+
+@dataclass(frozen=True)
+class CallerIdentity:
+    """Verified D-Bus caller identity."""
+
+    sender: str
+    uid: int
+    pid: int
+    proc_starttime: str
+    logind_session_id: str
+
+
+@dataclass
+class MaintenanceSession:
+    """In-memory bounded maintenance session."""
+
+    session_id: str
+    identity: CallerIdentity
+    mode: str  # "per_session" | "per_batch" | "per_operation"
+    allowed_operations: frozenset[str]
+    plan_digest: str
+    inactivity_timeout_sec: int
+    lock_on_screen_lock: bool
+    created_at: float
+    last_activity_at: float
+    hard_expires_at: float
+    in_flight: bool = False
+    revoked: bool = False
+    revoke_reason: str = ""
+    batch_consumed: bool = False
+
+    @property
+    def expires_at(self) -> float:
+        return min(
+            self.last_activity_at + self.inactivity_timeout_sec,
+            self.hard_expires_at,
+        )
+
+
+def read_proc_starttime(pid: int) -> str:
+    """Reads field 22 (starttime) from /proc/<pid>/stat to defeat PID reuse."""
+    stat_path = f"/proc/{pid}/stat"
+    try:
+        with open(stat_path, "r", encoding="utf-8", errors="replace") as fh:
+            raw = fh.read().strip()
+    except OSError as exc:
+        raise HelperError(
+            "io.github.omkarkamat.storium.Error.AccessDenied",
+            f"Unable to verify caller process {pid}: {exc}",
+        ) from exc
+
+    rparen = raw.rfind(")")
+    if rparen == -1:
+        raise HelperError(
+            "io.github.omkarkamat.storium.Error.AccessDenied",
+            "Malformed /proc stat entry for caller.",
+        )
+    fields_after_comm = raw[rparen + 2 :].split()
+    # Field 22 in /proc/pid/stat is index 19 after comm (field 2).
+    if len(fields_after_comm) <= 19:
+        raise HelperError(
+            "io.github.omkarkamat.storium.Error.AccessDenied",
+            "Incomplete /proc stat entry for caller.",
+        )
+    return fields_after_comm[19]
+
+
+def validate_apt_packages(packages: Any) -> list[str]:
+    """Validates a list of APT package names against strict Debian rules."""
+    if not isinstance(packages, list) or not packages:
+        raise HelperError(
+            "io.github.omkarkamat.storium.Error.InvalidArguments",
+            "packages must be a non-empty list of strings.",
+        )
+    if len(packages) > MAX_APT_PACKAGES:
+        raise HelperError(
+            "io.github.omkarkamat.storium.Error.InvalidArguments",
+            f"Too many APT packages (max {MAX_APT_PACKAGES}).",
+        )
+    validated: list[str] = []
+    for pkg in packages:
+        if (
+            not isinstance(pkg, str)
+            or not pkg
+            or pkg.startswith("-")
+            or ".." in pkg
+            or not APT_PACKAGE_RE.match(pkg)
+        ):
+            raise HelperError(
+                "io.github.omkarkamat.storium.Error.InvalidArguments",
+                f"Invalid APT package name: {pkg!r}",
+            )
+        validated.append(pkg)
+    return validated
+
+
+def validate_snap_names(snaps: Any) -> list[str]:
+    """Validates a list of Snap package names."""
+    if not isinstance(snaps, list) or not snaps:
+        raise HelperError(
+            "io.github.omkarkamat.storium.Error.InvalidArguments",
+            "snaps must be a non-empty list of strings.",
+        )
+    if len(snaps) > MAX_SNAP_NAMES:
+        raise HelperError(
+            "io.github.omkarkamat.storium.Error.InvalidArguments",
+            f"Too many Snap packages (max {MAX_SNAP_NAMES}).",
+        )
+    validated: list[str] = []
+    for name in snaps:
+        if (
+            not isinstance(name, str)
+            or not name
+            or name.startswith("-")
+            or not SNAP_NAME_RE.match(name)
+        ):
+            raise HelperError(
+                "io.github.omkarkamat.storium.Error.InvalidArguments",
+                f"Invalid Snap package name: {name!r}",
+            )
+        validated.append(name)
+    return validated
+
+
+def validate_snap_revisions(targets: Any) -> list[tuple[str, str]]:
+    """Validates a list of {name, revision} objects for Snap removal."""
+    if not isinstance(targets, list) or not targets:
+        raise HelperError(
+            "io.github.omkarkamat.storium.Error.InvalidArguments",
+            "targets must be a non-empty list.",
+        )
+    if len(targets) > MAX_SNAP_REVISIONS:
+        raise HelperError(
+            "io.github.omkarkamat.storium.Error.InvalidArguments",
+            f"Too many Snap revisions (max {MAX_SNAP_REVISIONS}).",
+        )
+    validated: list[tuple[str, str]] = []
+    for item in targets:
+        if not isinstance(item, dict):
+            raise HelperError(
+                "io.github.omkarkamat.storium.Error.InvalidArguments",
+                "Each Snap target must be an object.",
+            )
+        name = item.get("name")
+        revision = item.get("revision")
+        if (
+            not isinstance(name, str)
+            or not name
+            or name.startswith("-")
+            or not SNAP_NAME_RE.match(name)
+        ):
+            raise HelperError(
+                "io.github.omkarkamat.storium.Error.InvalidArguments",
+                f"Invalid Snap name: {name!r}",
+            )
+        if not isinstance(revision, str) or not SNAP_REVISION_RE.match(revision):
+            raise HelperError(
+                "io.github.omkarkamat.storium.Error.InvalidArguments",
+                f"Invalid Snap revision: {revision!r}",
+            )
+        validated.append((name, revision))
+    return validated
+
+
+def validate_flatpak_ids(packages: Any) -> list[str]:
+    """Validates a list of system Flatpak application/runtime IDs."""
+    if not isinstance(packages, list) or not packages:
+        raise HelperError(
+            "io.github.omkarkamat.storium.Error.InvalidArguments",
+            "packages must be a non-empty list of Flatpak IDs.",
+        )
+    if len(packages) > MAX_FLATPAK_IDS:
+        raise HelperError(
+            "io.github.omkarkamat.storium.Error.InvalidArguments",
+            f"Too many Flatpak IDs (max {MAX_FLATPAK_IDS}).",
+        )
+    validated: list[str] = []
+    for app_id in packages:
+        if (
+            not isinstance(app_id, str)
+            or not app_id
+            or app_id.startswith("-")
+            or ".." in app_id
+            or not FLATPAK_ID_RE.match(app_id)
+        ):
+            raise HelperError(
+                "io.github.omkarkamat.storium.Error.InvalidArguments",
+                f"Invalid Flatpak application ID: {app_id!r}",
+            )
+        validated.append(app_id)
+    return validated
+
+
+def _matches_rotated_log(filename: str) -> bool:
+    if filename.endswith(".gz") or filename.endswith(".old"):
+        return True
+    dot_idx = filename.rfind(".")
+    if dot_idx > 0 and filename[dot_idx + 1 :].isdigit():
+        return True
+    return False
+
+
+def _matches_crash_report(filename: str) -> bool:
+    return (
+        filename.endswith(".crash")
+        or filename.endswith(".upload")
+        or filename.endswith(".uploaded")
+    )
+
+
+def safe_prune_directory(
+    root_path: str,
+    *,
+    max_depth: int,
+    matcher: Callable[[str], bool],
+) -> tuple[int, str]:
+    """Safely prunes matching regular files without following symlinks."""
+    if not os.path.isdir(root_path):
+        return (0, "")
+
+    deleted = 0
+    errors: list[str] = []
+
+    def _walk_dir(dir_fd: int, depth: int) -> None:
+        nonlocal deleted
+        try:
+            with os.scandir(dir_fd) as it:
+                entries = list(it)
+        except OSError as exc:
+            errors.append(str(exc))
+            return
+
+        for entry in entries:
+            name = entry.name
+            if name in (".", ".."):
+                continue
+            try:
+                st = os.lstat(name, dir_fd=dir_fd)
+            except OSError:
+                continue
+
+            if stat.S_ISLNK(st.st_mode):
+                # Never follow symlinks inside /var/log or /var/crash.
+                continue
+
+            if stat.S_ISDIR(st.st_mode):
+                if depth < max_depth:
+                    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | os.O_NOFOLLOW
+                    try:
+                        sub_fd = os.open(name, flags, dir_fd=dir_fd)
+                    except OSError:
+                        continue
+                    try:
+                        _walk_dir(sub_fd, depth + 1)
+                    finally:
+                        os.close(sub_fd)
+                continue
+
+            if stat.S_ISREG(st.st_mode) and matcher(name):
+                try:
+                    os.unlink(name, dir_fd=dir_fd)
+                    deleted += 1
+                except OSError as exc:
+                    errors.append(f"{name}: {exc}")
+
+    root_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | os.O_NOFOLLOW
+    try:
+        root_fd = os.open(root_path, root_flags)
+    except OSError as exc:
+        return (1, f"Unable to open {root_path}: {exc}")
+
+    try:
+        _walk_dir(root_fd, 1)
+    finally:
+        os.close(root_fd)
+
+    if errors:
+        return (1, "\n".join(errors))
+    return (0, f"Removed {deleted} file(s) from {root_path}.")
+
+
+class MaintenanceService:
+    """Core state machine and execution engine for Storium's root helper."""
+
+    def __init__(
+        self,
+        *,
+        identity_resolver: Callable[[str], CallerIdentity],
+        polkit_authorizer: Callable[[CallerIdentity, str], tuple[bool, bool]],
+        command_runner: Callable[[list[str]], tuple[int, str, str]] | None = None,
+        clock: Callable[[], float] | None = None,
+        log_root: str = "/var/log",
+        crash_root: str = "/var/crash",
+        on_session_revoked: Callable[[str, str], None] | None = None,
+    ) -> None:
+        self._identity_resolver = identity_resolver
+        self._polkit_authorizer = polkit_authorizer
+        self._command_runner = command_runner or self._default_command_runner
+        self._clock = clock or time.monotonic
+        self._log_root = log_root
+        self._crash_root = crash_root
+        self._on_session_revoked = on_session_revoked
+        self._lock = threading.Lock()
+        self._sessions: dict[str, MaintenanceSession] = {}
+
+    @staticmethod
+    def _default_command_runner(cmd: list[str]) -> tuple[int, str, str]:
+        proc = subprocess.run(
+            cmd,
+            env=CLEAN_ENV,
+            shell=False,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return (proc.returncode, proc.stdout or "", proc.stderr or "")
+
+    def open_session(
+        self,
+        *,
+        sender: str,
+        mode: str,
+        inactivity_timeout_minutes: int,
+        allowed_operations: list[str],
+        plan_digest: str,
+        lock_on_screen_lock: bool,
+    ) -> tuple[str, int]:
+        if mode not in ("per_session", "per_batch", "per_operation"):
+            raise HelperError(
+                "io.github.omkarkamat.storium.Error.InvalidArguments",
+                f"Unsupported auth mode: {mode!r}",
+            )
+        if inactivity_timeout_minutes not in VALID_TIMEOUT_MINUTES:
+            raise HelperError(
+                "io.github.omkarkamat.storium.Error.InvalidArguments",
+                f"Invalid timeout {inactivity_timeout_minutes}; expected one of {VALID_TIMEOUT_MINUTES}.",
+            )
+        if not allowed_operations:
+            raise HelperError(
+                "io.github.omkarkamat.storium.Error.InvalidArguments",
+                "allowed_operations must not be empty.",
+            )
+        for op in allowed_operations:
+            if op not in ALLOWED_OPERATIONS:
+                raise HelperError(
+                    "io.github.omkarkamat.storium.Error.InvalidArguments",
+                    f"Unsupported operation ID: {op!r}",
+                )
+
+        identity = self._identity_resolver(sender)
+
+        action_id = (
+            POLKIT_ACTION_PER_OP
+            if mode == "per_operation"
+            else POLKIT_ACTION_SESSION
+        )
+        if any(op in HIGH_RISK_OPERATIONS for op in allowed_operations):
+            action_id = POLKIT_ACTION_DESTRUCTIVE
+
+        authorized, _is_challenge = self._polkit_authorizer(identity, action_id)
+        if not authorized:
+            raise HelperError(
+                "io.github.omkarkamat.storium.Error.AuthenticationCancelled",
+                "Administrator authentication was cancelled or denied.",
+            )
+
+        now = self._clock()
+        timeout_sec = inactivity_timeout_minutes * 60
+        hard_cap_sec = max(HARD_MAX_LIFETIME_SECONDS, timeout_sec * 2)
+        session_id = secrets.token_hex(16)
+
+        session = MaintenanceSession(
+            session_id=session_id,
+            identity=identity,
+            mode=mode,
+            allowed_operations=frozenset(allowed_operations),
+            plan_digest=plan_digest,
+            inactivity_timeout_sec=timeout_sec,
+            lock_on_screen_lock=lock_on_screen_lock,
+            created_at=now,
+            last_activity_at=now,
+            hard_expires_at=now + hard_cap_sec,
+        )
+
+        with self._lock:
+            self._sessions[session_id] = session
+
+        expires_ms = int((time.time() + (session.expires_at - now)) * 1000)
+        return (session_id, expires_ms)
+
+    def _validate_caller_and_session(
+        self,
+        *,
+        sender: str,
+        session_id: str,
+        operation_id: str | None = None,
+    ) -> MaintenanceSession:
+        caller = self._identity_resolver(sender)
+        with self._lock:
+            session = self._sessions.get(session_id)
+            if session is None:
+                raise HelperError(
+                    "io.github.omkarkamat.storium.Error.SessionExpired",
+                    "Maintenance session does not exist or has already ended.",
+                )
+            if (
+                session.identity.sender != caller.sender
+                or session.identity.uid != caller.uid
+                or session.identity.pid != caller.pid
+                or session.identity.proc_starttime != caller.proc_starttime
+                or session.identity.logind_session_id != caller.logind_session_id
+            ):
+                raise HelperError(
+                    "io.github.omkarkamat.storium.Error.AccessDenied",
+                    "Caller identity does not match the authorised maintenance session.",
+                )
+            if session.revoked:
+                raise HelperError(
+                    "io.github.omkarkamat.storium.Error.SessionRevoked",
+                    f"Maintenance session was revoked ({session.revoke_reason}).",
+                )
+            now = self._clock()
+            if now >= session.expires_at:
+                session.revoked = True
+                session.revoke_reason = "expired"
+                raise HelperError(
+                    "io.github.omkarkamat.storium.Error.SessionExpired",
+                    "Maintenance session expired due to timeout.",
+                )
+            if session.mode == "per_operation" and session.batch_consumed:
+                raise HelperError(
+                    "io.github.omkarkamat.storium.Error.SessionExpired",
+                    "Per-operation authorisation already consumed.",
+                )
+            if operation_id is not None:
+                if operation_id not in ALLOWED_OPERATIONS:
+                    raise HelperError(
+                        "io.github.omkarkamat.storium.Error.InvalidArguments",
+                        f"Unsupported operation: {operation_id!r}",
+                    )
+                if operation_id not in session.allowed_operations:
+                    raise HelperError(
+                        "io.github.omkarkamat.storium.Error.ScopeExceeded",
+                        f"Operation {operation_id!r} is outside the approved session scope.",
+                    )
+            return session
+
+    def execute_operation(
+        self,
+        *,
+        sender: str,
+        session_id: str,
+        operation_id: str,
+        payload_json: str,
+    ) -> tuple[int, str, str]:
+        try:
+            payload = json.loads(payload_json) if payload_json.strip() else {}
+        except json.JSONDecodeError as exc:
+            raise HelperError(
+                "io.github.omkarkamat.storium.Error.InvalidArguments",
+                f"Malformed JSON payload: {exc}",
+            ) from exc
+
+        if not isinstance(payload, dict):
+            raise HelperError(
+                "io.github.omkarkamat.storium.Error.InvalidArguments",
+                "Payload must be a JSON object.",
+            )
+
+        session = self._validate_caller_and_session(
+            sender=sender,
+            session_id=session_id,
+            operation_id=operation_id,
+        )
+
+        # Validate arguments BEFORE marking in_flight or touching tools.
+        cmd = self._build_command(operation_id, payload)
+
+        with self._lock:
+            session.in_flight = True
+            session.last_activity_at = self._clock()
+            if session.mode == "per_operation":
+                session.batch_consumed = True
+
+        try:
+            if operation_id == "logs.prune_rotated":
+                code, msg = safe_prune_directory(
+                    self._log_root,
+                    max_depth=3,
+                    matcher=_matches_rotated_log,
+                )
+                return (code, msg if code == 0 else "", msg if code != 0 else "")
+            if operation_id == "crash.prune_reports":
+                code, msg = safe_prune_directory(
+                    self._crash_root,
+                    max_depth=1,
+                    matcher=_matches_crash_report,
+                )
+                return (code, msg if code == 0 else "", msg if code != 0 else "")
+
+            assert cmd is not None
+            return self._command_runner(cmd)
+        finally:
+            with self._lock:
+                session.in_flight = False
+                session.last_activity_at = self._clock()
+                if session.revoked:
+                    self._sessions.pop(session_id, None)
+
+    def _build_command(
+        self, operation_id: str, payload: dict[str, Any]
+    ) -> list[str] | None:
+        if operation_id == "apt.refresh":
+            return ["/usr/bin/apt-get", "update"]
+        if operation_id == "apt.upgrade":
+            pkgs = validate_apt_packages(payload.get("packages"))
+            return [
+                "/usr/bin/apt-get",
+                "install",
+                "-y",
+                "--only-upgrade",
+                "--",
+                *pkgs,
+            ]
+        if operation_id == "apt.autoremove":
+            return ["/usr/bin/apt-get", "autoremove", "--purge", "-y"]
+        if operation_id == "apt.clean":
+            return ["/usr/bin/apt-get", "clean"]
+        if operation_id == "apt.remove":
+            pkgs = validate_apt_packages(payload.get("packages"))
+            return ["/usr/bin/apt-get", "remove", "-y", "--", *pkgs]
+        if operation_id == "snap.refresh":
+            snaps = validate_snap_names(payload.get("snaps"))
+            return ["/usr/bin/snap", "refresh", "--", *snaps]
+        if operation_id == "snap.remove":
+            snaps = validate_snap_names(payload.get("snaps"))
+            return ["/usr/bin/snap", "remove", "--", *snaps]
+        if operation_id == "snap.remove_revision":
+            targets = validate_snap_revisions(payload.get("targets"))
+            # Verify each target is disabled before removing.
+            self._verify_snap_revisions_disabled(targets)
+            # Execute one snap remove per target? Single target or batch:
+            # We only allow a single {name, revision} or run sequentially in caller;
+            # here we support 1 target per call for exact exit-code attribution.
+            if len(targets) != 1:
+                raise HelperError(
+                    "io.github.omkarkamat.storium.Error.InvalidArguments",
+                    "snap.remove_revision accepts exactly 1 target per call.",
+                )
+            name, rev = targets[0]
+            return ["/usr/bin/snap", "remove", name, f"--revision={rev}"]
+        if operation_id == "flatpak.update":
+            ids = validate_flatpak_ids(payload.get("packages"))
+            return [
+                "/usr/bin/flatpak",
+                "update",
+                "--system",
+                "-y",
+                "--noninteractive",
+                "--",
+                *ids,
+            ]
+        if operation_id == "flatpak.uninstall":
+            ids = validate_flatpak_ids(payload.get("packages"))
+            return [
+                "/usr/bin/flatpak",
+                "uninstall",
+                "--system",
+                "-y",
+                "--noninteractive",
+                "--",
+                *ids,
+            ]
+        if operation_id == "flatpak.uninstall_unused":
+            return [
+                "/usr/bin/flatpak",
+                "uninstall",
+                "--system",
+                "--unused",
+                "-y",
+                "--noninteractive",
+            ]
+        if operation_id in ("logs.prune_rotated", "crash.prune_reports"):
+            return None
+        if operation_id == "system.reboot":
+            return ["/usr/bin/systemctl", "reboot"]
+        raise HelperError(
+            "io.github.omkarkamat.storium.Error.InvalidArguments",
+            f"Unsupported operation: {operation_id!r}",
+        )
+
+    def _verify_snap_revisions_disabled(
+        self, targets: list[tuple[str, str]]
+    ) -> None:
+        code, stdout, _ = self._command_runner(["/usr/bin/snap", "list", "--all"])
+        if code != 0:
+            raise HelperError(
+                "io.github.omkarkamat.storium.Error.CommandFailed",
+                "Unable to verify Snap revision state before removal.",
+            )
+        disabled_pairs: set[tuple[str, str]] = set()
+        for line in stdout.splitlines()[1:]:
+            cols = line.split()
+            if len(cols) >= 6 and "disabled" in cols[5].split(","):
+                disabled_pairs.add((cols[0], cols[2]))
+        for name, rev in targets:
+            if (name, rev) not in disabled_pairs:
+                raise HelperError(
+                    "io.github.omkarkamat.storium.Error.InvalidArguments",
+                    f"Snap {name} revision {rev} is not marked disabled.",
+                )
+
+    def lock_session(self, *, sender: str, session_id: str) -> bool:
+        session = self._validate_caller_and_session(
+            sender=sender,
+            session_id=session_id,
+        )
+        return self._revoke_session(session, reason="manual_lock")
+
+    def get_session_status(
+        self, *, sender: str, session_id: str
+    ) -> tuple[bool, int, str]:
+        try:
+            session = self._validate_caller_and_session(
+                sender=sender,
+                session_id=session_id,
+            )
+            remaining = max(0.0, session.expires_at - self._clock())
+            expires_ms = int((time.time() + remaining) * 1000)
+            return (True, expires_ms, "active")
+        except HelperError as exc:
+            if exc.dbus_error.endswith("SessionRevoked"):
+                return (False, 0, "revoked")
+            if exc.dbus_error.endswith("SessionExpired"):
+                return (False, 0, "expired")
+            raise
+
+    def revoke_by_sender(self, sender: str, reason: str = "client_disconnected") -> None:
+        with self._lock:
+            matching = [
+                s for s in self._sessions.values() if s.identity.sender == sender
+            ]
+        for session in matching:
+            self._revoke_session(session, reason=reason)
+
+    def revoke_by_logind_session(
+        self, logind_session_id: str, reason: str = "screen_locked"
+    ) -> None:
+        with self._lock:
+            matching = [
+                s
+                for s in self._sessions.values()
+                if s.lock_on_screen_lock
+                and s.identity.logind_session_id == logind_session_id
+            ]
+        for session in matching:
+            self._revoke_session(session, reason=reason)
+
+    def _revoke_session(self, session: MaintenanceSession, *, reason: str) -> bool:
+        with self._lock:
+            if session.revoked:
+                return False
+            session.revoked = True
+            session.revoke_reason = reason
+            if not session.in_flight:
+                self._sessions.pop(session.session_id, None)
+        if self._on_session_revoked is not None:
+            self._on_session_revoked(session.session_id, reason)
+        return True
+
+
+class DbusMaintenanceDaemon:
+    """Binds MaintenanceService to the system D-Bus with Polkit and logind."""
+
+    def __init__(self) -> None:
+        self._bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+        self._node_info = Gio.DBusNodeInfo.new_for_xml(INTROSPECTION_XML)
+        self._service = MaintenanceService(
+            identity_resolver=self._resolve_caller_identity,
+            polkit_authorizer=self._check_polkit,
+            on_session_revoked=self._emit_session_revoked,
+        )
+        self._loop = GLib.MainLoop()
+
+    def _resolve_caller_identity(self, sender: str) -> CallerIdentity:
+        uid_res = self._bus.call_sync(
+            "org.freedesktop.DBus",
+            "/org/freedesktop/DBus",
+            "org.freedesktop.DBus",
+            "GetConnectionUnixUser",
+            GLib.Variant("(s)", (sender,)),
+            GLib.VariantType("(u)"),
+            Gio.DBusCallFlags.NONE,
+            5000,
+            None,
+        )
+        uid = int(uid_res.unpack()[0])
+
+        pid_res = self._bus.call_sync(
+            "org.freedesktop.DBus",
+            "/org/freedesktop/DBus",
+            "org.freedesktop.DBus",
+            "GetConnectionUnixProcessID",
+            GLib.Variant("(s)", (sender,)),
+            GLib.VariantType("(u)"),
+            Gio.DBusCallFlags.NONE,
+            5000,
+            None,
+        )
+        pid = int(pid_res.unpack()[0])
+        starttime = read_proc_starttime(pid)
+
+        logind_session_id = ""
+        try:
+            sess_res = self._bus.call_sync(
+                "org.freedesktop.login1",
+                "/org/freedesktop/login1",
+                "org.freedesktop.login1.Manager",
+                "GetSessionByPID",
+                GLib.Variant("(u)", (pid,)),
+                GLib.VariantType("(o)"),
+                Gio.DBusCallFlags.NONE,
+                5000,
+                None,
+            )
+            sess_obj_path = str(sess_res.unpack()[0])
+            logind_session_id = sess_obj_path.rsplit("/", 1)[-1]
+        except GLib.Error:
+            logind_session_id = ""
+
+        return CallerIdentity(
+            sender=sender,
+            uid=uid,
+            pid=pid,
+            proc_starttime=starttime,
+            logind_session_id=logind_session_id,
+        )
+
+    def _check_polkit(
+        self, identity: CallerIdentity, action_id: str
+    ) -> tuple[bool, bool]:
+        subject = (
+            "system-bus-name",
+            {"name": GLib.Variant("s", identity.sender)},
+        )
+        try:
+            res = self._bus.call_sync(
+                "org.freedesktop.PolicyKit1",
+                "/org/freedesktop/PolicyKit1/Authority",
+                "org.freedesktop.PolicyKit1.Authority",
+                "CheckAuthorization",
+                GLib.Variant(
+                    "((sa{sv})sa{ss}us)",
+                    (subject, action_id, {}, 1, ""),
+                ),
+                GLib.VariantType("((bba{ss}))"),
+                Gio.DBusCallFlags.NONE,
+                120000,
+                None,
+            )
+        except GLib.Error as exc:
+            msg = str(exc)
+            if "NoAuthorizationAgent" in msg or "agent" in msg.lower():
+                raise HelperError(
+                    "io.github.omkarkamat.storium.Error.AgentUnavailable",
+                    "No Polkit authentication agent is available.",
+                ) from exc
+            raise HelperError(
+                "io.github.omkarkamat.storium.Error.AccessDenied",
+                f"Polkit authorization failed: {msg}",
+            ) from exc
+
+        is_authorized, is_challenge, _details = res.unpack()[0]
+        return (bool(is_authorized), bool(is_challenge))
+
+    def _emit_session_revoked(self, session_id: str, reason: str) -> None:
+        try:
+            self._bus.emit_signal(
+                None,
+                OBJECT_PATH,
+                INTERFACE_NAME,
+                "SessionRevoked",
+                GLib.Variant("(ss)", (session_id, reason)),
+            )
+        except GLib.Error:
+            pass
+
+    def _on_name_owner_changed(
+        self,
+        _connection: Gio.DBusConnection,
+        _sender: str,
+        _object_path: str,
+        _interface_name: str,
+        _signal_name: str,
+        parameters: GLib.Variant,
+    ) -> None:
+        name, old_owner, new_owner = parameters.unpack()
+        if name.startswith(":") and old_owner and not new_owner:
+            self._service.revoke_by_sender(old_owner, reason="client_disconnected")
+
+    def _on_logind_lock(
+        self,
+        _connection: Gio.DBusConnection,
+        _sender: str,
+        object_path: str,
+        _interface_name: str,
+        _signal_name: str,
+        _parameters: GLib.Variant,
+    ) -> None:
+        session_id = object_path.rsplit("/", 1)[-1]
+        self._service.revoke_by_logind_session(session_id, reason="screen_locked")
+
+    def _on_method_call(
+        self,
+        _connection: Gio.DBusConnection,
+        sender: str,
+        _object_path: str,
+        _interface_name: str,
+        method_name: str,
+        parameters: GLib.Variant,
+        invocation: Gio.DBusMethodInvocation,
+    ) -> None:
+        try:
+            if method_name == "OpenSession":
+                mode, timeout_min, ops, digest, lock_screen = parameters.unpack()
+                sid, exp_ms = self._service.open_session(
+                    sender=sender,
+                    mode=mode,
+                    inactivity_timeout_minutes=int(timeout_min),
+                    allowed_operations=list(ops),
+                    plan_digest=digest,
+                    lock_on_screen_lock=bool(lock_screen),
+                )
+                invocation.return_value(GLib.Variant("(st)", (sid, exp_ms)))
+            elif method_name == "ExecuteOperation":
+                sid, op_id, payload_json = parameters.unpack()
+                code, out, err = self._service.execute_operation(
+                    sender=sender,
+                    session_id=sid,
+                    operation_id=op_id,
+                    payload_json=payload_json,
+                )
+                invocation.return_value(GLib.Variant("(iss)", (code, out, err)))
+            elif method_name == "LockSession":
+                (sid,) = parameters.unpack()
+                revoked = self._service.lock_session(sender=sender, session_id=sid)
+                invocation.return_value(GLib.Variant("(b)", (revoked,)))
+            elif method_name == "GetSessionStatus":
+                (sid,) = parameters.unpack()
+                active, exp_ms, state = self._service.get_session_status(
+                    sender=sender, session_id=sid
+                )
+                invocation.return_value(GLib.Variant("(bts)", (active, exp_ms, state)))
+            else:
+                invocation.return_dbus_error(
+                    "org.freedesktop.DBus.Error.UnknownMethod",
+                    f"Unknown method: {method_name}",
+                )
+        except HelperError as exc:
+            invocation.return_dbus_error(exc.dbus_error, exc.message)
+        except Exception as exc:  # pragma: no cover - defensive fail-closed
+            invocation.return_dbus_error(
+                "io.github.omkarkamat.storium.Error.Internal",
+                f"Internal helper error: {exc}",
+            )
+
+    def run(self) -> None:
+        self._bus.signal_subscribe(
+            "org.freedesktop.DBus",
+            "org.freedesktop.DBus",
+            "NameOwnerChanged",
+            "/org/freedesktop/DBus",
+            None,
+            Gio.DBusSignalFlags.NONE,
+            self._on_name_owner_changed,
+        )
+        self._bus.signal_subscribe(
+            "org.freedesktop.login1",
+            "org.freedesktop.login1.Session",
+            "Lock",
+            None,
+            None,
+            Gio.DBusSignalFlags.NONE,
+            self._on_logind_lock,
+        )
+        self._bus.register_object(
+            OBJECT_PATH,
+            self._node_info.interfaces[0],
+            self._on_method_call,
+            None,
+            None,
+        )
+        Gio.bus_own_name_on_connection(
+            self._bus,
+            BUS_NAME,
+            Gio.BusNameOwnerFlags.NONE,
+            None,
+            None,
+        )
+        signal.signal(signal.SIGTERM, lambda *_: self._loop.quit())
+        signal.signal(signal.SIGINT, lambda *_: self._loop.quit())
+        self._loop.run()
+
+
+def main() -> int:
+    daemon = DbusMaintenanceDaemon()
+    daemon.run()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

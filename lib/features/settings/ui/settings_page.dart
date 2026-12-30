@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:storage_keeper/core/auth/admin_session_models.dart';
 import 'package:storage_keeper/core/services/notification_service.dart';
 import 'package:storage_keeper/core/theme/app_spacing.dart';
 import 'package:storage_keeper/core/widgets/widgets.dart';
@@ -82,9 +83,12 @@ class _SettingsPageState extends State<SettingsPage> {
       }
       final targetContext = _sectionKeys[section]?.currentContext;
       if (targetContext != null) {
+        final disableAnimations = MediaQuery.disableAnimationsOf(context);
         Scrollable.ensureVisible(
           targetContext,
-          duration: const Duration(milliseconds: 220),
+          duration: disableAnimations
+              ? Duration.zero
+              : const Duration(milliseconds: 220),
           curve: Curves.easeOutCubic,
           alignment: 0.1,
         );
@@ -113,7 +117,7 @@ class _SettingsPageState extends State<SettingsPage> {
             const AppCard(
               title: 'Settings unavailable',
               subtitle: 'No settings controller is connected.',
-              child: EmptyState(
+              child: EmptyState.disconnected(
                 icon: Icons.settings_outlined,
                 title: 'Preferences unavailable',
                 description: 'Connect a SettingsController to manage preferences.',
@@ -163,7 +167,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 child: AppCard(
                   title: 'Desktop Notifications',
                 subtitle:
-                    'Choose which quiet-companion alerts Storage Keeper sends.',
+                    'Choose which quiet-companion alerts Storium sends.',
                 trailing: OutlinedButton.icon(
                   onPressed: controller.sendTestNotification,
                   icon: const Icon(Icons.notifications_active_outlined, size: 18),
@@ -192,7 +196,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 child: AppCard(
                   title: 'System Tray & Startup',
                 subtitle:
-                    'Keep Storage Keeper quietly accessible in the desktop tray.',
+                    'Keep Storium quietly accessible in the desktop tray.',
                 child: Column(
                   children: [
                     SwitchListTile(
@@ -220,6 +224,13 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
               ),
               const SizedBox(height: AppSpacing.lg),
+              if (controller.supportsAdminSession) ...[
+                _AdminSessionSettingsCard(
+                  preferences: controller.adminSessionPreferences,
+                  onChanged: controller.updateAdminSessionPreferences,
+                ),
+                const SizedBox(height: AppSpacing.lg),
+              ],
               KeyedSubtree(
                 key: _sectionKeys[SettingsSection.recoveryRetention],
                 child: AppCard(
@@ -367,7 +378,7 @@ class _SettingsPageState extends State<SettingsPage> {
     return AppCard(
       title: 'File Manager Integration',
       subtitle:
-          'Add an "Open in Storage Keeper" action for folders in Ubuntu Files.',
+          'Add an "Open in Storium" action for folders in Ubuntu Files.',
       trailing: isInstalled
           ? OutlinedButton.icon(
               onPressed: controller.isFileManagerBusy
@@ -555,6 +566,83 @@ class _DevelopmentFoldersCard extends StatelessWidget {
                 ),
         );
       },
+    );
+  }
+}
+
+class _AdminSessionSettingsCard extends StatelessWidget {
+  const _AdminSessionSettingsCard({
+    required this.preferences,
+    required this.onChanged,
+  });
+
+  final AdminSessionPreferences preferences;
+  final Future<void> Function(AdminSessionPreferences) onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return AppCard(
+      title: 'Administrator Session',
+      subtitle:
+          'Choose how long system maintenance stays unlocked after you enter your password.',
+      child: Column(
+        children: [
+          Row(
+            children: [
+              const Expanded(child: Text('Authentication mode')),
+              DropdownButton<AdminAuthMode>(
+                value: preferences.mode,
+                onChanged: (value) {
+                  if (value != null) {
+                    onChanged(preferences.copyWith(mode: value));
+                  }
+                },
+                items: [
+                  for (final mode in AdminAuthMode.values)
+                    DropdownMenuItem<AdminAuthMode>(
+                      value: mode,
+                      child: Text(mode.label),
+                    ),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          Row(
+            children: [
+              const Expanded(child: Text('Inactivity timeout')),
+              DropdownButton<int>(
+                value: preferences.inactivityTimeoutMinutes,
+                onChanged: (value) {
+                  if (value != null) {
+                    onChanged(
+                      preferences.copyWith(inactivityTimeoutMinutes: value),
+                    );
+                  }
+                },
+                items: [
+                  for (final mins
+                      in AdminSessionPreferences.allowedTimeoutMinutes)
+                    DropdownMenuItem<int>(
+                      value: mins,
+                      child: Text('$mins minutes'),
+                    ),
+                ],
+              ),
+            ],
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Lock when screen locks'),
+            subtitle: const Text(
+              'Automatically end any active administrator session when you lock your computer.',
+            ),
+            value: preferences.lockOnScreenLock,
+            onChanged: (value) =>
+                onChanged(preferences.copyWith(lockOnScreenLock: value)),
+          ),
+        ],
+      ),
     );
   }
 }

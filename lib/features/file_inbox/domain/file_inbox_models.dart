@@ -152,6 +152,54 @@ enum FileInboxSort {
   final String label;
 }
 
+/// Grouping modes supported by the Smart Inbox (`INB-02`).
+enum FileInboxGroupBy {
+  /// Flat list without group headers.
+  none('None'),
+
+  /// Group by modification date bucket (Today, Yesterday, This week, Month).
+  date('Date'),
+
+  /// Group by file kind (Photos, Videos, Audio, Documents, Archives, Other).
+  type('Type'),
+
+  /// Group by configured source folder label.
+  source('Source'),
+
+  /// Group by available metadata classification (Screenshots, Camera, PDFs, etc.).
+  metadata('Metadata');
+
+  const FileInboxGroupBy(this.label);
+
+  /// Display label for the group selector.
+  final String label;
+}
+
+/// A logical group of [FileInboxItem]s for display and batch actions (`INB-02`).
+class FileInboxGroup {
+  /// Creates a [FileInboxGroup].
+  const FileInboxGroup({
+    required this.key,
+    required this.label,
+    required this.items,
+  });
+
+  /// Stable key for this group.
+  final String key;
+
+  /// Human-friendly group title.
+  final String label;
+
+  /// Items belonging to this group.
+  final List<FileInboxItem> items;
+
+  /// Combined logical bytes of all items (including associated sidecars).
+  int get totalBytes => items.fold<int>(
+    0,
+    (sum, item) => sum + item.totalGroupBytes,
+  );
+}
+
 /// An unorganised file waiting for review in the File Inbox.
 class FileInboxItem {
   /// Creates a [FileInboxItem].
@@ -165,6 +213,9 @@ class FileInboxItem {
     required this.modifiedAt,
     required this.detectedAt,
     this.thumbnailPath,
+    this.extension = '',
+    this.metadataLabel,
+    this.associatedItems = const <FileInboxItem>[],
   });
 
   /// Absolute file path on disk.
@@ -194,6 +245,24 @@ class FileInboxItem {
   /// Optional cached thumbnail path for photos, videos, or audio cover art.
   final String? thumbnailPath;
 
+  /// Lowercase file extension without leading dot (e.g. `jpg`, `pdf`), if any.
+  final String extension;
+
+  /// Optional metadata classification label (e.g. `Screenshot`, `RAW + JPEG`).
+  final String? metadataLabel;
+
+  /// Recognised sidecar or paired files kept together with this item (`INB-08`).
+  final List<FileInboxItem> associatedItems;
+
+  /// Total size of this item plus all [associatedItems].
+  int get totalGroupBytes =>
+      sizeBytes +
+      associatedItems.fold<int>(0, (sum, sidecar) => sum + sidecar.sizeBytes);
+
+  /// All files in this logical unit (primary + [associatedItems]).
+  List<FileInboxItem> get allGroupItems =>
+      <FileInboxItem>[this, ...associatedItems];
+
   /// Returns a copy with optional fields replaced.
   FileInboxItem copyWith({
     String? path,
@@ -205,6 +274,9 @@ class FileInboxItem {
     DateTime? modifiedAt,
     DateTime? detectedAt,
     String? thumbnailPath,
+    String? extension,
+    String? metadataLabel,
+    List<FileInboxItem>? associatedItems,
   }) {
     return FileInboxItem(
       path: path ?? this.path,
@@ -216,6 +288,9 @@ class FileInboxItem {
       modifiedAt: modifiedAt ?? this.modifiedAt,
       detectedAt: detectedAt ?? this.detectedAt,
       thumbnailPath: thumbnailPath ?? this.thumbnailPath,
+      extension: extension ?? this.extension,
+      metadataLabel: metadataLabel ?? this.metadataLabel,
+      associatedItems: associatedItems ?? this.associatedItems,
     );
   }
 }

@@ -43,6 +43,11 @@ class AppDatabase {
     final db = sqlite3.open(path);
     try {
       db.execute('PRAGMA journal_mode = WAL');
+      db.execute('PRAGMA synchronous = NORMAL');
+      db.execute('PRAGMA wal_autocheckpoint = 4000');
+      db.execute('PRAGMA cache_size = -16384');
+      db.execute('PRAGMA temp_store = MEMORY');
+      db.execute('PRAGMA busy_timeout = 5000');
       _configureAndMigrate(
         db,
         dbPath: path,
@@ -94,10 +99,10 @@ class AppDatabase {
 
     String? backupPath;
     if (dbPath != null && currentVersion > 0 && File(dbPath).existsSync()) {
-      db.execute('PRAGMA wal_checkpoint(TRUNCATE)');
       backupPath = backupManager.createPreMigrationBackup(
         dbPath,
         fromVersion: currentVersion,
+        database: db,
       );
     }
 
@@ -151,6 +156,31 @@ class AppDatabase {
     }
     if (fromVersion < 3 && toVersion >= 3) {
       for (final statement in AppDatabaseSchema.createV3Statements) {
+        db.execute(statement);
+      }
+    }
+    if (fromVersion < 4 && toVersion >= 4) {
+      for (final statement in AppDatabaseSchema.createV4Statements) {
+        db.execute(statement);
+      }
+    }
+    if (fromVersion < 5 && toVersion >= 5) {
+      for (final statement in AppDatabaseSchema.createV5Statements) {
+        db.execute(statement);
+      }
+    }
+    if (fromVersion < 6 && toVersion >= 6) {
+      for (final statement in AppDatabaseSchema.createV6Statements) {
+        db.execute(statement);
+      }
+    }
+    if (fromVersion < 7 && toVersion >= 7) {
+      for (final statement in AppDatabaseSchema.createV7Statements) {
+        db.execute(statement);
+      }
+    }
+    if (fromVersion < 8 && toVersion >= 8) {
+      for (final statement in AppDatabaseSchema.createV8Statements) {
         db.execute(statement);
       }
     }

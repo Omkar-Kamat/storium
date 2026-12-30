@@ -15,4 +15,7 @@ abstract interface class ActivityService {
 
   /// Safely undoes [item] if possible and marks it undone in `action_log`.
   Future<ActivityUndoResult> undoActivity(ActivityItem item);
+
+  /// Safely undoes multiple undoable [items] in batch (`OPS-06`).
+  Future<BatchUndoResult> batchUndo(List<ActivityItem> items);
 }

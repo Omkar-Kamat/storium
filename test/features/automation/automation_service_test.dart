@@ -5,6 +5,7 @@ import 'package:storage_keeper/core/database/database.dart';
 import 'package:storage_keeper/core/services/safe_trash_models.dart';
 import 'package:storage_keeper/core/services/safe_trash_service.dart';
 import 'package:storage_keeper/core/services/settings_service.dart';
+import 'package:storage_keeper/features/auto_care/domain/auto_care_models.dart';
 import 'package:storage_keeper/features/automation/data/headless_cli_parser.dart';
 import 'package:storage_keeper/features/automation/data/headless_task_runner.dart';
 import 'package:storage_keeper/features/automation/data/local_automation_service.dart';
@@ -132,7 +133,11 @@ class _FakeSafeTrashService implements SafeTrashService {
   Future<int> getActuallyRecoveredBytes() async => 0;
 
   @override
-  Future<TrashIndexEntry> moveToHolding(String filePath, {int? retentionDays}) {
+  Future<TrashIndexEntry> moveToHolding(
+    String filePath, {
+    int? retentionDays,
+    Object? entryPoint,
+  }) {
     throw UnimplementedError();
   }
 
@@ -222,6 +227,7 @@ class _FakeUpdateService implements UpdateService {
 
 class _FakeSchedulerService implements AutomationSchedulerService {
   List<AutomationJobConfig> lastSynced = const <AutomationJobConfig>[];
+  bool autoCareSynced = false;
 
   @override
   Future<bool> isAvailable() async => true;
@@ -234,6 +240,17 @@ class _FakeSchedulerService implements AutomationSchedulerService {
   Future<void> syncJobs(List<AutomationJobConfig> jobs) async {
     lastSynced = jobs;
   }
+
+  @override
+  Future<void> syncAutoCare({
+    required bool enabled,
+    AutoCarePreferences? preferences,
+  }) async {
+    autoCareSynced = enabled;
+  }
+
+  @override
+  Future<bool> isAutoCareRegistered() async => autoCareSynced;
 }
 
 void main() {
@@ -301,10 +318,10 @@ void main() {
       ]);
 
       final serviceFile = File(
-        '${tempDir.path}/storage-keeper-safe-junk-cleanup.service',
+        '${tempDir.path}/storium-safe-junk-cleanup.service',
       );
       final timerFile = File(
-        '${tempDir.path}/storage-keeper-safe-junk-cleanup.timer',
+        '${tempDir.path}/storium-safe-junk-cleanup.timer',
       );
       expect(serviceFile.existsSync(), isTrue);
       expect(timerFile.existsSync(), isTrue);
@@ -322,7 +339,7 @@ void main() {
         invoked.any(
           (cmd) =>
               cmd.contains('enable') &&
-              cmd.contains('storage-keeper-safe-junk-cleanup.timer'),
+              cmd.contains('storium-safe-junk-cleanup.timer'),
         ),
         isTrue,
       );
@@ -443,8 +460,9 @@ void main() {
       expect(safeTrash.purgeCalls, 0);
 
       final live = await service.runTask(AutomationTaskKind.purgeExpiredTrash);
-      expect(live.itemsAffected, 1);
-      expect(safeTrash.purgeCalls, 1);
+      expect(live.success, isFalse);
+      expect(live.summary, contains('never purged automatically'));
+      expect(safeTrash.purgeCalls, 0);
     });
 
     test('installUpdates only installs non-interactive Flatpak updates', () async {

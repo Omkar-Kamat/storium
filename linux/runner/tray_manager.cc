@@ -66,7 +66,7 @@ struct MenuItemSpec {
 };
 
 const MenuItemSpec kMenuItems[] = {
-    {1, "Open Storage Keeper", "open", FALSE},
+    {1, "Open Storium", "open", FALSE},
     {2, "Quick Clean", "quick_clean", FALSE},
     {3, "Check for Updates", "check_updates", FALSE},
     {4, "Swipe Review", "swipe_review", FALSE},
@@ -185,10 +185,10 @@ static GVariant* handle_sni_get_property(GDBusConnection* connection,
     return g_variant_new_string("ApplicationStatus");
   }
   if (g_strcmp0(property_name, "Id") == 0) {
-    return g_variant_new_string("storage_keeper");
+    return g_variant_new_string("storium");
   }
   if (g_strcmp0(property_name, "Title") == 0) {
-    return g_variant_new_string("Storage Keeper");
+    return g_variant_new_string("Storium");
   }
   if (g_strcmp0(property_name, "Status") == 0) {
     return g_variant_new_string(manager->enabled ? "Active" : "Passive");

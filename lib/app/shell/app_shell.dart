@@ -6,17 +6,25 @@ import 'package:storage_keeper/app/shell/app_sidebar.dart';
 import 'package:storage_keeper/app/shell/unfinished_operation_banner.dart';
 import 'package:storage_keeper/app/shell/v2_destination.dart';
 import 'package:storage_keeper/core/services/feature_flag_service.dart';
+import 'package:storage_keeper/core/services/notification_service.dart';
 import 'package:storage_keeper/core/services/operation_journal_service.dart';
 import 'package:storage_keeper/core/services/operation_recovery_models.dart';
 import 'package:storage_keeper/core/services/resumable_batch_move_runner.dart';
 import 'package:storage_keeper/core/services/settings_service.dart';
 import 'package:storage_keeper/core/services/system_tray_service.dart';
+import 'package:storage_keeper/core/services/window_geometry_bridge.dart';
+import 'package:storage_keeper/core/services/workspace_preferences_service.dart';
+import 'package:storage_keeper/core/theme/app_spacing.dart';
 import 'package:storage_keeper/core/widgets/widgets.dart';
+import 'package:storage_keeper/features/activity/domain/activity_models.dart';
 import 'package:storage_keeper/features/activity/ui/activity_controller.dart';
 import 'package:storage_keeper/features/activity/ui/activity_page.dart';
+import 'package:storage_keeper/features/applications/ui/applications_controller.dart';
 import 'package:storage_keeper/features/auto_care/ui/auto_care_controller.dart';
 import 'package:storage_keeper/features/automation/ui/automation_controller.dart';
+import 'package:storage_keeper/features/bulk_rename/domain/bulk_rename_service.dart';
 import 'package:storage_keeper/features/dashboard/domain/recommendation_models.dart';
+import 'package:storage_keeper/features/dashboard/domain/storage_category.dart';
 import 'package:storage_keeper/features/dashboard/ui/dashboard_controller.dart';
 import 'package:storage_keeper/features/dashboard/ui/home_controller.dart';
 import 'package:storage_keeper/features/dashboard/ui/home_page.dart';
@@ -28,22 +36,26 @@ import 'package:storage_keeper/features/fast_navigation/data/local_fast_navigati
 import 'package:storage_keeper/features/fast_navigation/domain/fast_navigation_models.dart';
 import 'package:storage_keeper/features/fast_navigation/domain/fast_navigation_service.dart';
 import 'package:storage_keeper/features/fast_navigation/ui/command_palette_dialog.dart';
+import 'package:storage_keeper/features/file_inbox/domain/file_inbox_models.dart';
 import 'package:storage_keeper/features/file_inbox/domain/inbox_swipe_review_service.dart';
 import 'package:storage_keeper/features/file_inbox/ui/file_inbox_controller.dart';
 import 'package:storage_keeper/features/file_inbox/ui/file_inbox_page.dart';
 import 'package:storage_keeper/features/file_inbox/ui/inbox_swipe_review_controller.dart';
 import 'package:storage_keeper/features/file_inbox/ui/inbox_swipe_review_page.dart';
 import 'package:storage_keeper/features/labs/ui/labs_page.dart';
+import 'package:storage_keeper/features/media_review/domain/smart_session_service.dart';
 import 'package:storage_keeper/features/places/ui/places_controller.dart';
 import 'package:storage_keeper/features/places/ui/places_page.dart';
 import 'package:storage_keeper/features/settings/ui/settings_controller.dart';
 import 'package:storage_keeper/features/settings/ui/settings_page.dart';
 import 'package:storage_keeper/features/storage/domain/smart_cleanup_models.dart';
+import 'package:storage_keeper/features/storage/domain/storage_explorer_models.dart';
 import 'package:storage_keeper/features/storage/ui/recovery_controller.dart';
 import 'package:storage_keeper/features/storage/ui/smart_cleanup_controller.dart';
 import 'package:storage_keeper/features/storage/ui/storage_explorer_controller.dart';
 import 'package:storage_keeper/features/storage/ui/storage_explorer_page.dart';
 import 'package:storage_keeper/features/storage/ui/storage_timeline_controller.dart';
+import 'package:storage_keeper/features/updates/ui/maintain_page.dart';
 import 'package:storage_keeper/features/updates/ui/updates_controller.dart';
 import 'package:storage_keeper/features/updates/ui/updates_page.dart';
 
@@ -62,10 +74,13 @@ class AppShell extends StatefulWidget {
     this.recoveryController,
     this.fileInboxController,
     this.inboxSwipeReviewService,
+    this.smartSessionService,
+    this.bulkRenameService,
     this.dashboardController,
     this.autoCareController,
     this.automationController,
     this.updatesController,
+    this.applicationsController,
     this.activityController,
     this.developerController,
     this.developerCacheController,
@@ -78,6 +93,8 @@ class AppShell extends StatefulWidget {
     this.fastNavigationService,
     this.operationJournalService,
     this.batchMoveRunner,
+    this.workspacePreferencesService,
+    this.windowGeometryBridge,
     super.key,
   });
 
@@ -117,6 +134,12 @@ class AppShell extends StatefulWidget {
   /// Optional service enabling Swipe Review 2.0 from [FileInboxPage].
   final InboxSwipeReviewService? inboxSwipeReviewService;
 
+  /// Optional service providing curated Smart Sessions in the review workspace.
+  final SmartSessionService? smartSessionService;
+
+  /// Optional service enabling the Bulk Rename workflow (`REN-01`–`REN-08`).
+  final BulkRenameService? bulkRenameService;
+
   /// Optional controller shared for storage scan triggering.
   final DashboardController? dashboardController;
 
@@ -128,6 +151,9 @@ class AppShell extends StatefulWidget {
 
   /// Optional controller managing read-only update checks in [UpdatesPage].
   final UpdatesController? updatesController;
+
+  /// Optional controller managing installed application inventory and removal.
+  final ApplicationsController? applicationsController;
 
   /// Optional controller managing read-only Git repository discovery.
   final DeveloperController? developerController;
@@ -165,6 +191,12 @@ class AppShell extends StatefulWidget {
   /// Optional runner for resuming interrupted batch file moves.
   final ResumableBatchMoveRunner? batchMoveRunner;
 
+  /// Optional service persisting sidebar, window, panel, and view preferences.
+  final WorkspacePreferencesService? workspacePreferencesService;
+
+  /// Optional bridge restoring and observing native desktop window geometry.
+  final WindowGeometryBridge? windowGeometryBridge;
+
   @override
   State<AppShell> createState() => _AppShellState();
 }
@@ -183,8 +215,12 @@ class _AppShellState extends State<AppShell> {
 
   late V2Destination _selectedV2Destination;
   late bool _isLabsEnabled;
+  bool _isSidebarCollapsed = false;
+  WorkspaceLayoutPreferences _layoutPreferences =
+      const WorkspaceLayoutPreferences();
   StorageViewMode? _pendingStorageViewMode;
   SettingsSection? _pendingSettingsSection;
+  ActivityTab? _pendingActivityTab;
   bool _isCommandPaletteOpen = false;
   bool _hasUserNavigated = false;
   List<UnfinishedOperationSummary> _unfinishedOperations =
@@ -228,9 +264,21 @@ class _AppShellState extends State<AppShell> {
     }
   }
 
+  WorkspacePreferencesService? get _resolvedWorkspacePreferencesService {
+    if (widget.workspacePreferencesService != null) {
+      return widget.workspacePreferencesService;
+    }
+    final settings = widget.settingsService;
+    if (settings == null) {
+      return null;
+    }
+    return DefaultWorkspacePreferencesService(settings);
+  }
+
   Future<void> _loadShellPreferences() async {
     final flagService = widget.featureFlagService;
     final settingsService = widget.settingsService;
+    final prefsService = _resolvedWorkspacePreferencesService;
 
     var nextLabs = _isLabsEnabled;
     if (flagService != null) {
@@ -245,8 +293,21 @@ class _AppShellState extends State<AppShell> {
         AppShell.lastVisitedV2DestinationKey,
       );
       restoredDestination = V2Destination.fromName(savedName);
-      if (restoredDestination == V2Destination.labs && !nextLabs) {
-        restoredDestination = V2Destination.home;
+    }
+
+    WorkspaceLayoutPreferences? loadedLayout;
+    if (prefsService != null) {
+      loadedLayout = await prefsService.load();
+      final geometryBridge = widget.windowGeometryBridge;
+      if (geometryBridge != null) {
+        unawaited(
+          geometryBridge.initialize(
+            initialGeometry: loadedLayout.windowGeometry,
+            onGeometryChanged: (geometry) {
+              unawaited(prefsService.setWindowGeometry(geometry));
+            },
+          ),
+        );
       }
     }
 
@@ -256,10 +317,26 @@ class _AppShellState extends State<AppShell> {
 
     setState(() {
       _isLabsEnabled = nextLabs;
+      if (loadedLayout != null) {
+        _layoutPreferences = loadedLayout;
+        _isSidebarCollapsed = loadedLayout.sidebarCollapsed;
+      }
       if (restoredDestination != null && !_hasUserNavigated) {
         _selectedV2Destination = restoredDestination;
       }
     });
+  }
+
+  void _toggleSidebarCollapsed() {
+    final next = !_isSidebarCollapsed;
+    setState(() {
+      _isSidebarCollapsed = next;
+    });
+    unawaited(
+      _resolvedWorkspacePreferencesService?.setSidebarCollapsed(
+        collapsed: next,
+      ),
+    );
   }
 
   Future<void> _refreshFeatureFlags() async {
@@ -353,7 +430,7 @@ class _AppShellState extends State<AppShell> {
         );
         _selectV2Destination(V2Destination.maintain);
       case 'labs':
-        _selectV2Destination(V2Destination.labs);
+        _openLabsScreen();
       default:
         _selectV2Destination(V2Destination.home);
     }
@@ -369,7 +446,7 @@ class _AppShellState extends State<AppShell> {
       V2Destination.storage => widget.storageExplorerController == null
           ? const Center(
               key: ValueKey(V2Destination.storage),
-              child: EmptyState(
+              child: EmptyState.disconnected(
                 icon: Icons.folder_open_outlined,
                 title: 'Storage Explorer unavailable',
                 description: 'Storage explorer service is not connected.',
@@ -381,6 +458,7 @@ class _AppShellState extends State<AppShell> {
               smartCleanupController: widget.smartCleanupController,
               timelineController: widget.storageTimelineController,
               recoveryController: widget.recoveryController,
+              bulkRenameService: widget.bulkRenameService,
               developerController: widget.developerController,
               hibernationController: widget.developerCacheController,
               externalDrivesController: widget.externalDrivesController,
@@ -390,12 +468,31 @@ class _AppShellState extends State<AppShell> {
                   widget.fileInboxController?.addWatchedFolder(drive.mountPath),
                 );
               },
+              onSendToSwipeReview: widget.inboxSwipeReviewService == null
+                  ? null
+                  : _openSwipeReviewFromExplorer,
+              onSendToFileInbox: widget.fileInboxController == null
+                  ? null
+                  : (entry) {
+                      final folderPath =
+                          entry.isFolder ? entry.path : entry.parentPath;
+                      _selectV2Destination(V2Destination.organise);
+                      unawaited(
+                        widget.fileInboxController?.addWatchedFolder(
+                          folderPath,
+                        ),
+                      );
+                    },
               showHibernation:
                   widget.developerController?.scanFolders.isNotEmpty ?? false,
               onManageDevFolders: () =>
                   _selectV2Destination(V2Destination.settings),
               initialViewMode:
                   _pendingStorageViewMode ?? StorageViewMode.explorer,
+              workspacePreferencesService: _resolvedWorkspacePreferencesService,
+              initialDetailPanelRatio: _layoutPreferences.panelRatioFor(
+                'storage_preview',
+              ),
               onRefreshStorage: widget.dashboardController == null
                   ? null
                   : () => widget.dashboardController!.startScan(
@@ -405,7 +502,7 @@ class _AppShellState extends State<AppShell> {
       V2Destination.organise => widget.fileInboxController == null
           ? const Center(
               key: ValueKey(V2Destination.organise),
-              child: EmptyState(
+              child: EmptyState.disconnected(
                 icon: Icons.inbox_outlined,
                 title: 'File Inbox unavailable',
                 description: 'File inbox service is not connected.',
@@ -415,15 +512,19 @@ class _AppShellState extends State<AppShell> {
               key: const ValueKey(V2Destination.organise),
               controller: widget.fileInboxController!,
               swipeReviewService: widget.inboxSwipeReviewService,
+              smartSessionService: widget.smartSessionService,
+              bulkRenameService: widget.bulkRenameService,
             ),
-      V2Destination.maintain => UpdatesPage(
+      V2Destination.maintain => MaintainPage(
         key: const ValueKey(V2Destination.maintain),
-        controller: widget.updatesController,
-        isMaintainMode: true,
+        updatesController: widget.updatesController,
+        applicationsController: widget.applicationsController,
       ),
       V2Destination.activity => ActivityPage(
         key: const ValueKey(V2Destination.activity),
         controller: widget.activityController,
+        initialTab: _pendingActivityTab,
+        onNotificationAction: _handleNotificationAction,
       ),
       V2Destination.settings => SettingsPage(
         key: const ValueKey(V2Destination.settings),
@@ -431,18 +532,8 @@ class _AppShellState extends State<AppShell> {
         autoCareController: widget.autoCareController,
         developerController: widget.developerController,
         onOpenPlaces: widget.placesController == null ? null : _openPlacesScreen,
-        onOpenLabs: () => _selectV2Destination(V2Destination.labs),
+        onOpenLabs: _openLabsScreen,
         initialSection: _pendingSettingsSection,
-      ),
-      V2Destination.labs => LabsPage(
-        key: const ValueKey(V2Destination.labs),
-        developerController: widget.developerController,
-        developerCacheController: widget.developerCacheController,
-        dependencyManagerController: widget.dependencyManagerController,
-        automationController: widget.automationController,
-        updatesController: widget.updatesController,
-        featureFlagService: widget.featureFlagService,
-        onFlagsChanged: () => unawaited(_refreshFeatureFlags()),
       ),
     };
   }
@@ -451,17 +542,48 @@ class _AppShellState extends State<AppShell> {
     final ordered = <V2Destination>[
       ...V2Destination.primaryValues,
       ...V2Destination.footerValues,
-      if (_isLabsEnabled) V2Destination.labs,
     ];
     return <ShortcutActivator, VoidCallback>{
       const SingleActivator(LogicalKeyboardKey.keyK, control: true):
           _openCommandPalette,
+      const SingleActivator(LogicalKeyboardKey.keyB, control: true):
+          _toggleSidebarCollapsed,
+      const SingleActivator(LogicalKeyboardKey.comma, control: true): () =>
+          _selectV2Destination(V2Destination.settings),
+      const SingleActivator(LogicalKeyboardKey.f5): _refreshCurrentDestination,
+      const SingleActivator(LogicalKeyboardKey.keyR, control: true):
+          _refreshCurrentDestination,
       for (var i = 0; i < ordered.length && i < _numberKeys.length; i++)
         SingleActivator(_numberKeys[i], alt: true): () =>
             _selectV2Destination(ordered[i]),
       const SingleActivator(LogicalKeyboardKey.keyL, alt: true, shift: true):
-          () => _selectV2Destination(V2Destination.labs),
+          _openLabsScreen,
     };
+  }
+
+  void _refreshCurrentDestination() {
+    switch (_selectedV2Destination) {
+      case V2Destination.home:
+        unawaited(widget.homeController?.refreshInBackground());
+      case V2Destination.storage:
+        unawaited(widget.storageExplorerController?.load(forceReloadIndex: true));
+      case V2Destination.organise:
+        unawaited(widget.fileInboxController?.refresh());
+      case V2Destination.maintain:
+        unawaited(widget.updatesController?.checkNow());
+      case V2Destination.activity:
+        unawaited(widget.activityController?.refresh());
+      case V2Destination.settings:
+        unawaited(widget.settingsController?.initialize());
+    }
+    if (mounted) {
+      showAppToast(
+        context: context,
+        message: 'Refreshing ${_selectedV2Destination.label}…',
+        icon: Icons.refresh,
+        duration: const Duration(seconds: 2),
+      );
+    }
   }
 
   FastNavigationService get _resolvedFastNavigationService =>
@@ -513,6 +635,18 @@ class _AppShellState extends State<AppShell> {
         if (item.path != null && widget.storageExplorerController != null) {
           await widget.storageExplorerController!.navigateTo(item.path!);
         }
+      case FastNavigationCategory.project:
+        if (widget.developerController != null) {
+          _selectV2Destination(V2Destination.maintain);
+        } else {
+          _pendingStorageViewMode = StorageViewMode.explorer;
+          _selectV2Destination(V2Destination.storage);
+          if (item.path != null && widget.storageExplorerController != null) {
+            await widget.storageExplorerController!.navigateTo(item.path!);
+          }
+        }
+      case FastNavigationCategory.app:
+        _selectV2Destination(V2Destination.maintain);
       case FastNavigationCategory.file:
         _pendingStorageViewMode = StorageViewMode.explorer;
         _selectV2Destination(V2Destination.storage);
@@ -561,6 +695,7 @@ class _AppShellState extends State<AppShell> {
             availableItems: inboxController.visibleItems.isNotEmpty
                 ? inboxController.visibleItems
                 : inboxController.allItems,
+            smartSessionService: widget.smartSessionService,
           );
           await Navigator.of(context).push<void>(
             MaterialPageRoute<void>(
@@ -583,14 +718,26 @@ class _AppShellState extends State<AppShell> {
         _selectV2Destination(V2Destination.home);
         unawaited(widget.dashboardController?.startScan(forceFullRescan: true));
       case FastNavigationActionKind.openRecovery:
-        _pendingStorageViewMode = StorageViewMode.recovery;
-        _selectV2Destination(V2Destination.storage);
+        _pendingActivityTab = ActivityTab.recovery;
+        _selectV2Destination(V2Destination.activity);
       case FastNavigationActionKind.openTimeline:
         _pendingStorageViewMode = StorageViewMode.timeline;
         _selectV2Destination(V2Destination.storage);
       case FastNavigationActionKind.openAutoCare:
         _pendingSettingsSection = SettingsSection.autoCare;
         _selectV2Destination(V2Destination.settings);
+      case FastNavigationActionKind.toggleSidebar:
+        _toggleSidebarCollapsed();
+      case FastNavigationActionKind.refreshCurrent:
+        _refreshCurrentDestination();
+      case FastNavigationActionKind.openActivity:
+        _pendingActivityTab = ActivityTab.operationsAndHistory;
+        _selectV2Destination(V2Destination.activity);
+      case FastNavigationActionKind.openSettings:
+        _pendingSettingsSection = null;
+        _selectV2Destination(V2Destination.settings);
+      case FastNavigationActionKind.openPlaces:
+        _openPlacesScreen();
       case null:
         break;
     }
@@ -614,8 +761,8 @@ class _AppShellState extends State<AppShell> {
         _pendingStorageViewMode = StorageViewMode.timeline;
         _selectV2Destination(V2Destination.storage);
       case FastNavigationScreenTarget.recovery:
-        _pendingStorageViewMode = StorageViewMode.recovery;
-        _selectV2Destination(V2Destination.storage);
+        _pendingActivityTab = ActivityTab.recovery;
+        _selectV2Destination(V2Destination.activity);
       case FastNavigationScreenTarget.hibernation:
         _pendingStorageViewMode = StorageViewMode.hibernation;
         _selectV2Destination(V2Destination.storage);
@@ -624,6 +771,7 @@ class _AppShellState extends State<AppShell> {
       case FastNavigationScreenTarget.maintain:
         _selectV2Destination(V2Destination.maintain);
       case FastNavigationScreenTarget.activity:
+        _pendingActivityTab = ActivityTab.operationsAndHistory;
         _selectV2Destination(V2Destination.activity);
       case FastNavigationScreenTarget.settings:
         _pendingSettingsSection = null;
@@ -634,16 +782,37 @@ class _AppShellState extends State<AppShell> {
         _pendingSettingsSection = SettingsSection.autoCare;
         _selectV2Destination(V2Destination.settings);
       case FastNavigationScreenTarget.labs:
-        _selectV2Destination(V2Destination.labs);
+        _openLabsScreen();
+    }
+  }
+
+  void _handleNotificationAction(NotificationActionTarget target) {
+    switch (target) {
+      case NotificationActionTarget.openActivity:
+        _pendingActivityTab = ActivityTab.operationsAndHistory;
+        _selectV2Destination(V2Destination.activity);
+      case NotificationActionTarget.openRecovery:
+        _pendingActivityTab = ActivityTab.recovery;
+        _selectV2Destination(V2Destination.activity);
+      case NotificationActionTarget.openMaintain:
+        _selectV2Destination(V2Destination.maintain);
+      case NotificationActionTarget.openOrganise:
+        _selectV2Destination(V2Destination.organise);
+      case NotificationActionTarget.openHome:
+        _selectV2Destination(V2Destination.home);
+      case NotificationActionTarget.openDeveloper:
+        _openLabsScreen();
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
     final sidebar = V2Sidebar(
       selectedDestination: _selectedV2Destination,
       onDestinationSelected: _selectV2Destination,
-      showLabs: _isLabsEnabled,
+      isCollapsed: _isSidebarCollapsed,
+      onToggleCollapsed: _toggleSidebarCollapsed,
       onOpenSearch: _openCommandPalette,
     );
 
@@ -656,60 +825,75 @@ class _AppShellState extends State<AppShell> {
         child: FocusTraversalGroup(
           policy: ReadingOrderTraversalPolicy(),
           child: Scaffold(
-          body: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              FocusTraversalGroup(child: sidebar),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    UnfinishedOperationBanner(
-                      operations: _unfinishedOperations,
-                      isBusy: _isRecoveringOperation,
-                      statusMessage: _recoveryStatusMessage,
-                      onResume: _resumeUnfinishedOperation,
-                      onRollback: _rollbackUnfinishedOperation,
-                      onDiscard: _discardUnfinishedOperation,
-                      onDismiss: () {
-                        setState(() {
-                          _unfinishedOperations =
-                              const <UnfinishedOperationSummary>[];
-                          _recoveryStatusMessage = null;
-                        });
-                      },
-                    ),
-                    Expanded(
-                      child: FocusTraversalGroup(
-                        child: AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 220),
-                          switchInCurve: Curves.easeOutCubic,
-                          switchOutCurve: Curves.easeInCubic,
-                          transitionBuilder: (child, animation) {
-                            final slideAnimation = Tween<Offset>(
-                              begin: const Offset(0, 0.015),
-                              end: Offset.zero,
-                            ).animate(animation);
-
-                            return FadeTransition(
-                              opacity: animation,
-                              child: SlideTransition(
-                                position: slideAnimation,
-                                child: child,
-                              ),
-                            );
+            body: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                FocusTraversalGroup(child: sidebar),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      UnfinishedOperationBanner(
+                        operations: _unfinishedOperations,
+                        isBusy: _isRecoveringOperation,
+                        statusMessage: _recoveryStatusMessage,
+                        onResume: _resumeUnfinishedOperation,
+                        onRollback: _rollbackUnfinishedOperation,
+                        onDiscard: _discardUnfinishedOperation,
+                        onDismiss: () {
+                          setState(() {
+                            _unfinishedOperations =
+                                const <UnfinishedOperationSummary>[];
+                            _recoveryStatusMessage = null;
+                          });
+                        },
+                      ),
+                      if (widget.activityController != null &&
+                          _selectedV2Destination != V2Destination.activity)
+                        _NonBlockingOperationsStrip(
+                          controller: widget.activityController!,
+                          onOpenActivity: () {
+                            _pendingActivityTab =
+                                ActivityTab.operationsAndHistory;
+                            _selectV2Destination(V2Destination.activity);
                           },
-                          child: activePage,
+                        ),
+                      Expanded(
+                        child: FocusTraversalGroup(
+                          child: AnimatedSwitcher(
+                            duration: disableAnimations
+                                ? Duration.zero
+                                : const Duration(milliseconds: 220),
+                            switchInCurve: Curves.easeOutCubic,
+                            switchOutCurve: Curves.easeInCubic,
+                            transitionBuilder: (child, animation) {
+                              if (disableAnimations) {
+                                return child;
+                              }
+                              final slideAnimation = Tween<Offset>(
+                                begin: const Offset(0, 0.015),
+                                end: Offset.zero,
+                              ).animate(animation);
+
+                              return FadeTransition(
+                                opacity: animation,
+                                child: SlideTransition(
+                                  position: slideAnimation,
+                                  child: child,
+                                ),
+                              );
+                            },
+                            child: activePage,
+                          ),
                         ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
-      ),
       ),
     );
   }
@@ -760,6 +944,7 @@ class _AppShellState extends State<AppShell> {
               availableItems: inboxController.visibleItems.isNotEmpty
                   ? inboxController.visibleItems
                   : inboxController.allItems,
+              smartSessionService: widget.smartSessionService,
               resumedSession: saved,
             );
             await Navigator.of(context).push<void>(
@@ -898,6 +1083,77 @@ class _AppShellState extends State<AppShell> {
     );
   }
 
+  void _openLabsScreen() {
+    if (!mounted) {
+      return;
+    }
+    unawaited(
+      Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => Scaffold(
+            appBar: AppBar(title: const Text('Labs & Experimental Tools')),
+            body: LabsPage(
+              developerController: widget.developerController,
+              developerCacheController: widget.developerCacheController,
+              dependencyManagerController: widget.dependencyManagerController,
+              automationController: widget.automationController,
+              updatesController: widget.updatesController,
+              featureFlagService: widget.featureFlagService,
+              onFlagsChanged: () => unawaited(_refreshFeatureFlags()),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openSwipeReviewFromExplorer(List<ExplorerEntry> entries) async {
+    final swipeService = widget.inboxSwipeReviewService;
+    if (swipeService == null || !mounted) {
+      return;
+    }
+    final now = DateTime.now().toUtc();
+    final items = entries
+        .where((e) => !e.isFolder)
+        .map(
+          (e) => FileInboxItem(
+            path: e.path,
+            name: e.name,
+            folder: e.parentPath,
+            sourceFolderLabel: e.parentPath.split('/').last,
+            kind: switch (e.category) {
+              StorageCategory.images => FileInboxKind.photo,
+              StorageCategory.videos => FileInboxKind.video,
+              StorageCategory.audio => FileInboxKind.audio,
+              StorageCategory.documents => FileInboxKind.document,
+              StorageCategory.archives => FileInboxKind.archive,
+              _ => FileInboxKind.other,
+            },
+            sizeBytes: e.sizeBytes,
+            modifiedAt: e.modifiedAt,
+            detectedAt: now,
+          ),
+        )
+        .toList(growable: false);
+    if (items.isEmpty) {
+      return;
+    }
+    final reviewController = InboxSwipeReviewController(
+      service: swipeService,
+      availableItems: items,
+      smartSessionService: widget.smartSessionService,
+    );
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => InboxSwipeReviewPage(controller: reviewController),
+      ),
+    );
+    reviewController.dispose();
+    if (mounted) {
+      await widget.storageExplorerController?.load(forceReloadIndex: true);
+    }
+  }
+
   SmartCleanupGroup? _parseSmartCleanupGroup(String? name) {
     if (name == null) {
       return null;
@@ -920,5 +1176,93 @@ class _AppShellState extends State<AppShell> {
       }
     }
     return null;
+  }
+}
+
+class _NonBlockingOperationsStrip extends StatelessWidget {
+  const _NonBlockingOperationsStrip({
+    required this.controller,
+    required this.onOpenActivity,
+  });
+
+  final ActivityController controller;
+  final VoidCallback onOpenActivity;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: controller,
+      builder: (context, _) {
+        final ops = controller.liveOperations;
+        if (ops.isEmpty) {
+          return const SizedBox.shrink();
+        }
+        final primary = ops.first;
+        final isPaused = primary.state == ActivityOperationState.paused;
+        final theme = Theme.of(context);
+        final colorScheme = theme.colorScheme;
+
+        return Material(
+          color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.7),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.lg,
+                  vertical: AppSpacing.xs,
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.sync,
+                      size: 16,
+                      color: colorScheme.primary,
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                    Expanded(
+                      child: Text(
+                        ops.length == 1
+                            ? '${primary.title} — ${primary.subtitle}'
+                            : '${primary.title} (+${ops.length - 1} more in queue)',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ),
+                    if (primary.supportsPause &&
+                        primary.state != ActivityOperationState.queued &&
+                        primary.state != ActivityOperationState.cancelling)
+                      TextButton(
+                        onPressed: () => unawaited(
+                          isPaused
+                              ? controller.resumeOperation(primary)
+                              : controller.pauseOperation(primary),
+                        ),
+                        child: Text(isPaused ? 'Resume' : 'Pause'),
+                      ),
+                    if (primary.supportsCancel &&
+                        primary.state != ActivityOperationState.cancelling)
+                      TextButton(
+                        onPressed: () =>
+                            unawaited(controller.cancelOperation(primary)),
+                        child: const Text('Cancel'),
+                      ),
+                    TextButton(
+                      onPressed: onOpenActivity,
+                      child: const Text('View in Activity'),
+                    ),
+                  ],
+                ),
+              ),
+              LinearProgressIndicator(
+                value: primary.progress,
+                minHeight: 2,
+              ),
+            ],
+          ),
+        );
+      },
+    );
   }
 }

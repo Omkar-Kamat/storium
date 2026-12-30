@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:storage_keeper/core/database/models/unified_index_models.dart';
+import 'package:storage_keeper/core/database/repositories/unified_index_repository.dart';
 import 'package:storage_keeper/core/services/settings_service.dart';
 import 'package:storage_keeper/features/developer/data/git_status_parser.dart';
 import 'package:storage_keeper/features/developer/data/project_type_detector.dart';
@@ -22,14 +24,17 @@ class LocalDeveloperRepoService implements DeveloperRepoService {
   LocalDeveloperRepoService({
     required SettingsService settingsService,
     DeveloperFolderPicker? folderPicker,
+    UnifiedIndexRepository? unifiedIndexRepository,
   }) : this._(
           settingsService: settingsService,
           folderPicker: folderPicker,
+          unifiedIndexRepository: unifiedIndexRepository,
         );
 
   LocalDeveloperRepoService._({
     required this._settingsService,
     DeveloperFolderPicker? folderPicker,
+    this._unifiedIndexRepository,
   }) : _folderPicker = folderPicker ?? _defaultFolderPicker;
 
   static const String _scanFoldersKey = 'developer_scan_folders';
@@ -37,6 +42,7 @@ class LocalDeveloperRepoService implements DeveloperRepoService {
 
   final SettingsService _settingsService;
   final DeveloperFolderPicker _folderPicker;
+  final UnifiedIndexRepository? _unifiedIndexRepository;
 
   @override
   Future<List<String>> loadScanFolders() async {
@@ -90,6 +96,189 @@ class LocalDeveloperRepoService implements DeveloperRepoService {
     return null;
   }
 
+  static const Set<String> _projectMarkerFileNames = <String>{
+    'pubspec.yaml',
+    'package.json',
+    'Cargo.toml',
+    'go.mod',
+    'pom.xml',
+    'build.gradle',
+    'build.gradle.kts',
+    'pyproject.toml',
+    'requirements.txt',
+  };
+
+  @override
+  Future<DeveloperScanResult> discoverProjectsFromIndex({
+    List<String> folders = const <String>[],
+  }) async {
+    final indexRepo = _unifiedIndexRepository;
+    final normalizedFolders = folders
+        .map(_normalizePath)
+        .where((p) => p.isNotEmpty)
+        .toSet()
+        .toList(growable: false);
+    if (indexRepo == null) {
+      return DeveloperScanResult(
+        scanFolders: normalizedFolders,
+        repositories: const <GitRepoInfo>[],
+        scannedAt: DateTime.now(),
+      );
+    }
+
+    final candidateRoots = <String, int?>{};
+    final prefixes = normalizedFolders.isEmpty
+        ? const <String?>[null]
+        : normalizedFolders;
+
+    for (final prefix in prefixes) {
+      // 1. Discover .git directories from shared index.
+      final gitPage = await indexRepo.queryEntriesKeyset(
+        IndexEntryQuery(
+          onlineOnly: true,
+          entryKind: IndexEntryKind.directory,
+          pathPrefix: prefix,
+          nameContains: '.git',
+        ),
+        limit: 500,
+      );
+      for (final entry in gitPage.items) {
+        if (entry.name == '.git' && !_isInsideIgnoredSegment(entry.path)) {
+          final parent = _parentDir(entry.path);
+          if (parent != null) {
+            candidateRoots[parent] = entry.parentId;
+          }
+        }
+      }
+
+      // 2. Discover supported ecosystem manifests from shared index.
+      for (final marker in _projectMarkerFileNames) {
+        final page = await indexRepo.queryEntriesKeyset(
+          IndexEntryQuery(
+            onlineOnly: true,
+            entryKind: IndexEntryKind.file,
+            pathPrefix: prefix,
+            nameContains: marker,
+          ),
+          limit: 500,
+        );
+        for (final entry in page.items) {
+          if (entry.name == marker && !_isInsideIgnoredSegment(entry.path)) {
+            final parent = _parentDir(entry.path);
+            if (parent != null) {
+              candidateRoots.putIfAbsent(parent, () => entry.parentId);
+            }
+          }
+        }
+      }
+    }
+
+    final sortedPaths = candidateRoots.keys.toList()..sort();
+    final repos = <GitRepoInfo>[];
+    for (final rootPath in sortedPaths) {
+      final isNested = sortedPaths.any(
+        (other) => other != rootPath && rootPath.startsWith('$other/'),
+      );
+      final rootId = candidateRoots[rootPath] ??
+          (await indexRepo.getByPath(rootPath))?.id;
+      if (rootId == null) {
+        continue;
+      }
+
+      final rootEntry = await indexRepo.getById(rootId);
+      final agg = await indexRepo.getDirectoryAggregate(rootId);
+      final children = await indexRepo.listChildrenKeyset(
+        parentId: rootId,
+        limit: 500,
+      );
+      final childAggs = await indexRepo.listChildAggregates(
+        rootId,
+        limit: 500,
+      );
+      final aggByChildId = <int, IndexDirectoryAggregate>{
+        for (final a in childAggs) a.directoryId: a,
+      };
+
+      final childNames = children.items.map((c) => c.name).toList();
+      final projectType = ProjectTypeDetector.detectFromEntries(childNames);
+      final hasGit = childNames.contains('.git');
+
+      // Skip plain directories that have neither Git nor a recognized ecosystem.
+      if (!hasGit && projectType == ProjectType.other) {
+        continue;
+      }
+
+      var regenerableBytes = 0;
+      final regenerableDirs = <String>[];
+      var latestModifiedMs = rootEntry?.modifiedAt;
+
+      for (final child in children.items) {
+        if (latestModifiedMs == null || child.modifiedAt > latestModifiedMs) {
+          latestModifiedMs = child.modifiedAt;
+        }
+        if (child.entryKind == IndexEntryKind.directory &&
+            child.name != '.git' &&
+            ProjectTypeDetector.isVerifiedRegenerableForProject(
+              projectType,
+              child.name,
+            )) {
+          regenerableDirs.add(child.name);
+          final childAgg = child.id == null ? null : aggByChildId[child.id!];
+          regenerableBytes += childAgg?.logicalSizeBytes ?? child.logicalSizeBytes;
+        }
+      }
+      regenerableDirs.sort();
+
+      final latestModified = latestModifiedMs == null
+          ? null
+          : DateTime.fromMillisecondsSinceEpoch(latestModifiedMs, isUtc: true)
+              .toLocal();
+
+      final totalBytes = agg?.logicalSizeBytes ?? rootEntry?.logicalSizeBytes ?? 0;
+      final name = _basename(rootPath);
+
+      if (hasGit && Directory(rootPath).existsSync()) {
+        final gitInfo = _inspectGitMetadataOnly(
+          repoPath: rootPath,
+          name: name,
+          projectType: projectType,
+          sizeBytes: totalBytes,
+          regenerableBytes: regenerableBytes,
+          regenerableDirs: regenerableDirs,
+          fallbackActivity: latestModified,
+          isNested: isNested,
+        );
+        repos.add(gitInfo);
+      } else {
+        repos.add(
+          GitRepoInfo(
+            name: name,
+            path: rootPath,
+            projectType: projectType,
+            currentBranch: hasGit ? 'HEAD' : 'No Git',
+            remoteName: null,
+            remoteUrl: null,
+            lastCommitDate: latestModified,
+            uncommittedCount: 0,
+            unpushedCommits: 0,
+            commitsBehind: 0,
+            sizeBytes: totalBytes,
+            regenerableBytes: regenerableBytes,
+            regenerableDirs: regenerableDirs,
+            isNested: isNested,
+          ),
+        );
+      }
+    }
+
+    repos.sort((a, b) => b.sizeBytes.compareTo(a.sizeBytes));
+    return DeveloperScanResult(
+      scanFolders: normalizedFolders,
+      repositories: repos,
+      scannedAt: DateTime.now(),
+    );
+  }
+
   @override
   Future<DeveloperScanResult> scanRepositories(
     List<String> folders, {
@@ -102,13 +291,55 @@ class LocalDeveloperRepoService implements DeveloperRepoService {
         .toList(growable: false);
 
     if (normalizedFolders.isEmpty) {
-      final empty = DeveloperScanResult(
-        scanFolders: const <String>[],
-        repositories: const <GitRepoInfo>[],
+      final indexed = await discoverProjectsFromIndex();
+      await _settingsService.setString(
+        _scanCacheKey,
+        jsonEncode(indexed.toJson()),
+      );
+      return indexed;
+    }
+
+    // Prefer shared-index discovery for any folder already in UnifiedIndex.
+    final indexRepo = _unifiedIndexRepository;
+    final unindexedFolders = <String>[];
+    final indexedRepos = <GitRepoInfo>[];
+
+    if (indexRepo != null) {
+      final discovered = await discoverProjectsFromIndex(
+        folders: normalizedFolders,
+      );
+      indexedRepos.addAll(discovered.repositories);
+      for (final folder in normalizedFolders) {
+        final hasAny = await indexRepo.queryEntriesKeyset(
+          IndexEntryQuery(onlineOnly: true, pathPrefix: folder),
+          limit: 1,
+        );
+        if (hasAny.items.isEmpty) {
+          unindexedFolders.add(folder);
+        }
+      }
+    } else {
+      unindexedFolders.addAll(normalizedFolders);
+    }
+
+    if (unindexedFolders.isEmpty) {
+      onProgress?.call(
+        DeveloperScanProgress(
+          scannedFolders: normalizedFolders.length,
+          totalFolders: normalizedFolders.length,
+          reposFound: indexedRepos.length,
+        ),
+      );
+      final result = DeveloperScanResult(
+        scanFolders: normalizedFolders,
+        repositories: indexedRepos,
         scannedAt: DateTime.now(),
       );
-      await _settingsService.setString(_scanCacheKey, jsonEncode(empty.toJson()));
-      return empty;
+      await _settingsService.setString(
+        _scanCacheKey,
+        jsonEncode(result.toJson()),
+      );
+      return result;
     }
 
     final receivePort = ReceivePort();
@@ -155,20 +386,88 @@ class LocalDeveloperRepoService implements DeveloperRepoService {
         _scanIsolateEntry,
         <String, Object?>{
           'sendPort': receivePort.sendPort,
-          'folders': normalizedFolders,
+          'folders': unindexedFolders,
         },
       );
       final result = await completer.future;
+      final enriched = await _enrichFromUnifiedIndex(result);
+      final mergedByPath = <String, GitRepoInfo>{
+        for (final repo in indexedRepos) repo.path: repo,
+        for (final repo in enriched.repositories) repo.path: repo,
+      };
+      final mergedList = mergedByPath.values.toList(growable: false)
+        ..sort((a, b) => b.sizeBytes.compareTo(a.sizeBytes));
+      final merged = DeveloperScanResult(
+        scanFolders: normalizedFolders,
+        repositories: mergedList,
+        scannedAt: enriched.scannedAt,
+        warnings: enriched.warnings,
+      );
       await _settingsService.setString(
         _scanCacheKey,
-        jsonEncode(result.toJson()),
+        jsonEncode(merged.toJson()),
       );
-      return result;
+      return merged;
     } finally {
       await subscription.cancel();
       receivePort.close();
       worker?.kill(priority: Isolate.immediate);
     }
+  }
+
+  Future<DeveloperScanResult> _enrichFromUnifiedIndex(
+    DeveloperScanResult result,
+  ) async {
+    final indexRepo = _unifiedIndexRepository;
+    if (indexRepo == null || result.repositories.isEmpty) {
+      return result;
+    }
+    final updatedRepos = <GitRepoInfo>[];
+    for (final repo in result.repositories) {
+      final entry = await indexRepo.getByPath(repo.path);
+      if (entry == null || entry.id == null) {
+        updatedRepos.add(repo);
+        continue;
+      }
+      final agg = await indexRepo.getDirectoryAggregate(entry.id!);
+      final indexedBytes = agg?.logicalSizeBytes ?? repo.sizeBytes;
+      final children = await indexRepo.listChildrenKeyset(
+        parentId: entry.id!,
+        limit: 500,
+      );
+      final regenerable = <String>{...repo.regenerableDirs};
+      for (final child in children.items) {
+        if (child.entryKind == IndexEntryKind.directory &&
+            child.name != '.git' &&
+            ProjectTypeDetector.isRegenerableDirectory(child.name)) {
+          regenerable.add(child.name);
+        }
+      }
+      updatedRepos.add(
+        GitRepoInfo(
+          name: repo.name,
+          path: repo.path,
+          projectType: repo.projectType,
+          currentBranch: repo.currentBranch,
+          remoteName: repo.remoteName,
+          remoteUrl: repo.remoteUrl,
+          lastCommitDate: repo.lastCommitDate,
+          uncommittedCount: repo.uncommittedCount,
+          unpushedCommits: repo.unpushedCommits,
+          commitsBehind: repo.commitsBehind,
+          sizeBytes: indexedBytes > 0 ? indexedBytes : repo.sizeBytes,
+          regenerableBytes: repo.regenerableBytes,
+          regenerableDirs: regenerable.toList(growable: false)..sort(),
+          isNested: repo.isNested,
+        ),
+      );
+    }
+    return DeveloperScanResult(
+      scanFolders: result.scanFolders,
+      repositories: updatedRepos,
+      scannedAt: result.scannedAt,
+      warnings: result.warnings,
+    );
   }
 
   static Future<String?> _defaultFolderPicker() async {
@@ -521,4 +820,97 @@ String _basename(String path) {
     return path;
   }
   return path.substring(idx + 1);
+}
+
+String? _parentDir(String path) {
+  final idx = path.lastIndexOf('/');
+  if (idx <= 0) {
+    return null;
+  }
+  return path.substring(0, idx);
+}
+
+bool _isInsideIgnoredSegment(String path) {
+  const ignoredSegments = <String>{
+    'node_modules',
+    '.dart_tool',
+    '.pub-cache',
+    '.venv',
+    'venv',
+    'target',
+    'build',
+    '.gradle',
+    '__pycache__',
+    '.tox',
+    '.nox',
+  };
+  final segments = path.split('/');
+  // Check parent segments (excluding the file/marker itself at the end).
+  for (var i = 0; i < segments.length - 1; i++) {
+    final seg = segments[i];
+    if (ignoredSegments.contains(seg) || seg == '.git') {
+      return true;
+    }
+  }
+  return false;
+}
+
+GitRepoInfo _inspectGitMetadataOnly({
+  required String repoPath,
+  required String name,
+  required ProjectType projectType,
+  required int sizeBytes,
+  required int regenerableBytes,
+  required List<String> regenerableDirs,
+  required DateTime? fallbackActivity,
+  required bool isNested,
+}) {
+  const gitEnv = <String, String>{'GIT_TERMINAL_PROMPT': '0'};
+  final statusResult = _runGit(
+    repoPath,
+    const <String>['status', '--porcelain=v2', '--branch'],
+    gitEnv,
+  );
+  final parsedStatus = statusResult != null
+      ? GitStatusParser.parseStatusPorcelainV2(statusResult)
+      : const ParsedGitStatus(
+          branch: 'HEAD',
+          uncommittedCount: 0,
+          unpushedCommits: 0,
+          commitsBehind: 0,
+        );
+  final logResult = _runGit(
+    repoPath,
+    const <String>['log', '-1', '--format=%ct'],
+    gitEnv,
+  );
+  final lastCommitDate = (logResult != null
+          ? GitStatusParser.parseLastCommitTimestamp(logResult)
+          : null) ??
+      fallbackActivity;
+  final remoteResult = _runGit(
+    repoPath,
+    const <String>['remote', '-v'],
+    gitEnv,
+  );
+  final primaryRemote = remoteResult != null
+      ? GitStatusParser.parsePrimaryRemote(remoteResult)
+      : null;
+
+  return GitRepoInfo(
+    name: name,
+    path: repoPath,
+    projectType: projectType,
+    currentBranch: parsedStatus.branch,
+    remoteName: primaryRemote?.name,
+    remoteUrl: primaryRemote?.url,
+    lastCommitDate: lastCommitDate,
+    uncommittedCount: parsedStatus.uncommittedCount,
+    unpushedCommits: parsedStatus.unpushedCommits,
+    commitsBehind: parsedStatus.commitsBehind,
+    sizeBytes: sizeBytes,
+    regenerableBytes: regenerableBytes,
+    regenerableDirs: regenerableDirs,
+    isNested: isNested,
+  );
 }

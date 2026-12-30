@@ -131,7 +131,7 @@ def render_icon(size: int, out_path: str) -> None:
 def main() -> None:
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     for size in (48, 64, 128, 256, 512):
-        out = os.path.join(root, "linux", "packaging", "icons", f"{size}x{size}", "storage_keeper.png")
+        out = os.path.join(root, "linux", "packaging", "icons", f"{size}x{size}", "storium.png")
         render_icon(size, out)
         print(f"Generated {out}")
 

@@ -1,8 +1,12 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/database/models/trash_index_entry.dart';
+import '../../../core/preview/domain/quick_look_models.dart';
+import '../../../core/preview/ui/quick_look_dialog.dart';
+import '../../../core/services/safe_trash_models.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/utils/byte_formatter.dart';
 import '../../../core/widgets/widgets.dart';
@@ -103,9 +107,11 @@ class _RecoveryViewState extends State<RecoveryView> {
         final controller = widget.controller;
         final summary = controller.spaceSummary;
 
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
+        return Focus(
+          onKeyEvent: (node, event) => _handleKeyEvent(event, controller),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
             StatRow(
               items: <StatRowItem>[
                 StatRowItem(
@@ -163,17 +169,13 @@ class _RecoveryViewState extends State<RecoveryView> {
                       : _buildActiveList(context, controller),
             ),
           ],
+          ),
         );
       },
     );
   }
 
   Widget _buildToolbar(BuildContext context, RecoveryController controller) {
-    const retentionOptions = <int>[7, 14, 30, 60, 90];
-    final effectiveRetention = retentionOptions.contains(controller.retentionDays)
-        ? controller.retentionDays
-        : null;
-
     return Wrap(
       spacing: AppSpacing.sm,
       runSpacing: AppSpacing.sm,
@@ -221,33 +223,10 @@ class _RecoveryViewState extends State<RecoveryView> {
             ),
           ),
         ),
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              'Keep for:',
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-            const SizedBox(width: AppSpacing.xs),
-            DropdownButton<int>(
-              value: effectiveRetention,
-              hint: Text('${controller.retentionDays} days'),
-              items: <DropdownMenuItem<int>>[
-                for (final days in retentionOptions)
-                  DropdownMenuItem<int>(
-                    value: days,
-                    child: Text('$days days'),
-                  ),
-              ],
-              onChanged: controller.isMutating
-                  ? null
-                  : (days) {
-                      if (days != null) {
-                        unawaited(controller.setRetentionDays(days));
-                      }
-                    },
-            ),
-          ],
+        const Chip(
+          avatar: Icon(Icons.shield_outlined, size: 16),
+          label: Text('Nothing purges Recovery automatically'),
+          visualDensity: VisualDensity.compact,
         ),
         if (!controller.showHistory && controller.spaceSummary.activeItemCount > 0)
           OutlinedButton.icon(
@@ -356,9 +335,66 @@ class _RecoveryViewState extends State<RecoveryView> {
                 ? null
                 : () => controller.toggleSelection(item.id!),
             onRestore: () => unawaited(controller.restoreItem(item)),
+            onQuickLook: () {
+              final selected = controller.selectedItems;
+              final list = selected.isNotEmpty ? selected : items;
+              final idx = list
+                  .indexWhere((e) => e.holdingPath == item.holdingPath)
+                  .clamp(0, list.isEmpty ? 0 : list.length - 1);
+              unawaited(_openQuickLook(items: list, initialIndex: idx));
+            },
           );
         },
       ),
+    );
+  }
+
+  KeyEventResult _handleKeyEvent(
+    KeyEvent event,
+    RecoveryController controller,
+  ) {
+    if (event is! KeyDownEvent ||
+        event.logicalKey != LogicalKeyboardKey.space) {
+      return KeyEventResult.ignored;
+    }
+    final primaryWidget = FocusManager.instance.primaryFocus?.context?.widget;
+    if (primaryWidget is EditableText) {
+      return KeyEventResult.ignored;
+    }
+    final target = controller.selectedItems.isNotEmpty
+        ? controller.selectedItems
+        : controller.activeItems;
+    if (target.isEmpty) {
+      return KeyEventResult.ignored;
+    }
+    unawaited(_openQuickLook(items: target, initialIndex: 0));
+    return KeyEventResult.handled;
+  }
+
+  Future<void> _openQuickLook({
+    required List<TrashIndexEntry> items,
+    required int initialIndex,
+  }) async {
+    if (items.isEmpty || !mounted) {
+      return;
+    }
+    await showQuickLookDialog(
+      context: context,
+      items: items
+          .map(
+            (entry) => QuickLookItem(
+              path: entry.holdingPath,
+              displayName: _RecoveryEntryRow._baseName(entry.originalPath),
+              sizeBytes: entry.sizeBytes,
+              modifiedAt: entry.deletedAt,
+              categoryLabel: 'Recovery',
+              extraMetadata: <String, String>{
+                'Original path': entry.originalPath,
+              },
+            ),
+          )
+          .toList(growable: false),
+      initialIndex: initialIndex,
     );
   }
 
@@ -377,7 +413,32 @@ class _RecoveryViewState extends State<RecoveryView> {
       );
     }
 
-    final colorScheme = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final nowLocal = DateTime.now();
+    final todayStart = DateTime(nowLocal.year, nowLocal.month, nowLocal.day);
+    final yesterdayStart = todayStart.subtract(const Duration(days: 1));
+    final weekStart = todayStart.subtract(const Duration(days: 7));
+
+    final rows = <Object>[];
+    String? currentGroup;
+    for (final item in items) {
+      final local = item.timestamp.toLocal();
+      final day = DateTime(local.year, local.month, local.day);
+      final group = !day.isBefore(todayStart)
+          ? 'Today'
+          : !day.isBefore(yesterdayStart)
+              ? 'Yesterday'
+              : !day.isBefore(weekStart)
+                  ? 'This week'
+                  : 'Earlier';
+      if (group != currentGroup) {
+        currentGroup = group;
+        rows.add(group);
+      }
+      rows.add(item);
+    }
+
     return Material(
       color: colorScheme.surface,
       shape: RoundedRectangleBorder(
@@ -386,10 +447,27 @@ class _RecoveryViewState extends State<RecoveryView> {
       ),
       clipBehavior: Clip.antiAlias,
       child: ListView.separated(
-        itemCount: items.length,
+        itemCount: rows.length,
         separatorBuilder: (_, _) => const Divider(height: 1),
         itemBuilder: (context, index) {
-          final item = items[index];
+          final row = rows[index];
+          if (row is String) {
+            return Container(
+              color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.45),
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.md,
+                vertical: AppSpacing.xs,
+              ),
+              child: Text(
+                row,
+                style: theme.textTheme.labelMedium?.copyWith(
+                  color: colorScheme.onSurfaceVariant,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            );
+          }
+          final item = row as RecoveryHistoryItem;
           return ListTile(
             dense: true,
             leading: Icon(_iconForAction(item.actionType), size: 20),
@@ -415,7 +493,7 @@ class _RecoveryViewState extends State<RecoveryView> {
                   )
                 : Text(
                     item.status,
-                    style: Theme.of(context).textTheme.bodySmall,
+                    style: theme.textTheme.bodySmall,
                   ),
           );
         },
@@ -453,6 +531,7 @@ class _RecoveryEntryRow extends StatelessWidget {
     required this.isMutating,
     required this.onToggleSelect,
     required this.onRestore,
+    this.onQuickLook,
   });
 
   final TrashIndexEntry entry;
@@ -460,6 +539,7 @@ class _RecoveryEntryRow extends StatelessWidget {
   final bool isMutating;
   final VoidCallback? onToggleSelect;
   final VoidCallback onRestore;
+  final VoidCallback? onQuickLook;
 
   @override
   Widget build(BuildContext context) {
@@ -493,6 +573,14 @@ class _RecoveryEntryRow extends StatelessWidget {
             ByteFormatter.format(entry.sizeBytes),
             style: theme.textTheme.labelMedium,
           ),
+          if (onQuickLook != null) ...[
+            const SizedBox(width: AppSpacing.xs),
+            IconButton(
+              tooltip: 'Quick Look (Space)',
+              onPressed: onQuickLook,
+              icon: const Icon(Icons.visibility_outlined, size: 18),
+            ),
+          ],
           const SizedBox(width: AppSpacing.sm),
           OutlinedButton.icon(
             onPressed: isMutating ? null : onRestore,

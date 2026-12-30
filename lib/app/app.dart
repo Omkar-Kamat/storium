@@ -1,15 +1,21 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:storage_keeper/app/shell/app_shell.dart';
 import 'package:storage_keeper/app/shell/v2_destination.dart';
+import 'package:storage_keeper/core/preview/domain/quick_look_service.dart';
+import 'package:storage_keeper/core/preview/ui/quick_look_service_scope.dart';
 import 'package:storage_keeper/core/services/feature_flag_service.dart';
 import 'package:storage_keeper/core/services/operation_journal_service.dart';
 import 'package:storage_keeper/core/services/resumable_batch_move_runner.dart';
 import 'package:storage_keeper/core/services/settings_service.dart';
 import 'package:storage_keeper/core/services/system_tray_service.dart';
+import 'package:storage_keeper/core/services/window_geometry_bridge.dart';
+import 'package:storage_keeper/core/services/workspace_preferences_service.dart';
 import 'package:storage_keeper/core/theme/app_theme.dart';
 import 'package:storage_keeper/features/activity/ui/activity_controller.dart';
+import 'package:storage_keeper/features/applications/ui/applications_controller.dart';
 import 'package:storage_keeper/features/auto_care/ui/auto_care_controller.dart';
 import 'package:storage_keeper/features/automation/ui/automation_controller.dart';
+import 'package:storage_keeper/features/bulk_rename/domain/bulk_rename_service.dart';
 import 'package:storage_keeper/features/dashboard/ui/dashboard_controller.dart';
 import 'package:storage_keeper/features/dashboard/ui/home_controller.dart';
 import 'package:storage_keeper/features/developer/ui/dependency_manager_controller.dart';
@@ -19,6 +25,7 @@ import 'package:storage_keeper/features/external_drives/ui/external_drives_contr
 import 'package:storage_keeper/features/fast_navigation/domain/fast_navigation_service.dart';
 import 'package:storage_keeper/features/file_inbox/domain/inbox_swipe_review_service.dart';
 import 'package:storage_keeper/features/file_inbox/ui/file_inbox_controller.dart';
+import 'package:storage_keeper/features/media_review/domain/smart_session_service.dart';
 import 'package:storage_keeper/features/places/ui/places_controller.dart';
 import 'package:storage_keeper/features/settings/ui/settings_controller.dart';
 import 'package:storage_keeper/features/storage/ui/recovery_controller.dart';
@@ -43,10 +50,13 @@ class StorageKeeperApp extends StatelessWidget {
     this.recoveryController,
     this.fileInboxController,
     this.inboxSwipeReviewService,
+    this.smartSessionService,
+    this.bulkRenameService,
     this.dashboardController,
     this.autoCareController,
     this.automationController,
     this.updatesController,
+    this.applicationsController,
     this.activityController,
     this.developerController,
     this.developerCacheController,
@@ -59,6 +69,9 @@ class StorageKeeperApp extends StatelessWidget {
     this.fastNavigationService,
     this.operationJournalService,
     this.batchMoveRunner,
+    this.workspacePreferencesService,
+    this.windowGeometryBridge,
+    this.quickLookService,
     super.key,
   });
 
@@ -98,6 +111,12 @@ class StorageKeeperApp extends StatelessWidget {
   /// Optional service enabling Swipe Review 2.0 from the File Inbox.
   final InboxSwipeReviewService? inboxSwipeReviewService;
 
+  /// Optional service providing curated Smart Sessions in the review workspace.
+  final SmartSessionService? smartSessionService;
+
+  /// Optional service enabling the Bulk Rename workflow (`REN-01`–`REN-08`).
+  final BulkRenameService? bulkRenameService;
+
   /// Optional controller wired for storage scan triggering.
   final DashboardController? dashboardController;
 
@@ -109,6 +128,9 @@ class StorageKeeperApp extends StatelessWidget {
 
   /// Optional controller wired to the Updates screen.
   final UpdatesController? updatesController;
+
+  /// Optional controller wired to the Applications area in Maintain.
+  final ApplicationsController? applicationsController;
 
   /// Optional controller wired to the Activity screen.
   final ActivityController? activityController;
@@ -146,10 +168,19 @@ class StorageKeeperApp extends StatelessWidget {
   /// Optional runner for resuming interrupted batch file moves.
   final ResumableBatchMoveRunner? batchMoveRunner;
 
+  /// Optional service persisting sidebar, window, panel, and view preferences.
+  final WorkspacePreferencesService? workspacePreferencesService;
+
+  /// Optional bridge restoring and observing native desktop window geometry.
+  final WindowGeometryBridge? windowGeometryBridge;
+
+  /// Optional shared Quick Look preview service (`QLK-01` to `QLK-08`).
+  final QuickLookService? quickLookService;
+
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Storage Keeper',
+    final app = MaterialApp(
+      title: 'Storium',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light(),
       darkTheme: AppTheme.dark(),
@@ -166,10 +197,13 @@ class StorageKeeperApp extends StatelessWidget {
         recoveryController: recoveryController,
         fileInboxController: fileInboxController,
         inboxSwipeReviewService: inboxSwipeReviewService,
+        smartSessionService: smartSessionService,
+        bulkRenameService: bulkRenameService,
         dashboardController: dashboardController,
         autoCareController: autoCareController,
         automationController: automationController,
         updatesController: updatesController,
+        applicationsController: applicationsController,
         activityController: activityController,
         developerController: developerController,
         developerCacheController: developerCacheController,
@@ -182,7 +216,17 @@ class StorageKeeperApp extends StatelessWidget {
         fastNavigationService: fastNavigationService,
         operationJournalService: operationJournalService,
         batchMoveRunner: batchMoveRunner,
+        workspacePreferencesService: workspacePreferencesService,
+        windowGeometryBridge: windowGeometryBridge,
       ),
+    );
+    final previewService = quickLookService;
+    if (previewService == null) {
+      return app;
+    }
+    return QuickLookServiceScope(
+      service: previewService,
+      child: app,
     );
   }
 }

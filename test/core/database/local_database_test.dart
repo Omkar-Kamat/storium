@@ -15,9 +15,17 @@ void main() {
       );
 
       final dir = resolver.resolveAppDataDirectory();
-      expect(dir.path, '/tmp/custom-xdg/storage_keeper');
+      expect(dir.path, '/tmp/custom-xdg/storium');
       expect(
         resolver.resolveDatabasePath(ensureDirectoryExists: false),
+        '/tmp/custom-xdg/storium/storium.db',
+      );
+      expect(
+        resolver.resolveLegacyAppDataDirectory().path,
+        '/tmp/custom-xdg/storage_keeper',
+      );
+      expect(
+        resolver.resolveLegacyDatabasePath(),
         '/tmp/custom-xdg/storage_keeper/storage_keeper.db',
       );
     });
@@ -31,7 +39,7 @@ void main() {
       );
 
       final dir = resolver.resolveAppDataDirectory();
-      expect(dir.path, '/home/tester/.local/share/storage_keeper');
+      expect(dir.path, '/home/tester/.local/share/storium');
     });
 
     test('creates database file in resolved app data directory', () {
@@ -46,7 +54,7 @@ void main() {
 
       expect(db.schemaVersion, AppDatabaseSchema.currentVersion);
       expect(
-        File('${tempDir.path}/storage_keeper/storage_keeper.db').existsSync(),
+        File('${tempDir.path}/storium/storium.db').existsSync(),
         isTrue,
       );
     });

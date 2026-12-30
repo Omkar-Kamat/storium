@@ -45,7 +45,7 @@ class ProjectHibernationView extends StatelessWidget {
       builder: (context, _) {
         final theme = Theme.of(context);
         final colorScheme = theme.colorScheme;
-        final summaries = controller.projectSummaries;
+        final summaries = controller.filteredProjectSummaries;
         final inactive = controller.inactiveProjects;
 
         return Column(
@@ -65,6 +65,11 @@ class ProjectHibernationView extends StatelessWidget {
                   ? null
                   : () => _confirmHibernateInactive(context, inactive),
               onManageFolders: onManageFolders,
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            _StateFilterBar(
+              selectedState: controller.stateFilter,
+              onSelected: controller.setStateFilter,
             ),
             if (controller.errorMessage != null) ...[
               const SizedBox(height: AppSpacing.sm),
@@ -86,6 +91,13 @@ class ProjectHibernationView extends StatelessWidget {
                 onDismiss: controller.clearLastResult,
               ),
             ],
+            if (controller.lastWakeResult != null) ...[
+              const SizedBox(height: AppSpacing.md),
+              _WakeResultBanner(
+                result: controller.lastWakeResult!,
+                onDismiss: controller.clearWakeResult,
+              ),
+            ],
             if (controller.lastRestorationResult != null) ...[
               const SizedBox(height: AppSpacing.md),
               _RestorationResultBanner(
@@ -99,6 +111,7 @@ class ProjectHibernationView extends StatelessWidget {
                 records: controller.hibernatedRecords,
                 isRestoring: controller.isRestoring,
                 restoringCommandKey: controller.restoringCommandKey,
+                onWakeProject: (record) => _confirmWakeProject(context, record),
                 onRunCommand: (record, cmd) =>
                     _confirmAndRunRestore(context, record, cmd),
                 onDismissRecord: (record) => controller.dismissHibernatedRecord(
@@ -114,6 +127,7 @@ class ProjectHibernationView extends StatelessWidget {
               isBusy: controller.isScanning || controller.isCleaning,
               onHibernateProject: (project) =>
                   _confirmHibernateProject(context, project),
+              onWakeProject: (record) => _confirmWakeProject(context, record),
             ),
           ],
         );
@@ -244,11 +258,17 @@ class ProjectHibernationView extends StatelessWidget {
     );
 
     if (confirmed == true) {
-      await controller.hibernateProject(
-        project,
-        repositories,
+      final plan = await controller.prepareHibernationPlan(
+        <HibernationProjectSummary>[project],
         confirmedUncommitted: confirmedUncommitted,
       );
+      if (!plan.hasBlockingIssues) {
+        await controller.executeHibernationPlan(
+          plan,
+          repositories,
+          confirmedUncommitted: confirmedUncommitted,
+        );
+      }
     }
   }
 
@@ -354,10 +374,167 @@ class ProjectHibernationView extends StatelessWidget {
     );
 
     if (confirmed == true) {
-      await controller.hibernateInactiveProjects(
-        repositories,
+      final targets = inactiveProjects
+          .where((p) => !p.hasUncommittedChanges || includeDirty)
+          .toList(growable: false);
+      final plan = await controller.prepareHibernationPlan(
+        targets,
         confirmedUncommitted: includeDirty,
       );
+      if (!plan.hasBlockingIssues) {
+        await controller.executeHibernationPlan(
+          plan,
+          repositories,
+          confirmedUncommitted: includeDirty,
+        );
+      }
+    }
+  }
+
+  Future<void> _confirmWakeProject(
+    BuildContext context,
+    HibernatedProjectRecord record,
+  ) async {
+    final plan = await controller.buildWakeProjectPlan(record);
+    if (!context.mounted) {
+      return;
+    }
+
+    final selectedIds = <String>{
+      for (final step in plan.steps)
+        if (step.command.isSupported &&
+            step.status != RestorationStepStatus.succeeded)
+          step.command.id,
+    };
+    if (selectedIds.isEmpty) {
+      for (final cmd in plan.supportedCommands) {
+        selectedIds.add(cmd.id);
+      }
+    }
+
+    final action = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) {
+          final theme = Theme.of(context);
+          final colorScheme = theme.colorScheme;
+          return AlertDialog(
+            title: Text('Wake ${record.repoName}?'),
+            content: SizedBox(
+              width: 560,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${record.projectType.label} · ${record.state.label}',
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        color: colorScheme.primary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.xs),
+                    Text(
+                      record.repoPath,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    if (plan.warnings.isNotEmpty) ...[
+                      const SizedBox(height: AppSpacing.sm),
+                      for (final warning in plan.warnings)
+                        Text(
+                          '• $warning',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: colorScheme.error,
+                          ),
+                        ),
+                    ],
+                    const SizedBox(height: AppSpacing.sm),
+                    Text(
+                      'Reviewed restoration commands:',
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.xs),
+                    for (final step in plan.steps)
+                      if (step.command.isSupported)
+                        CheckboxListTile(
+                          contentPadding: EdgeInsets.zero,
+                          value: selectedIds.contains(step.command.id),
+                          onChanged: (checked) => setDialogState(() {
+                            if (checked ?? false) {
+                              selectedIds.add(step.command.id);
+                            } else {
+                              selectedIds.remove(step.command.id);
+                            }
+                          }),
+                          title: Text(
+                            step.command.displayCommand,
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              fontFamily: 'monospace',
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          subtitle: Text(
+                            '${step.command.description} (${step.status.label})',
+                          ),
+                        )
+                      else
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 4),
+                          child: Text(
+                            'Manual: ${step.command.displayCommand}',
+                            style: theme.textTheme.bodySmall,
+                          ),
+                        ),
+                    const SizedBox(height: AppSpacing.sm),
+                    Container(
+                      padding: const EdgeInsets.all(AppSpacing.sm),
+                      decoration: BoxDecoration(
+                        color: colorScheme.surfaceContainerHighest
+                            .withValues(alpha: 0.6),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: const Text(WakeProjectPlan.wakeNotice),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop('cancel'),
+                child: const Text('Cancel'),
+              ),
+              if (plan.canUndoFromRecovery)
+                OutlinedButton(
+                  onPressed: () => Navigator.of(dialogContext).pop('undo'),
+                  child: const Text('Restore from Recovery'),
+                ),
+              FilledButton(
+                onPressed: selectedIds.isEmpty
+                    ? null
+                    : () => Navigator.of(dialogContext).pop('approve'),
+                child: const Text('Approve & wake project'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+
+    if (action == 'approve') {
+      await controller.executeWakeProject(
+        plan,
+        repositories,
+        approved: true,
+        selectedCommandIds: selectedIds,
+      );
+    } else if (action == 'undo') {
+      await controller.undoHibernation(record, repositories);
     }
   }
 
@@ -574,12 +751,14 @@ class _ProjectsListCard extends StatelessWidget {
     required this.staleDaysThreshold,
     required this.isBusy,
     required this.onHibernateProject,
+    required this.onWakeProject,
   });
 
   final List<HibernationProjectSummary> summaries;
   final int staleDaysThreshold;
   final bool isBusy;
   final ValueChanged<HibernationProjectSummary> onHibernateProject;
+  final ValueChanged<HibernatedProjectRecord> onWakeProject;
 
   @override
   Widget build(BuildContext context) {
@@ -602,7 +781,7 @@ class _ProjectsListCard extends StatelessWidget {
     return AppCard(
       title: 'Development Projects (${summaries.length})',
       subtitle:
-          'Type, total size, last activity, recoverable folders, and Git status.',
+          'Ecosystem, total size, last activity, state, recoverable folders, and Git status.',
       child: Column(
         children: [
           for (var i = 0; i < summaries.length; i++) ...[
@@ -614,6 +793,9 @@ class _ProjectsListCard extends StatelessWidget {
               theme: theme,
               colorScheme: colorScheme,
               onHibernate: () => onHibernateProject(summaries[i]),
+              onWake: summaries[i].hibernatedRecord == null
+                  ? null
+                  : () => onWakeProject(summaries[i].hibernatedRecord!),
             ),
           ],
         ],
@@ -630,6 +812,7 @@ class _ProjectRow extends StatelessWidget {
     required this.theme,
     required this.colorScheme,
     required this.onHibernate,
+    this.onWake,
   });
 
   final HibernationProjectSummary project;
@@ -638,6 +821,7 @@ class _ProjectRow extends StatelessWidget {
   final ThemeData theme;
   final ColorScheme colorScheme;
   final VoidCallback onHibernate;
+  final VoidCallback? onWake;
 
   @override
   Widget build(BuildContext context) {
@@ -674,13 +858,25 @@ class _ProjectRow extends StatelessWidget {
                       background: colorScheme.tertiaryContainer,
                       foreground: colorScheme.onTertiaryContainer,
                     ),
-                  if (project.hibernatedRecord != null &&
-                      project.recoverableBytes == 0)
-                    _InfoChip(
-                      label: 'Hibernated',
-                      background: colorScheme.primaryContainer,
-                      foreground: colorScheme.onPrimaryContainer,
-                    ),
+                  _InfoChip(
+                    label: project.state.label,
+                    background: switch (project.state) {
+                      ProjectHibernationState.active =>
+                        colorScheme.surfaceContainerHighest,
+                      ProjectHibernationState.hibernated =>
+                        colorScheme.primaryContainer,
+                      ProjectHibernationState.partiallyRestored =>
+                        colorScheme.tertiaryContainer,
+                    },
+                    foreground: switch (project.state) {
+                      ProjectHibernationState.active =>
+                        colorScheme.onSurfaceVariant,
+                      ProjectHibernationState.hibernated =>
+                        colorScheme.onPrimaryContainer,
+                      ProjectHibernationState.partiallyRestored =>
+                        colorScheme.onTertiaryContainer,
+                    },
+                  ),
                 ],
               ),
               const SizedBox(height: 4),
@@ -747,19 +943,26 @@ class _ProjectRow extends StatelessWidget {
           ),
         ),
         const SizedBox(width: AppSpacing.md),
-        FilledButton.tonalIcon(
-          onPressed:
-              isBusy || project.artifacts.isEmpty ? null : onHibernate,
-          icon: Icon(
-            project.hasUncommittedChanges
-                ? Icons.lock_outline
-                : Icons.bedtime_outlined,
-            size: 16,
+        if (project.state != ProjectHibernationState.active && onWake != null)
+          FilledButton.tonalIcon(
+            onPressed: isBusy ? null : onWake,
+            icon: const Icon(Icons.wb_sunny_outlined, size: 16),
+            label: const Text('Wake Project'),
+          )
+        else
+          FilledButton.tonalIcon(
+            onPressed:
+                isBusy || project.artifacts.isEmpty ? null : onHibernate,
+            icon: Icon(
+              project.hasUncommittedChanges
+                  ? Icons.lock_outline
+                  : Icons.bedtime_outlined,
+              size: 16,
+            ),
+            label: Text(
+              project.artifacts.isEmpty ? 'Clean' : 'Hibernate',
+            ),
           ),
-          label: Text(
-            project.artifacts.isEmpty ? 'Clean' : 'Hibernate',
-          ),
-        ),
       ],
     );
   }
@@ -816,11 +1019,43 @@ class _InfoChip extends StatelessWidget {
   }
 }
 
+class _StateFilterBar extends StatelessWidget {
+  const _StateFilterBar({
+    required this.selectedState,
+    required this.onSelected,
+  });
+
+  final ProjectHibernationState? selectedState;
+  final ValueChanged<ProjectHibernationState?> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    return Wrap(
+      spacing: AppSpacing.xs,
+      runSpacing: AppSpacing.xs,
+      children: [
+        FilterChip(
+          label: const Text('All'),
+          selected: selectedState == null,
+          onSelected: (_) => onSelected(null),
+        ),
+        for (final state in ProjectHibernationState.values)
+          FilterChip(
+            label: Text(state.label),
+            selected: selectedState == state,
+            onSelected: (_) => onSelected(state),
+          ),
+      ],
+    );
+  }
+}
+
 class _RestorationCommandsCard extends StatelessWidget {
   const _RestorationCommandsCard({
     required this.records,
     required this.isRestoring,
     required this.restoringCommandKey,
+    required this.onWakeProject,
     required this.onRunCommand,
     required this.onDismissRecord,
   });
@@ -828,6 +1063,7 @@ class _RestorationCommandsCard extends StatelessWidget {
   final List<HibernatedProjectRecord> records;
   final bool isRestoring;
   final String? restoringCommandKey;
+  final ValueChanged<HibernatedProjectRecord> onWakeProject;
   final void Function(HibernatedProjectRecord, RestorationCommand) onRunCommand;
   final ValueChanged<HibernatedProjectRecord> onDismissRecord;
 
@@ -837,9 +1073,9 @@ class _RestorationCommandsCard extends StatelessWidget {
     final colorScheme = theme.colorScheme;
 
     return AppCard(
-      title: 'Restoration Commands',
+      title: 'Restoration Manifests',
       subtitle:
-          'Restoring may need network access, compatible tools, and available '
+          'Waking may need network access, installed tools, and available '
           'packages. Project Hibernation is not a backup.',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -850,13 +1086,21 @@ class _RestorationCommandsCard extends StatelessWidget {
               children: [
                 Expanded(
                   child: Text(
-                    '${records[i].repoName} · '
+                    '${records[i].repoName} · ${records[i].state.label} · '
                     '${ByteFormatter.format(records[i].freedBytes)} moved to Recovery',
                     style: theme.textTheme.titleSmall?.copyWith(
                       fontWeight: FontWeight.w600,
                     ),
                   ),
                 ),
+                FilledButton.tonalIcon(
+                  onPressed: isRestoring
+                      ? null
+                      : () => onWakeProject(records[i]),
+                  icon: const Icon(Icons.wb_sunny_outlined, size: 16),
+                  label: const Text('Wake Project'),
+                ),
+                const SizedBox(width: AppSpacing.xs),
                 IconButton(
                   tooltip: 'Dismiss restoration card',
                   onPressed: () => onDismissRecord(records[i]),
@@ -975,6 +1219,47 @@ class _HibernationResultBanner extends StatelessWidget {
               'Source code, Git history, configuration, manifests, lock files, '
               'and user-created files were preserved.',
             ),
+    );
+  }
+}
+
+class _WakeResultBanner extends StatelessWidget {
+  const _WakeResultBanner({
+    required this.result,
+    required this.onDismiss,
+  });
+
+  final WakeProjectResult result;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final title = result.failedCount == 0
+        ? 'Wake Project completed for ${result.manifest.repoName} '
+            '(${result.updatedState.label})'
+        : 'Wake Project finished with ${result.failedCount} failed '
+            '${result.failedCount == 1 ? 'step' : 'steps'} '
+            '(${result.updatedState.label})';
+    return AppCard(
+      title: title,
+      subtitle: result.manifest.repoPath,
+      trailing: IconButton(
+        onPressed: onDismiss,
+        icon: const Icon(Icons.close, size: 18),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final cmdResult in result.commandResults)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Text(
+                '• ${cmdResult.command.displayCommand}: '
+                '${cmdResult.succeeded ? 'Succeeded' : (cmdResult.missingTool ? 'Tool not found' : 'Failed (exit ${cmdResult.exitCode})')}',
+              ),
+            ),
+        ],
+      ),
     );
   }
 }

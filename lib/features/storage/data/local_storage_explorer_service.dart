@@ -1,11 +1,18 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import '../../../core/database/models/protected_location_entry.dart';
 import '../../../core/database/models/scan_cache_entry.dart';
 import '../../../core/database/models/trash_index_entry.dart';
+import '../../../core/database/models/unified_index_models.dart';
+import '../../../core/database/repositories/index_scan_session_repository.dart';
 import '../../../core/database/repositories/protected_locations_repository.dart';
 import '../../../core/database/repositories/scan_cache_repository.dart';
+import '../../../core/database/repositories/unified_index_repository.dart';
+import '../../../core/preview/data/local_quick_look_service.dart';
+import '../../../core/preview/domain/quick_look_models.dart';
+import '../../../core/preview/domain/quick_look_service.dart';
 import '../../../core/services/protected_location_checker.dart';
 import '../../../core/services/safe_trash_models.dart';
 import '../../../core/services/safe_trash_service.dart';
@@ -17,22 +24,26 @@ import '../../dashboard/domain/storage_scan_models.dart';
 import '../domain/storage_explorer_models.dart';
 import '../domain/storage_explorer_service.dart';
 
-/// Pure-Dart implementation of [StorageExplorerService] backed by `scan_cache`,
-/// [ProtectedLocationsRepository], and [SafeTrashService].
+/// Pure-Dart implementation of [StorageExplorerService] backed by the shared
+/// [UnifiedIndexRepository] (with optional legacy [ScanCacheRepository]
+/// fallback), [ProtectedLocationsRepository], and [SafeTrashService].
 class LocalStorageExplorerService implements StorageExplorerService {
   /// Creates a [LocalStorageExplorerService].
   LocalStorageExplorerService({
-    required this._scanCacheRepository,
     required this._protectedLocationsRepository,
     required this._safeTrashService,
+    this._scanCacheRepository,
+    this._unifiedIndexRepository,
+    this._indexScanSessionRepository,
     this._settingsService,
     this._diskSpaceProvider = const LinuxDiskSpaceProvider(),
+    QuickLookService? quickLookService,
     Future<bool> Function(String directoryPath)? openDirectoryHandler,
-  }) : _openDirectoryHandler = openDirectoryHandler ?? _defaultOpenDirectory;
+  })  : _quickLookService = quickLookService ?? LocalQuickLookService(),
+        _openDirectoryHandler = openDirectoryHandler ?? _defaultOpenDirectory;
 
   static const int _pageSize = 5000;
-  static const int _maxImagePreviewBytes = 5 * 1024 * 1024;
-  static const int _maxTextPreviewBytes = 16 * 1024;
+  final QuickLookService _quickLookService;
 
   static const Set<String> _imageExtensions = <String>{
     'png',
@@ -66,13 +77,16 @@ class LocalStorageExplorerService implements StorageExplorerService {
     'toml',
   };
 
-  final ScanCacheRepository _scanCacheRepository;
+  final ScanCacheRepository? _scanCacheRepository;
+  final UnifiedIndexRepository? _unifiedIndexRepository;
+  final IndexScanSessionRepository? _indexScanSessionRepository;
   final ProtectedLocationsRepository _protectedLocationsRepository;
   final SafeTrashService _safeTrashService;
   final SettingsService? _settingsService;
   final DiskSpaceProvider _diskSpaceProvider;
   final Future<bool> Function(String directoryPath) _openDirectoryHandler;
 
+  final Set<String> _sessionRemovedPaths = <String>{};
   String? _indexedRootPath;
   _ExplorerIndex? _cachedIndex;
   ProtectedLocationChecker _protectedChecker =
@@ -93,6 +107,9 @@ class LocalStorageExplorerService implements StorageExplorerService {
     String? rootPath,
     String? folderPath,
     StorageCategory? categoryFilter,
+    ExplorerSizeFilter sizeFilter = ExplorerSizeFilter.any,
+    ExplorerAgeFilter ageFilter = ExplorerAgeFilter.any,
+    String? locationFilter,
     String searchQuery = '',
     ExplorerSortField sortField = ExplorerSortField.size,
     ExplorerSortDirection sortDirection = ExplorerSortDirection.descending,
@@ -103,15 +120,8 @@ class LocalStorageExplorerService implements StorageExplorerService {
           ? rootPath.trim()
           : await resolveRootPath(),
     );
-
-    if (forceReloadIndex ||
-        _cachedIndex == null ||
-        _indexedRootPath != resolvedRoot) {
-      await _rebuildIndex(resolvedRoot);
-    }
     await _refreshProtectedSet();
 
-    final index = _cachedIndex!;
     var currentPath = ProtectedLocationFilter.normalizePath(
       (folderPath != null && folderPath.trim().isNotEmpty)
           ? folderPath.trim()
@@ -121,11 +131,41 @@ class LocalStorageExplorerService implements StorageExplorerService {
       currentPath = resolvedRoot;
     }
 
+    final normalizedLocation =
+        (locationFilter != null && locationFilter.trim().isNotEmpty)
+            ? ProtectedLocationFilter.normalizePath(locationFilter.trim())
+            : null;
+
+    if (_unifiedIndexRepository != null) {
+      return _browseFromUnifiedIndex(
+        resolvedRoot: resolvedRoot,
+        currentPath: currentPath,
+        categoryFilter: categoryFilter,
+        sizeFilter: sizeFilter,
+        ageFilter: ageFilter,
+        locationFilter: normalizedLocation,
+        searchQuery: searchQuery,
+        sortField: sortField,
+        sortDirection: sortDirection,
+      );
+    }
+
+    if (forceReloadIndex ||
+        _cachedIndex == null ||
+        _indexedRootPath != resolvedRoot) {
+      await _rebuildIndex(resolvedRoot);
+    }
+
+    final index = _cachedIndex!;
+
     final volumeStats = await _diskSpaceProvider.getVolumeStats(resolvedRoot);
     final breadcrumbs = _buildBreadcrumbs(resolvedRoot, currentPath);
 
     final trimmedQuery = searchQuery.trim().toLowerCase();
-    final isSearchActive = trimmedQuery.isNotEmpty;
+    final isSearchActive = trimmedQuery.isNotEmpty ||
+        sizeFilter != ExplorerSizeFilter.any ||
+        ageFilter != ExplorerAgeFilter.any ||
+        normalizedLocation != null;
 
     final List<ExplorerEntry> entries;
     final List<CategoryUsage> categories;
@@ -133,12 +173,20 @@ class LocalStorageExplorerService implements StorageExplorerService {
     final int totalFiles;
 
     if (isSearchActive) {
+      final scope = normalizedLocation != null &&
+              _isWithinOrEqual(normalizedLocation, currentPath)
+          ? normalizedLocation
+          : currentPath;
       entries = _buildSearchEntries(
         index: index,
-        scopePath: currentPath,
+        scopePath: scope,
         query: trimmedQuery,
         categoryFilter: categoryFilter,
-      );
+      ).where((e) {
+        if (!sizeFilter.matches(e.sizeBytes)) return false;
+        if (!ageFilter.matches(e.modifiedAt)) return false;
+        return true;
+      }).toList();
       categories = _computeCategoriesForEntries(
         index.filesUnder(currentPath),
       );
@@ -158,6 +206,10 @@ class LocalStorageExplorerService implements StorageExplorerService {
     }
 
     _sortEntries(entries, sortField, sortDirection);
+    final rootBytes = index.folderStats[resolvedRoot]?.totalBytes ?? totalBytes;
+    final unaccounted = volumeStats.usedBytes > rootBytes
+        ? volumeStats.usedBytes - rootBytes
+        : 0;
 
     return ExplorerViewSnapshot(
       rootPath: resolvedRoot,
@@ -169,6 +221,14 @@ class LocalStorageExplorerService implements StorageExplorerService {
       totalScannedBytes: totalBytes,
       totalFileCount: totalFiles,
       isSearchActive: isSearchActive,
+      spaceBreakdown: StorageSpaceBreakdown(
+        volumeTotalBytes: volumeStats.totalBytes,
+        volumeUsedBytes: volumeStats.usedBytes,
+        volumeFreeBytes: volumeStats.freeBytes,
+        indexedBytes: totalBytes,
+        volumeIndexedBytes: rootBytes,
+        unaccountedBytes: unaccounted,
+      ),
     );
   }
 
@@ -181,52 +241,54 @@ class LocalStorageExplorerService implements StorageExplorerService {
       );
     }
 
-    final file = File(entry.path);
-    if (!await file.exists()) {
+    final payload = await _quickLookService.loadPreview(
+      QuickLookItem(
+        path: entry.path,
+        displayName: entry.name,
+        sizeBytes: entry.sizeBytes,
+        modifiedAt: entry.modifiedAt,
+        extension: entry.extension,
+        categoryLabel: entry.category.label,
+        parentPath: entry.parentPath,
+        isFolder: entry.isFolder,
+        isProtected: entry.isProtected,
+      ),
+    );
+
+    if (payload.errorMessage != null &&
+        payload.imageBytes == null &&
+        payload.textContent == null) {
       return ExplorerPreviewData(
         path: entry.path,
         kind: ExplorerPreviewKind.none,
-        errorMessage: 'File no longer exists on disk.',
+        errorMessage: payload.errorMessage,
       );
     }
 
-    try {
-      if (entry.previewKind == ExplorerPreviewKind.image) {
-        final length = await file.length();
-        if (length > _maxImagePreviewBytes) {
-          return ExplorerPreviewData(
-            path: entry.path,
-            kind: ExplorerPreviewKind.none,
-            errorMessage: 'Image is larger than 5 MB; inline preview skipped.',
-          );
-        }
-        final bytes = await file.readAsBytes();
-        return ExplorerPreviewData(
-          path: entry.path,
-          kind: ExplorerPreviewKind.image,
-          imageBytes: bytes,
-        );
-      }
-
-      final raf = await file.open();
-      try {
-        final bytes = await raf.read(_maxTextPreviewBytes);
-        final snippet = utf8.decode(bytes, allowMalformed: true);
-        return ExplorerPreviewData(
-          path: entry.path,
-          kind: ExplorerPreviewKind.text,
-          textSnippet: snippet,
-        );
-      } finally {
-        await raf.close();
-      }
-    } on FileSystemException catch (error) {
+    if (payload.kind == QuickLookMediaKind.image &&
+        (payload.imageBytes != null || payload.thumbnailBytes != null)) {
       return ExplorerPreviewData(
         path: entry.path,
-        kind: ExplorerPreviewKind.none,
-        errorMessage: error.message,
+        kind: ExplorerPreviewKind.image,
+        imageBytes: payload.imageBytes ?? payload.thumbnailBytes,
       );
     }
+
+    if ((payload.kind == QuickLookMediaKind.text ||
+            payload.kind == QuickLookMediaKind.pdf) &&
+        payload.textContent != null) {
+      return ExplorerPreviewData(
+        path: entry.path,
+        kind: ExplorerPreviewKind.text,
+        textSnippet: payload.textContent,
+      );
+    }
+
+    return ExplorerPreviewData(
+      path: entry.path,
+      kind: ExplorerPreviewKind.none,
+      errorMessage: payload.errorMessage,
+    );
   }
 
   @override
@@ -276,7 +338,8 @@ class LocalStorageExplorerService implements StorageExplorerService {
     }
 
     final entry = await _safeTrashService.moveToHolding(normalized);
-    await _scanCacheRepository.deleteByPrefix(normalized);
+    _sessionRemovedPaths.add(normalized);
+    await _scanCacheRepository?.deleteByPrefix(normalized);
 
     final index = _cachedIndex;
     if (index != null && _indexedRootPath != null) {
@@ -303,6 +366,7 @@ class LocalStorageExplorerService implements StorageExplorerService {
       final restoredPath = ProtectedLocationFilter.normalizePath(
         rawRestoredPath,
       );
+      _sessionRemovedPaths.remove(restoredPath);
       final file = File(restoredPath);
       if (await file.exists()) {
         final stat = await file.stat();
@@ -313,7 +377,7 @@ class LocalStorageExplorerService implements StorageExplorerService {
           category: _categorizePath(restoredPath).storageKey,
           scannedAt: DateTime.now().toUtc(),
         );
-        await _scanCacheRepository.upsert(cacheEntry);
+        await _scanCacheRepository?.upsert(cacheEntry);
         if (_cachedIndex != null && _indexedRootPath != null) {
           final updated = <ScanCacheEntry>[
             ..._cachedIndex!.allEntries,
@@ -332,10 +396,19 @@ class LocalStorageExplorerService implements StorageExplorerService {
   }
 
   Future<void> _rebuildIndex(String rootPath) async {
+    final repo = _scanCacheRepository;
+    if (repo == null) {
+      _indexedRootPath = rootPath;
+      _cachedIndex = _ExplorerIndex.build(
+        rootPath: rootPath,
+        entries: const <ScanCacheEntry>[],
+      );
+      return;
+    }
     final allRows = <ScanCacheEntry>[];
     String? afterPath;
     while (true) {
-      final page = await _scanCacheRepository.getPageAfter(
+      final page = await repo.getPageAfter(
         limit: _pageSize,
         afterPath: afterPath,
       );
@@ -376,6 +449,388 @@ class LocalStorageExplorerService implements StorageExplorerService {
     _protectedChecker = await ProtectedLocationChecker.load(
       _protectedLocationsRepository,
       settingsService: _settingsService,
+    );
+  }
+
+  Future<ExplorerViewSnapshot> _browseFromUnifiedIndex({
+    required String resolvedRoot,
+    required String currentPath,
+    required StorageCategory? categoryFilter,
+    required ExplorerSizeFilter sizeFilter,
+    required ExplorerAgeFilter ageFilter,
+    required String? locationFilter,
+    required String searchQuery,
+    required ExplorerSortField sortField,
+    required ExplorerSortDirection sortDirection,
+  }) async {
+    final repo = _unifiedIndexRepository!;
+    final volumeStats = await _diskSpaceProvider.getVolumeStats(resolvedRoot);
+    final breadcrumbs = _buildBreadcrumbs(resolvedRoot, currentPath);
+    final trimmedQuery = searchQuery.trim().toLowerCase();
+    final hasSizeOrAgeFilter =
+        sizeFilter != ExplorerSizeFilter.any ||
+        ageFilter != ExplorerAgeFilter.any;
+    final isSearchActive = trimmedQuery.isNotEmpty ||
+        hasSizeOrAgeFilter ||
+        locationFilter != null;
+
+    final currentEntry = await repo.getByPath(currentPath);
+    if (currentEntry == null || currentEntry.id == null) {
+      return ExplorerViewSnapshot(
+        rootPath: resolvedRoot,
+        currentPath: currentPath,
+        breadcrumbs: breadcrumbs,
+        volumeStats: volumeStats,
+        categories: _toCategoryUsageList(null, null),
+        entries: const <ExplorerEntry>[],
+        totalScannedBytes: 0,
+        totalFileCount: 0,
+        isSearchActive: isSearchActive,
+        spaceBreakdown: StorageSpaceBreakdown(
+          volumeTotalBytes: volumeStats.totalBytes,
+          volumeUsedBytes: volumeStats.usedBytes,
+          volumeFreeBytes: volumeStats.freeBytes,
+          unaccountedBytes: volumeStats.usedBytes,
+        ),
+      );
+    }
+
+    final scopeAggregate = await repo.getDirectoryAggregate(currentEntry.id!);
+    final totalBytes = scopeAggregate?.logicalSizeBytes ?? 0;
+    final totalFiles = scopeAggregate?.recursiveFileCount ?? 0;
+    final categories = _categoriesFromAggregate(scopeAggregate);
+    final entries = <ExplorerEntry>[];
+
+    if (isSearchActive) {
+      final now = DateTime.now().toUtc();
+      final effectiveLocation = locationFilter != null &&
+              _isWithinOrEqual(locationFilter, currentPath)
+          ? locationFilter
+          : currentPath;
+      final page = await repo.queryEntriesKeyset(
+        IndexEntryQuery(
+          volumeId: currentEntry.volumeId,
+          pathPrefix: effectiveLocation,
+          nameContains: trimmedQuery.isEmpty ? null : trimmedQuery,
+          category: categoryFilter?.storageKey,
+          entryKind: hasSizeOrAgeFilter ? IndexEntryKind.file : null,
+          minLogicalSizeBytes: sizeFilter.minBytes,
+          maxLogicalSizeBytes: sizeFilter.maxBytes,
+          minModifiedAt: ageFilter.minModifiedAtMs(now),
+          maxModifiedAt: ageFilter.maxModifiedAtMs(now),
+          sortBy: _mapIndexSort(sortField),
+        ),
+        limit: 500,
+      );
+      for (final item in page.items) {
+        if (item.path == currentPath ||
+            !_isWithinOrEqual(item.path, currentPath) ||
+            _isRemovedInSession(item.path)) {
+          continue;
+        }
+        if (item.entryKind == IndexEntryKind.directory) {
+          final agg = item.id == null
+              ? null
+              : await repo.getDirectoryAggregate(item.id!);
+          final breakdown = _decodeBreakdownJson(agg?.categoryBreakdownJson);
+          final folderBytes = categoryFilter == null
+              ? (agg?.logicalSizeBytes ?? item.logicalSizeBytes)
+              : (breakdown[categoryFilter.storageKey] ?? 0);
+          final folderFiles = agg?.recursiveFileCount ?? 0;
+          if (categoryFilter != null && folderBytes == 0) {
+            continue;
+          }
+          entries.add(
+            ExplorerEntry(
+              path: item.path,
+              name: item.name,
+              parentPath: _parentPath(item.path),
+              kind: ExplorerEntryKind.folder,
+              sizeBytes: folderBytes,
+              modifiedAt: DateTime.fromMillisecondsSinceEpoch(
+                item.modifiedAt,
+                isUtc: true,
+              ),
+              category: categoryFilter ?? _dominantCategory(breakdown),
+              fileCount: folderFiles,
+              isProtected: _isProtectedPath(item.path),
+              isSystemProtected: _isSystemProtectedPath(item.path),
+            ),
+          );
+        } else {
+          final category = StorageCategory.fromStorageKey(item.category);
+          if (categoryFilter != null && category != categoryFilter) {
+            continue;
+          }
+          entries.add(_fileEntryFromIndex(item, category));
+        }
+      }
+    } else {
+      final childAggregates = await repo.listChildAggregates(
+        currentEntry.id!,
+        limit: 2000,
+      );
+      final aggByDirId = <int, IndexDirectoryAggregate>{
+        for (final agg in childAggregates) agg.directoryId: agg,
+      };
+
+      final allChildren = <IndexEntry>[];
+      IndexKeysetCursor? cursor;
+      final indexSort = _mapIndexSort(sortField);
+      while (allChildren.length < 10000) {
+        final page = await repo.listChildrenKeyset(
+          parentId: currentEntry.id!,
+          sortBy: indexSort,
+          after: cursor,
+          limit: 1000,
+        );
+        if (page.items.isEmpty) {
+          break;
+        }
+        allChildren.addAll(page.items);
+        if (!page.hasMore || page.nextCursor == null) {
+          break;
+        }
+        cursor = page.nextCursor;
+      }
+
+      for (final child in allChildren) {
+        if (_isRemovedInSession(child.path)) {
+          continue;
+        }
+        if (child.entryKind == IndexEntryKind.directory) {
+          final agg = child.id == null ? null : aggByDirId[child.id!];
+          final breakdown = _decodeBreakdownJson(agg?.categoryBreakdownJson);
+          final folderBytes = categoryFilter == null
+              ? (agg?.logicalSizeBytes ?? child.logicalSizeBytes)
+              : (breakdown[categoryFilter.storageKey] ?? 0);
+          final folderFiles = agg?.recursiveFileCount ?? 0;
+          if (categoryFilter != null && folderBytes == 0) {
+            continue;
+          }
+          entries.add(
+            ExplorerEntry(
+              path: child.path,
+              name: child.name,
+              parentPath: currentPath,
+              kind: ExplorerEntryKind.folder,
+              sizeBytes: folderBytes,
+              modifiedAt: DateTime.fromMillisecondsSinceEpoch(
+                child.modifiedAt,
+                isUtc: true,
+              ),
+              category: categoryFilter ?? _dominantCategory(breakdown),
+              fileCount: folderFiles,
+              isProtected: _isProtectedPath(child.path),
+              isSystemProtected: _isSystemProtectedPath(child.path),
+            ),
+          );
+        } else {
+          final category = StorageCategory.fromStorageKey(child.category);
+          if (categoryFilter != null && category != categoryFilter) {
+            continue;
+          }
+          entries.add(_fileEntryFromIndex(child, category));
+        }
+      }
+    }
+
+    final rootAggregate = currentPath == resolvedRoot
+        ? scopeAggregate
+        : await (() async {
+            final rootEntry = await repo.getByPath(resolvedRoot);
+            if (rootEntry?.id == null) return null;
+            return repo.getDirectoryAggregate(rootEntry!.id!);
+          })();
+    final volumeIndexedBytes = rootAggregate == null
+        ? totalBytes
+        : (rootAggregate.allocatedSizeBytes > 0
+              ? rootAggregate.allocatedSizeBytes
+              : rootAggregate.logicalSizeBytes);
+    final latestSession = await _indexScanSessionRepository?.getLatestForVolume(
+      currentEntry.volumeId,
+      rootPath: resolvedRoot,
+    );
+    final inaccessibleCount = latestSession?.skippedCount ?? 0;
+    final unaccountedBytes = math.max(
+      0,
+      volumeStats.usedBytes - volumeIndexedBytes,
+    );
+
+    _sortEntries(entries, sortField, sortDirection);
+    return ExplorerViewSnapshot(
+      rootPath: resolvedRoot,
+      currentPath: currentPath,
+      breadcrumbs: breadcrumbs,
+      volumeStats: volumeStats,
+      categories: categories,
+      entries: entries,
+      totalScannedBytes: totalBytes,
+      totalFileCount: totalFiles,
+      isSearchActive: isSearchActive,
+      spaceBreakdown: StorageSpaceBreakdown(
+        volumeTotalBytes: volumeStats.totalBytes,
+        volumeUsedBytes: volumeStats.usedBytes,
+        volumeFreeBytes: volumeStats.freeBytes,
+        indexedBytes: totalBytes,
+        volumeIndexedBytes: volumeIndexedBytes,
+        inaccessibleCount: inaccessibleCount,
+        unaccountedBytes: unaccountedBytes,
+      ),
+    );
+  }
+
+  @override
+  Future<List<ExplorerEntry>> collectFilesForReview(
+    ExplorerEntry entry, {
+    int limit = 200,
+  }) async {
+    if (!entry.isFolder) {
+      return <ExplorerEntry>[entry];
+    }
+    final repo = _unifiedIndexRepository;
+    if (repo != null) {
+      final dirEntry = await repo.getByPath(entry.path);
+      final page = await repo.queryEntriesKeyset(
+        IndexEntryQuery(
+          volumeId: dirEntry?.volumeId,
+          pathPrefix: entry.path,
+          entryKind: IndexEntryKind.file,
+        ),
+        limit: limit,
+      );
+      return page.items
+          .where((item) => !_isRemovedInSession(item.path))
+          .map(
+            (item) => _fileEntryFromIndex(
+              item,
+              StorageCategory.fromStorageKey(item.category),
+            ),
+          )
+          .toList(growable: false);
+    }
+
+    final index = _cachedIndex;
+    if (index == null) {
+      return const <ExplorerEntry>[];
+    }
+    return index
+        .filesUnder(entry.path)
+        .take(limit)
+        .map(
+          (f) {
+            final ext = _extensionOf(f.path);
+            return ExplorerEntry(
+              path: f.path,
+              name: _baseName(f.path),
+              parentPath: _parentPath(f.path),
+              kind: ExplorerEntryKind.file,
+              sizeBytes: f.sizeBytes,
+              modifiedAt: f.modifiedAt.toUtc(),
+              category: StorageCategory.fromStorageKey(f.category),
+              extension: ext,
+              isProtected: _isProtectedPath(f.path),
+              isSystemProtected: _isSystemProtectedPath(f.path),
+              previewKind: _previewKindForExtension(ext),
+            );
+          },
+        )
+        .toList(growable: false);
+  }
+
+  bool _isRemovedInSession(String path) {
+    if (_sessionRemovedPaths.isEmpty) {
+      return false;
+    }
+    for (final removed in _sessionRemovedPaths) {
+      if (path == removed || path.startsWith('$removed/')) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  IndexSortField _mapIndexSort(ExplorerSortField sortField) {
+    return switch (sortField) {
+      ExplorerSortField.name => IndexSortField.nameAsc,
+      ExplorerSortField.size => IndexSortField.logicalSizeDesc,
+      ExplorerSortField.age => IndexSortField.modifiedAtDesc,
+      ExplorerSortField.type => IndexSortField.nameAsc,
+    };
+  }
+
+  static Map<String, int> _decodeBreakdownJson(String? rawJson) {
+    if (rawJson == null || rawJson.isEmpty) {
+      return const <String, int>{};
+    }
+    try {
+      final decoded = jsonDecode(rawJson);
+      if (decoded is! Map<String, dynamic>) {
+        return const <String, int>{};
+      }
+      final result = <String, int>{};
+      for (final entry in decoded.entries) {
+        final value = entry.value;
+        if (value is num) {
+          result[entry.key] = value.toInt();
+        }
+      }
+      return result;
+    } catch (_) {
+      return const <String, int>{};
+    }
+  }
+
+  List<CategoryUsage> _categoriesFromAggregate(
+    IndexDirectoryAggregate? aggregate,
+  ) {
+    final breakdown = _decodeBreakdownJson(aggregate?.categoryBreakdownJson);
+    return StorageCategory.values
+        .map(
+          (cat) => CategoryUsage(
+            category: cat,
+            bytes: breakdown[cat.storageKey] ?? 0,
+            fileCount: 0,
+          ),
+        )
+        .toList(growable: false);
+  }
+
+  StorageCategory _dominantCategory(Map<String, int> breakdown) {
+    if (breakdown.isEmpty) {
+      return StorageCategory.other;
+    }
+    var best = StorageCategory.other;
+    var bestBytes = -1;
+    for (final entry in breakdown.entries) {
+      if (entry.value > bestBytes) {
+        bestBytes = entry.value;
+        best = StorageCategory.fromStorageKey(entry.key);
+      }
+    }
+    return best;
+  }
+
+  ExplorerEntry _fileEntryFromIndex(
+    IndexEntry file,
+    StorageCategory category,
+  ) {
+    final ext = _extensionOf(file.name);
+    return ExplorerEntry(
+      path: file.path,
+      name: file.name,
+      parentPath: _parentPath(file.path),
+      kind: ExplorerEntryKind.file,
+      sizeBytes: file.logicalSizeBytes,
+      modifiedAt: DateTime.fromMillisecondsSinceEpoch(
+        file.modifiedAt,
+        isUtc: true,
+      ),
+      category: category,
+      extension: ext,
+      isProtected: _isProtectedPath(file.path),
+      isSystemProtected: _isSystemProtectedPath(file.path),
+      previewKind: _previewKindForExtension(ext),
     );
   }
 

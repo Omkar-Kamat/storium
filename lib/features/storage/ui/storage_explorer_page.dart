@@ -3,18 +3,25 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/preview/domain/quick_look_models.dart';
+import '../../../core/preview/ui/quick_look_dialog.dart';
+import '../../../core/services/workspace_preferences_service.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/utils/byte_formatter.dart';
 import '../../../core/widgets/app_confirm_dialog.dart';
 import '../../../core/widgets/app_context_menu.dart';
 import '../../../core/widgets/app_toast.dart';
 import '../../../core/widgets/empty_state.dart';
+import '../../../core/widgets/resizable_split_pane.dart';
 import '../../../core/widgets/stat_row.dart';
+import '../../bulk_rename/domain/bulk_rename_service.dart';
+import '../../bulk_rename/ui/bulk_rename_dialog.dart';
 import '../../dashboard/domain/storage_category.dart';
 import '../../developer/ui/developer_cache_controller.dart';
 import '../../developer/ui/developer_controller.dart';
 import '../../developer/ui/project_hibernation_view.dart';
 import '../../external_drives/domain/external_drive_models.dart';
+import '../../external_drives/ui/drive_settings_dialog.dart';
 import '../../external_drives/ui/external_drives_controller.dart';
 import '../../external_drives/ui/external_drives_strip.dart';
 import '../domain/storage_explorer_models.dart';
@@ -25,8 +32,27 @@ import 'smart_cleanup_controller.dart';
 import 'smart_cleanup_view.dart';
 import 'storage_category_overview_bar.dart';
 import 'storage_explorer_controller.dart';
+import 'storage_space_accounting_bar.dart';
 import 'storage_timeline_controller.dart';
 import 'storage_timeline_view.dart';
+import 'storage_treemap_view.dart';
+
+/// Layout mode within the Explorer sub-view.
+enum ExplorerLayoutMode {
+  /// Synchronized treemap above the ordinary file list.
+  split('Split'),
+
+  /// Full-height interactive treemap.
+  treemap('Treemap'),
+
+  /// Ordinary file list only.
+  list('List');
+
+  const ExplorerLayoutMode(this.label);
+
+  /// Display label.
+  final String label;
+}
 
 /// Active sub-view within [StorageExplorerPage].
 enum StorageViewMode {
@@ -56,14 +82,19 @@ class StorageExplorerPage extends StatefulWidget {
     this.smartCleanupController,
     this.timelineController,
     this.recoveryController,
+    this.bulkRenameService,
     this.developerController,
     this.hibernationController,
     this.externalDrivesController,
     this.onOrganiseExternalDrive,
+    this.onSendToSwipeReview,
+    this.onSendToFileInbox,
     this.showHibernation = false,
     this.onManageDevFolders,
     this.initialViewMode = StorageViewMode.explorer,
     this.onRefreshStorage,
+    this.workspacePreferencesService,
+    this.initialDetailPanelRatio = 0.30,
     super.key,
   });
 
@@ -79,6 +110,9 @@ class StorageExplorerPage extends StatefulWidget {
   /// Optional controller for the V2 Recovery center.
   final RecoveryController? recoveryController;
 
+  /// Optional service enabling the Bulk Rename workflow (`REN-01`–`REN-08`).
+  final BulkRenameService? bulkRenameService;
+
   /// Optional developer controller providing chosen development folders & repos.
   final DeveloperController? developerController;
 
@@ -90,6 +124,12 @@ class StorageExplorerPage extends StatefulWidget {
 
   /// Optional callback to open an external drive in File Inbox for organising.
   final ValueChanged<ExternalDrive>? onOrganiseExternalDrive;
+
+  /// Optional callback to send selected file(s)/folder files into Swipe Review.
+  final Future<void> Function(List<ExplorerEntry> entries)? onSendToSwipeReview;
+
+  /// Optional callback to send a selected file/folder to File Inbox (Organise).
+  final ValueChanged<ExplorerEntry>? onSendToFileInbox;
 
   /// Whether to surface the optional Project Hibernation module.
   final bool showHibernation;
@@ -103,18 +143,26 @@ class StorageExplorerPage extends StatefulWidget {
   /// Optional callback to trigger a background storage rescan.
   final Future<void> Function()? onRefreshStorage;
 
+  /// Optional preferences service used to remember detail panel width.
+  final WorkspacePreferencesService? workspacePreferencesService;
+
+  /// Initial detail panel width ratio when [ExplorerPreviewPanel] is visible.
+  final double initialDetailPanelRatio;
+
   @override
   State<StorageExplorerPage> createState() => _StorageExplorerPageState();
 }
 
 class _StorageExplorerPageState extends State<StorageExplorerPage> {
   final TextEditingController _searchController = TextEditingController();
+  final ScrollController _listScrollController = ScrollController();
   final FocusNode _listFocusNode = FocusNode(debugLabel: 'storage_explorer_list');
   final FocusNode _searchFocusNode = FocusNode(
     debugLabel: 'storage_explorer_search',
   );
   Timer? _searchDebounce;
   late StorageViewMode _viewMode;
+  ExplorerLayoutMode _explorerLayout = ExplorerLayoutMode.split;
 
   bool get _hasHibernationModule =>
       widget.hibernationController != null &&
@@ -187,6 +235,7 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
   void dispose() {
     _searchDebounce?.cancel();
     _searchController.dispose();
+    _listScrollController.dispose();
     _listFocusNode.dispose();
     _searchFocusNode.dispose();
     super.dispose();
@@ -253,6 +302,13 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
       _viewMode = StorageViewMode.explorer;
     });
     await widget.controller.navigateTo(folderPath);
+  }
+
+  Future<void> _openFileFromTimeline(String parentPath, String filePath) async {
+    setState(() {
+      _viewMode = StorageViewMode.explorer;
+    });
+    await widget.controller.navigateToFile(parentPath, filePath);
   }
 
   Future<void> _openCategoryFromTimeline(StorageCategory category) async {
@@ -353,6 +409,80 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
     }
   }
 
+  Future<void> _selectFromTreemap(ExplorerEntry entry) async {
+    await widget.controller.selectEntry(entry);
+    if (!mounted) {
+      return;
+    }
+    final entries = widget.controller.snapshot?.entries;
+    if (entries != null && _listScrollController.hasClients) {
+      final index = entries.indexWhere((e) => e.path == entry.path);
+      if (index >= 0) {
+        final textScale = MediaQuery.textScalerOf(context).scale(1.0);
+        final rowExtent = (56.0 * textScale).clamp(56.0, 96.0);
+        final targetOffset = index * rowExtent;
+        final maxScroll = _listScrollController.position.maxScrollExtent;
+        _listScrollController.jumpTo(targetOffset.clamp(0.0, maxScroll));
+      }
+    }
+  }
+
+  Future<void> _handleSendToSwipeReview(ExplorerEntry entry) async {
+    final callback = widget.onSendToSwipeReview;
+    if (callback == null) {
+      return;
+    }
+    final files = await widget.controller.collectFilesForReview(entry);
+    if (!mounted) {
+      return;
+    }
+    if (files.isEmpty) {
+      showAppToast(
+        context: context,
+        message: 'No indexed files found in "${entry.name}" to review.',
+        icon: Icons.info_outline,
+      );
+      return;
+    }
+    await callback(files);
+  }
+
+  void _handleSendToFileInbox(ExplorerEntry entry) {
+    widget.onSendToFileInbox?.call(entry);
+  }
+
+  void _handleSendToSmartCleanup() {
+    if (widget.smartCleanupController != null) {
+      _setViewMode(StorageViewMode.smartCleanup);
+    }
+  }
+
+  Future<void> _handleBulkRename(ExplorerEntry entry) async {
+    final service = widget.bulkRenameService;
+    if (service == null) {
+      return;
+    }
+    final entries = widget.controller.snapshot?.entries ?? const <ExplorerEntry>[];
+    final targetPaths = entry.isFolder
+        ? <String>[entry.path]
+        : entries
+            .where((e) => !e.isFolder && !e.isProtected)
+            .map((e) => e.path)
+            .toList(growable: false);
+    final paths = targetPaths.isEmpty ? <String>[entry.path] : targetPaths;
+    final result = await showBulkRenameDialog(
+      context: context,
+      service: service,
+      paths: paths,
+    );
+    if (!mounted) {
+      return;
+    }
+    if (result != null && result.renamedCount > 0) {
+      await widget.controller.load(forceReloadIndex: true);
+    }
+  }
+
   List<AppContextMenuItem> _buildContextMenuItems(ExplorerEntry entry) {
     return <AppContextMenuItem>[
       if (entry.isFolder)
@@ -368,11 +498,37 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
           shortcutHint: 'Space',
           onSelected: () => unawaited(widget.controller.openQuickLook(entry)),
         ),
+      if (widget.onSendToSwipeReview != null)
+        AppContextMenuItem(
+          label: 'Review in Swipe Review',
+          icon: Icons.swipe_outlined,
+          isDividerBefore: true,
+          onSelected: () => unawaited(_handleSendToSwipeReview(entry)),
+        ),
+      if (widget.onSendToFileInbox != null)
+        AppContextMenuItem(
+          label: 'Send to File Inbox',
+          icon: Icons.inbox_outlined,
+          onSelected: () => _handleSendToFileInbox(entry),
+        ),
+      if (widget.smartCleanupController != null)
+        AppContextMenuItem(
+          label: 'Review in Smart Cleanup',
+          icon: Icons.cleaning_services_outlined,
+          onSelected: _handleSendToSmartCleanup,
+        ),
       AppContextMenuItem(
         label: 'Show in folder',
         icon: Icons.launch_outlined,
+        isDividerBefore: true,
         onSelected: () => unawaited(_handleShowInFolder(entry)),
       ),
+      if (widget.bulkRenameService != null && !entry.isProtected)
+        AppContextMenuItem(
+          label: 'Bulk rename...',
+          icon: Icons.drive_file_rename_outline,
+          onSelected: () => unawaited(_handleBulkRename(entry)),
+        ),
       AppContextMenuItem(
         label: entry.isSystemProtected
             ? 'System protected'
@@ -472,9 +628,12 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
                           final drivesCtrl = widget.externalDrivesController!;
                           return ExternalDrivesStrip(
                             drives: drivesCtrl.drives,
+                            offlineProfiles: drivesCtrl.offlineProfiles,
                             activeDrive: drivesCtrl.activeDrive,
                             disconnectedWarning:
                                 drivesCtrl.disconnectedWarning,
+                            statusMessage: drivesCtrl.statusMessage,
+                            profileForDrive: drivesCtrl.profileForDrive,
                             onAnalyseDrive: (drive) {
                               drivesCtrl.setActiveDrive(drive);
                               unawaited(
@@ -490,6 +649,42 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
                               unawaited(widget.controller.browseRoot(null));
                             },
                             onRefresh: () => unawaited(drivesCtrl.refresh()),
+                            onEjectDrive: (drive) {
+                              unawaited(drivesCtrl.safeEjectDrive(drive));
+                            },
+                            onReconcileDrive: (drive) {
+                              final key = drive.volumeKey ?? drive.mountPath;
+                              unawaited(drivesCtrl.reconcileDrive(key));
+                            },
+                            onEditDriveSettings: (profile) async {
+                              final updated = await DriveSettingsDialog.show(
+                                context,
+                                profile: profile,
+                              );
+                              if (updated != null) {
+                                await drivesCtrl.updateScanPreferences(
+                                  profile.volumeKey,
+                                  updated,
+                                );
+                              }
+                            },
+                            onForgetDrive: (profile) async {
+                              final confirmed = await showDialog<bool>(
+                                context: context,
+                                builder: (_) => AppConfirmDialog(
+                                  title: 'Forget ${profile.displayName}?',
+                                  message:
+                                      'This removes the drive profile, scan exclusions, '
+                                      'and offline search catalogue for this drive. '
+                                      'Files on the drive itself will not be touched.',
+                                  confirmLabel: 'Forget drive',
+                                  isDestructive: true,
+                                ),
+                              );
+                              if (confirmed == true) {
+                                await drivesCtrl.forgetDrive(profile.volumeKey);
+                              }
+                            },
                           );
                         },
                       ),
@@ -506,6 +701,7 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
                         child: StorageTimelineView(
                           controller: widget.timelineController!,
                           onOpenFolder: _openFolderFromTimeline,
+                          onOpenFile: _openFileFromTimeline,
                           onOpenCategory: _openCategoryFromTimeline,
                         ),
                       )
@@ -536,7 +732,11 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
                     else ...[
                       if (snapshot != null) ...[
                         _buildSummaryStrip(snapshot),
-                        const SizedBox(height: AppSpacing.md),
+                        const SizedBox(height: AppSpacing.sm),
+                        StorageSpaceAccountingBar(
+                          breakdown: snapshot.spaceBreakdown,
+                        ),
+                        const SizedBox(height: AppSpacing.sm),
                         StorageCategoryOverviewBar(
                           categories: snapshot.categories,
                           totalBytes: snapshot.totalScannedBytes,
@@ -544,7 +744,7 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
                           onCategorySelected: (cat) =>
                               unawaited(controller.toggleCategory(cat)),
                         ),
-                        const SizedBox(height: AppSpacing.md),
+                        const SizedBox(height: AppSpacing.sm),
                         _buildNavigationAndFilterBar(
                           context,
                           controller,
@@ -574,23 +774,9 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
                       child: Center(
                         child: GestureDetector(
                           onTap: () {},
-                          child: QuickLookDialog(
-                            entry: selectedEntry,
-                            previewData: controller.previewData,
-                            isLoading: controller.isLoadingPreview,
-                            onShowInFolder: () =>
-                                unawaited(_handleShowInFolder(selectedEntry)),
-                            onProtect: selectedEntry.isSystemProtected
-                                ? null
-                                : () => unawaited(
-                                      _handleProtectToggle(selectedEntry),
-                                    ),
-                            onMoveToRecovery: selectedEntry.isProtected
-                                ? null
-                                : () => unawaited(
-                                      _confirmMoveToRecovery(selectedEntry),
-                                    ),
-                            onClose: controller.closeQuickLook,
+                          child: _buildUniversalQuickLook(
+                            controller,
+                            selectedEntry,
                           ),
                         ),
                       ),
@@ -601,6 +787,63 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
           ),
         );
       },
+    );
+  }
+
+  Widget _buildUniversalQuickLook(
+    StorageExplorerController controller,
+    ExplorerEntry selectedEntry,
+  ) {
+    final allEntries = controller.snapshot?.entries ?? const <ExplorerEntry>[];
+    final fileEntries =
+        allEntries.where((entry) => !entry.isFolder).toList(growable: false);
+    final itemsSource =
+        fileEntries.isNotEmpty ? fileEntries : <ExplorerEntry>[selectedEntry];
+    final initialIdx = itemsSource
+        .indexWhere((entry) => entry.path == selectedEntry.path)
+        .clamp(0, itemsSource.length - 1);
+
+    return QuickLookDialog(
+      items: itemsSource
+          .map(
+            (entry) => QuickLookItem(
+              path: entry.path,
+              displayName: entry.name,
+              sizeBytes: entry.sizeBytes,
+              modifiedAt: entry.modifiedAt,
+              extension: entry.extension,
+              categoryLabel: entry.category.label,
+              parentPath: entry.parentPath,
+              isFolder: entry.isFolder,
+              isProtected: entry.isProtected,
+            ),
+          )
+          .toList(growable: false),
+      initialIndex: initialIdx,
+      onIndexChanged: (idx) {
+        if (idx >= 0 && idx < itemsSource.length) {
+          unawaited(controller.selectEntry(itemsSource[idx]));
+        }
+      },
+      actionsBuilder: (_, idx) {
+        final target = itemsSource[idx];
+        return <QuickLookAction>[
+          if (!target.isSystemProtected)
+            QuickLookAction(
+              label: target.isProtected ? 'Unprotect' : 'Protect',
+              icon: target.isProtected ? Icons.shield : Icons.shield_outlined,
+              onPressed: (_, _) => unawaited(_handleProtectToggle(target)),
+            ),
+          if (!target.isProtected)
+            QuickLookAction(
+              label: 'Move to Recovery',
+              icon: Icons.delete_outline,
+              isPrimary: true,
+              onPressed: (_, _) => unawaited(_confirmMoveToRecovery(target)),
+            ),
+        ];
+      },
+      onClose: controller.closeQuickLook,
     );
   }
 
@@ -630,7 +873,6 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
         ),
         if (widget.smartCleanupController != null ||
             widget.timelineController != null ||
-            widget.recoveryController != null ||
             _hasHibernationModule) ...[
           SegmentedButton<StorageViewMode>(
             segments: <ButtonSegment<StorageViewMode>>[
@@ -650,12 +892,6 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
                   value: StorageViewMode.timeline,
                   icon: Icon(Icons.timeline, size: 16),
                   label: Text('Where space went'),
-                ),
-              if (widget.recoveryController != null)
-                const ButtonSegment<StorageViewMode>(
-                  value: StorageViewMode.recovery,
-                  icon: Icon(Icons.restore_from_trash_outlined, size: 16),
-                  label: Text('Recovery'),
                 ),
               if (_hasHibernationModule)
                 const ButtonSegment<StorageViewMode>(
@@ -870,6 +1106,119 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
                 size: 18,
               ),
             ),
+            const SizedBox(width: AppSpacing.xs),
+            SegmentedButton<ExplorerLayoutMode>(
+              showSelectedIcon: false,
+              segments: const <ButtonSegment<ExplorerLayoutMode>>[
+                ButtonSegment<ExplorerLayoutMode>(
+                  value: ExplorerLayoutMode.split,
+                  label: Text('Split'),
+                ),
+                ButtonSegment<ExplorerLayoutMode>(
+                  value: ExplorerLayoutMode.treemap,
+                  label: Text('Treemap'),
+                ),
+                ButtonSegment<ExplorerLayoutMode>(
+                  value: ExplorerLayoutMode.list,
+                  label: Text('List'),
+                ),
+              ],
+              selected: <ExplorerLayoutMode>{_explorerLayout},
+              onSelectionChanged: (selection) {
+                if (selection.isNotEmpty) {
+                  setState(() => _explorerLayout = selection.first);
+                }
+              },
+            ),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        Wrap(
+          spacing: AppSpacing.sm,
+          runSpacing: AppSpacing.xs,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            DropdownButton<ExplorerSizeFilter>(
+              value: controller.sizeFilter,
+              isDense: true,
+              onChanged: (value) {
+                if (value != null) {
+                  unawaited(controller.setSizeFilter(value));
+                }
+              },
+              items: [
+                for (final f in ExplorerSizeFilter.values)
+                  DropdownMenuItem<ExplorerSizeFilter>(
+                    value: f,
+                    child: Text('Size: ${f.label}'),
+                  ),
+              ],
+            ),
+            DropdownButton<ExplorerAgeFilter>(
+              value: controller.ageFilter,
+              isDense: true,
+              onChanged: (value) {
+                if (value != null) {
+                  unawaited(controller.setAgeFilter(value));
+                }
+              },
+              items: [
+                for (final f in ExplorerAgeFilter.values)
+                  DropdownMenuItem<ExplorerAgeFilter>(
+                    value: f,
+                    child: Text('Age: ${f.label}'),
+                  ),
+              ],
+            ),
+            DropdownButton<StorageCategory?>(
+              value: controller.selectedCategory,
+              isDense: true,
+              onChanged: (value) {
+                if (value == null) {
+                  if (controller.selectedCategory != null) {
+                    unawaited(
+                      controller.toggleCategory(controller.selectedCategory),
+                    );
+                  }
+                } else if (value != controller.selectedCategory) {
+                  unawaited(controller.toggleCategory(value));
+                }
+              },
+              items: [
+                const DropdownMenuItem<StorageCategory?>(
+                  child: Text('Type: All'),
+                ),
+                for (final cat in StorageCategory.values)
+                  DropdownMenuItem<StorageCategory?>(
+                    value: cat,
+                    child: Text('Type: ${cat.label}'),
+                  ),
+              ],
+            ),
+            if (controller.locationFilter != null)
+              InputChip(
+                label: Text(
+                  'Location: ${controller.locationFilter!.split('/').last}',
+                ),
+                onDeleted: () => unawaited(controller.setLocationFilter(null)),
+              )
+            else if (controller.selectedEntry?.isFolder == true)
+              ActionChip(
+                avatar: const Icon(Icons.filter_alt_outlined, size: 14),
+                label: Text('Scope to ${controller.selectedEntry!.name}'),
+                onPressed: () => unawaited(
+                  controller.setLocationFilter(controller.selectedEntry!.path),
+                ),
+              ),
+            if (controller.hasActiveFilters)
+              TextButton.icon(
+                onPressed: () {
+                  _searchController.clear();
+                  unawaited(controller.clearAllFilters());
+                },
+                icon: const Icon(Icons.clear_all, size: 16),
+                label: const Text('Clear filters'),
+              ),
           ],
         ),
       ],
@@ -882,26 +1231,35 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
     ExplorerViewSnapshot? snapshot,
   ) {
     if (controller.isLoading && snapshot == null) {
-      return const Center(child: CircularProgressIndicator());
+      return const EmptyState.loading(
+        title: 'Loading storage index…',
+        description: 'Reading folder sizes and indexed files.',
+      );
+    }
+
+    if (snapshot == null && controller.errorMessage != null) {
+      return EmptyState.error(
+        title: 'Could not load folder',
+        description: controller.errorMessage!,
+        onAction: () => unawaited(_handleRefresh()),
+      );
     }
 
     if (snapshot == null || snapshot.entries.isEmpty) {
-      final hasFilters = controller.selectedCategory != null ||
-          controller.searchQuery.trim().isNotEmpty;
+      final hasFilters = controller.hasActiveFilters;
       return EmptyState(
         icon: Icons.folder_open_outlined,
         title: hasFilters
             ? 'No matching files or folders'
             : 'No scanned files in this folder',
         description: hasFilters
-            ? 'Try clearing your search or category filter.'
+            ? 'Try clearing your search or filters.'
             : 'Run a storage scan to explore folders and files here.',
         actionLabel: hasFilters ? 'Clear filters' : 'Refresh scan',
         onAction: hasFilters
             ? () {
                 _searchController.clear();
-                unawaited(controller.setSearchQuery(''));
-                unawaited(controller.toggleCategory(null));
+                unawaited(controller.clearAllFilters());
               }
             : () => unawaited(_handleRefresh()),
       );
@@ -911,60 +1269,125 @@ class _StorageExplorerPageState extends State<StorageExplorerPage> {
     final rowExtent = (56.0 * textScale).clamp(56.0, 96.0);
     final selected = controller.selectedEntry;
     final showSidePreview =
-        selected != null &&
-        !selected.isFolder &&
-        MediaQuery.sizeOf(context).width >= 860;
+        selected != null && MediaQuery.sizeOf(context).width >= 860;
 
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    final treemapWidget = StorageTreemapView(
+      entries: snapshot.entries,
+      totalBytes: snapshot.totalScannedBytes,
+      selectedEntry: selected,
+      onSelectEntry: (entry) => unawaited(_selectFromTreemap(entry)),
+      onOpenFolder: (entry) => unawaited(controller.navigateTo(entry.path)),
+      onSendToSwipeReview: widget.onSendToSwipeReview == null
+          ? null
+          : (entry) => unawaited(_handleSendToSwipeReview(entry)),
+      onSendToFileInbox:
+          widget.onSendToFileInbox == null ? null : _handleSendToFileInbox,
+      onSendToSmartCleanup:
+          widget.smartCleanupController == null ? null : _handleSendToSmartCleanup,
+      contextMenuItemsBuilder: _buildContextMenuItems,
+    );
+
+    final listCard = Card(
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      child: ListView.builder(
+        controller: _listScrollController,
+        itemCount: snapshot.entries.length,
+        itemExtent: rowExtent,
+        itemBuilder: (context, index) {
+          final entry = snapshot.entries[index];
+          final isSelected = selected?.path == entry.path;
+          return _ExplorerRow(
+            entry: entry,
+            isSelected: isSelected,
+            onTap: () {
+              _listFocusNode.requestFocus();
+              if (entry.isFolder) {
+                unawaited(controller.openEntry(entry));
+              } else {
+                unawaited(controller.selectEntry(entry));
+              }
+            },
+            contextMenuItemsBuilder: () => _buildContextMenuItems(entry),
+          );
+        },
+      ),
+    );
+
+    final previewPanel = selected == null
+        ? const SizedBox.shrink()
+        : ExplorerPreviewPanel(
+            entry: selected,
+            previewData: controller.previewData,
+            isLoading: controller.isLoadingPreview,
+            scopeTotalBytes: snapshot.totalScannedBytes,
+            onQuickLook: () => unawaited(controller.openQuickLook(selected)),
+            onOpenFolder: selected.isFolder
+                ? () => unawaited(controller.navigateTo(selected.path))
+                : null,
+            onSendToSwipeReview: widget.onSendToSwipeReview == null
+                ? null
+                : () => unawaited(_handleSendToSwipeReview(selected)),
+            onSendToFileInbox: widget.onSendToFileInbox == null
+                ? null
+                : () => _handleSendToFileInbox(selected),
+            onSendToSmartCleanup: widget.smartCleanupController == null
+                ? null
+                : _handleSendToSmartCleanup,
+            onShowInFolder: () => unawaited(_handleShowInFolder(selected)),
+            onProtect: selected.isSystemProtected
+                ? null
+                : () => unawaited(_handleProtectToggle(selected)),
+            onMoveToRecovery: selected.isProtected
+                ? null
+                : () => unawaited(_confirmMoveToRecovery(selected)),
+          );
+
+    if (_explorerLayout == ExplorerLayoutMode.treemap) {
+      return ResizableSplitPane(
+        primary: treemapWidget,
+        showSecondary: showSidePreview,
+        initialRatio: widget.initialDetailPanelRatio,
+        minPrimaryWidth: 400,
+        minSecondaryWidth: 260,
+        onRatioChangeEnd: (ratio) {
+          unawaited(
+            widget.workspacePreferencesService?.setPanelRatio(
+              'storage_preview',
+              ratio,
+            ),
+          );
+        },
+        secondary: previewPanel,
+      );
+    }
+
+    final splitOrList = ResizableSplitPane(
+      primary: listCard,
+      showSecondary: showSidePreview,
+      initialRatio: widget.initialDetailPanelRatio,
+      minPrimaryWidth: 400,
+      minSecondaryWidth: 260,
+      onRatioChangeEnd: (ratio) {
+        unawaited(
+          widget.workspacePreferencesService?.setPanelRatio(
+            'storage_preview',
+            ratio,
+          ),
+        );
+      },
+      secondary: previewPanel,
+    );
+
+    if (_explorerLayout == ExplorerLayoutMode.list) {
+      return splitOrList;
+    }
+
+    return Column(
       children: [
-        Expanded(
-          flex: 3,
-          child: Card(
-            margin: EdgeInsets.zero,
-            clipBehavior: Clip.antiAlias,
-            child: ListView.builder(
-              itemCount: snapshot.entries.length,
-              itemExtent: rowExtent,
-              itemBuilder: (context, index) {
-                final entry = snapshot.entries[index];
-                final isSelected = selected?.path == entry.path;
-                return _ExplorerRow(
-                  entry: entry,
-                  isSelected: isSelected,
-                  onTap: () {
-                    _listFocusNode.requestFocus();
-                    if (entry.isFolder) {
-                      unawaited(controller.openEntry(entry));
-                    } else {
-                      unawaited(controller.selectEntry(entry));
-                    }
-                  },
-                  contextMenuItemsBuilder: () => _buildContextMenuItems(entry),
-                );
-              },
-            ),
-          ),
-        ),
-        if (showSidePreview) ...[
-          const SizedBox(width: AppSpacing.md),
-          SizedBox(
-            width: 300,
-            child: ExplorerPreviewPanel(
-              entry: selected,
-              previewData: controller.previewData,
-              isLoading: controller.isLoadingPreview,
-              onQuickLook: () => unawaited(controller.openQuickLook(selected)),
-              onShowInFolder: () => unawaited(_handleShowInFolder(selected)),
-              onProtect: selected.isSystemProtected
-                  ? null
-                  : () => unawaited(_handleProtectToggle(selected)),
-              onMoveToRecovery: selected.isProtected
-                  ? null
-                  : () => unawaited(_confirmMoveToRecovery(selected)),
-            ),
-          ),
-        ],
+        SizedBox(height: 136, child: treemapWidget),
+        const SizedBox(height: AppSpacing.xs),
+        Expanded(child: splitOrList),
       ],
     );
   }

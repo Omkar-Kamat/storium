@@ -4,10 +4,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:storage_keeper/app/app.dart';
 import 'package:storage_keeper/app/shell/app_shell.dart';
 import 'package:storage_keeper/app/shell/app_sidebar.dart';
+import 'package:storage_keeper/app/shell/v2_destination.dart';
 import 'package:storage_keeper/core/database/app_database.dart';
 import 'package:storage_keeper/core/database/repositories/settings_repository.dart';
 import 'package:storage_keeper/core/services/feature_flag_service.dart';
 import 'package:storage_keeper/core/services/settings_service.dart';
+import 'package:storage_keeper/core/services/workspace_preferences_service.dart';
 
 void main() {
   group('V2 Navigation Shell', () {
@@ -91,8 +93,9 @@ void main() {
     );
 
     testWidgets(
-      'exposes Developer, Automation, and Feature Flags in hidden Labs area',
+      'has strictly six top-level destinations and keeps Labs under Settings',
       (tester) async {
+        expect(V2Destination.values, hasLength(6));
         await pumpApp(tester);
 
         await tester.tap(find.text('Settings').first);
@@ -108,14 +111,51 @@ void main() {
 
         await tester.tap(find.text('Feature Flags'));
         await tester.pumpAndSettle();
-        expect(find.text('Show Labs in Sidebar'), findsOneWidget);
+        expect(find.text('Enable Labs in Search & Shortcuts'), findsOneWidget);
 
-        await tester.ensureVisible(find.text('Show Labs in Sidebar'));
+        await tester.ensureVisible(
+          find.text('Enable Labs in Search & Shortcuts'),
+        );
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Show Labs in Sidebar'));
+        await tester.tap(find.text('Enable Labs in Search & Shortcuts'));
         await tester.pumpAndSettle();
         expect(await flagService.isEnabled(V2FeatureFlag.labs), isTrue);
-        expect(find.text('Labs'), findsWidgets);
+
+        // Navigate back from Labs and verify sidebar still has only 6 destinations.
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        expect(
+          find.descendant(
+            of: find.byType(V2Sidebar),
+            matching: find.text('Labs'),
+          ),
+          findsNothing,
+        );
+      },
+    );
+
+    testWidgets(
+      'collapses and expands sidebar via button and Ctrl+B and remembers state',
+      (tester) async {
+        await pumpApp(tester);
+
+        expect(find.text('Ubuntu Storage'), findsOneWidget);
+        await tester.tap(find.byTooltip('Collapse navigation (Ctrl+B)'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Ubuntu Storage'), findsNothing);
+        final prefs = DefaultWorkspacePreferencesService(settingsService);
+        expect((await prefs.load()).sidebarCollapsed, isTrue);
+
+        // Ctrl+B expands again.
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.keyB);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.keyB);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pumpAndSettle();
+
+        expect(find.text('Ubuntu Storage'), findsOneWidget);
+        expect((await prefs.load()).sidebarCollapsed, isFalse);
       },
     );
 

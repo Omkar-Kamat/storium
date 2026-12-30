@@ -48,6 +48,11 @@ class DownloadsRecommendationProvider implements RecommendationProvider {
         itemCount: items.length,
         urgency: urgency,
         targetPath: folderPath,
+        coveredPaths: items.map((item) => item.path).toList(growable: false),
+        reasons: const <String>[
+          'Unsorted arrivals waiting in Downloads',
+          'You choose whether to file, keep, or move to Recovery',
+        ],
         materialSignature:
             'downloads:${items.length}:${totalBytes ~/ 10000000}:${urgency.name}',
         action: RecommendationAction(

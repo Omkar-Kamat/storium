@@ -1,0 +1,5 @@
+[D-BUS Service]
+Name=io.github.omkarkamat.storium.Maintenance
+Exec=/usr/libexec/storium/storium-maintenance-helper
+User=root
+SystemdService=storium-maintenance.service

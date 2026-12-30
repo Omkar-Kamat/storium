@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:storage_keeper/core/operations/operation_models.dart';
 import 'package:storage_keeper/features/developer/domain/developer_cache_models.dart';
 import 'package:storage_keeper/features/developer/domain/developer_cache_service.dart';
 import 'package:storage_keeper/features/developer/domain/developer_models.dart';
@@ -40,6 +41,8 @@ class DeveloperCacheController extends ChangeNotifier {
   bool _isRestoring = false;
   String? _restoringCommandKey;
   RestorationRunResult? _lastRestorationResult;
+  WakeProjectResult? _lastWakeResult;
+  ProjectHibernationState? _stateFilter;
   String? _errorMessage;
   DeveloperCleanResult? _lastCleanResult;
   bool _initialized = false;
@@ -61,6 +64,32 @@ class DeveloperCacheController extends ChangeNotifier {
 
   /// Result of the most recent restoration command execution.
   RestorationRunResult? get lastRestorationResult => _lastRestorationResult;
+
+  /// Result of the most recent Wake Project batch execution.
+  WakeProjectResult? get lastWakeResult => _lastWakeResult;
+
+  /// Active lifecycle state filter, or `null` for all projects.
+  ProjectHibernationState? get stateFilter => _stateFilter;
+
+  /// Filtered [projectSummaries] matching [stateFilter].
+  List<HibernationProjectSummary> get filteredProjectSummaries {
+    final filter = _stateFilter;
+    if (filter == null) {
+      return _projectSummaries;
+    }
+    return _projectSummaries
+        .where((s) => s.state == filter)
+        .toList(growable: false);
+  }
+
+  /// Updates the active [ProjectHibernationState] filter.
+  void setStateFilter(ProjectHibernationState? filter) {
+    if (_stateFilter == filter) {
+      return;
+    }
+    _stateFilter = filter;
+    notifyListeners();
+  }
 
   /// Total disk size across all summarized projects.
   int get totalProjectSizeBytes =>
@@ -436,6 +465,124 @@ class DeveloperCacheController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Dismisses the last Wake Project result banner.
+  void clearWakeResult() {
+    _lastWakeResult = null;
+    notifyListeners();
+  }
+
+  /// Prepares a reviewable [HibernationPlan] for [projects] (`DEV-05`).
+  Future<HibernationPlan> prepareHibernationPlan(
+    List<HibernationProjectSummary> projects, {
+    bool confirmedUncommitted = false,
+  }) {
+    return _service.prepareHibernationPlan(
+      projects,
+      confirmedUncommitted: confirmedUncommitted,
+    );
+  }
+
+  /// Executes a reviewed [plan] after explicit user approval (`DEV-05`).
+  Future<DeveloperCleanResult> executeHibernationPlan(
+    HibernationPlan plan,
+    List<GitRepoInfo> repos, {
+    bool confirmedUncommitted = false,
+  }) async {
+    _isCleaning = true;
+    _errorMessage = null;
+    notifyListeners();
+    try {
+      final result = await _service.executeHibernationPlan(
+        plan,
+        confirmedUncommitted: confirmedUncommitted,
+      );
+      await _applyCleanResult(result, repos);
+      return result;
+    } catch (error) {
+      _errorMessage = 'Hibernation failed: $error';
+      rethrow;
+    } finally {
+      _isCleaning = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> _applyCleanResult(
+    DeveloperCleanResult result,
+    List<GitRepoInfo> repos,
+  ) async {
+    final removedPaths = <String>{
+      ...result.trashedEntries.map((e) => e.originalPath),
+      for (final record in result.hibernatedProjects)
+        ...record.removedItems.map((i) => i.path),
+    };
+    _projectArtifacts = _projectArtifacts
+        .where((a) => !removedPaths.contains(a.path))
+        .toList(growable: false);
+    _selectedProjectIds.removeWhere(
+      (id) => !_projectArtifacts.any((a) => a.id == id),
+    );
+    _hibernatedRecords = await _service.loadHibernatedProjects();
+    if (_hibernatedRecords.isEmpty && result.hibernatedProjects.isNotEmpty) {
+      _hibernatedRecords = result.hibernatedProjects;
+    }
+    _rebuildSummaries(repos);
+    _lastCleanResult = result;
+  }
+
+  /// Builds a reviewed, ecosystem-specific [WakeProjectPlan] (`DEV-08`).
+  Future<WakeProjectPlan> buildWakeProjectPlan(
+    HibernatedProjectRecord manifest,
+  ) {
+    return _service.buildWakeProjectPlan(manifest);
+  }
+
+  /// Executes approved Wake Project commands and refreshes manifest/state
+  /// (`DEV-06` to `DEV-09`).
+  Future<WakeProjectResult> executeWakeProject(
+    WakeProjectPlan plan,
+    List<GitRepoInfo> repos, {
+    required bool approved,
+    Set<String>? selectedCommandIds,
+  }) async {
+    _isRestoring = true;
+    _errorMessage = null;
+    notifyListeners();
+    try {
+      final result = await _service.executeWakeProject(
+        plan,
+        approved: approved,
+        selectedCommandIds: selectedCommandIds,
+      );
+      _lastWakeResult = result;
+      _hibernatedRecords = await _service.loadHibernatedProjects();
+      _rebuildSummaries(repos);
+      return result;
+    } finally {
+      _isRestoring = false;
+      notifyListeners();
+    }
+  }
+
+  /// Restores a hibernated project from Recovery and refreshes summaries.
+  Future<OperationUndoResult> undoHibernation(
+    HibernatedProjectRecord manifest,
+    List<GitRepoInfo> repos,
+  ) async {
+    _isCleaning = true;
+    _errorMessage = null;
+    notifyListeners();
+    try {
+      final result = await _service.undoHibernation(manifest);
+      _hibernatedRecords = await _service.loadHibernatedProjects();
+      _rebuildSummaries(repos);
+      return result;
+    } finally {
+      _isCleaning = false;
+      notifyListeners();
+    }
+  }
+
   /// Rebuilds [projectSummaries] from [repos], current artifacts, and records.
   void _rebuildSummaries(List<GitRepoInfo> repos) {
     _projectSummaries = _service.buildProjectSummaries(
@@ -491,20 +638,7 @@ class DeveloperCacheController extends ChangeNotifier {
         projects,
         confirmedUncommitted: confirmedUncommitted,
       );
-      final removedPaths =
-          result.trashedEntries.map((e) => e.originalPath).toSet();
-      _projectArtifacts = _projectArtifacts
-          .where((a) => !removedPaths.contains(a.path))
-          .toList(growable: false);
-      _selectedProjectIds.removeWhere(
-        (id) => !_projectArtifacts.any((a) => a.id == id),
-      );
-      _hibernatedRecords = await _service.loadHibernatedProjects();
-      if (_hibernatedRecords.isEmpty && result.hibernatedProjects.isNotEmpty) {
-        _hibernatedRecords = result.hibernatedProjects;
-      }
-      _rebuildSummaries(repos);
-      _lastCleanResult = result;
+      await _applyCleanResult(result, repos);
       return result;
     } catch (error) {
       _errorMessage = 'Hibernation failed: $error';

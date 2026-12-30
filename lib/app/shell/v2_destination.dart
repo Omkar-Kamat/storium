@@ -1,20 +1,20 @@
 import 'package:material_ui/material_ui.dart';
 
-/// Placement group for a [V2Destination] in the V2 sidebar.
+/// Placement group for a [V2Destination] in the Storium navigation sidebar.
 enum V2DestinationGroup {
   /// Main top-level destinations shown in the primary navigation list.
   primary,
 
   /// Secondary destinations pinned to the sidebar footer.
   footer,
-
-  /// Hidden destinations only exposed when the corresponding flag is enabled.
-  hidden,
 }
 
-/// Top-level navigation destinations in the Version 2 Storium shell.
+/// Top-level navigation destinations in the Storium shell.
+///
+/// Strictly six destinations: `Home`, `Storage`, `Organise`, `Maintain`,
+/// `Activity`, and `Settings`.
 enum V2Destination {
-  /// Unified overview of storage health, recommendations, and recent status.
+  /// Connected storage overview, Attention Feed, and Quick Care.
   home(
     label: 'Home',
     icon: Icons.home_outlined,
@@ -22,7 +22,7 @@ enum V2Destination {
     group: V2DestinationGroup.primary,
   ),
 
-  /// Disk space, safe cleanup, biggest/forgotten files, and best-copy review.
+  /// Explorer, treemap, timeline, cleanup, Best Copy, and drives.
   storage(
     label: 'Storage',
     icon: Icons.storage_outlined,
@@ -30,7 +30,7 @@ enum V2Destination {
     group: V2DestinationGroup.primary,
   ),
 
-  /// Media, audio, documents, and Downloads inbox triage.
+  /// File Inbox, swipe/grid review, bulk rename, Quick Look, and Folder Targets.
   organise(
     label: 'Organise',
     icon: Icons.folder_copy_outlined,
@@ -38,7 +38,7 @@ enum V2Destination {
     group: V2DestinationGroup.primary,
   ),
 
-  /// System & app updates, scheduled auto-care, and system health.
+  /// Applications, updates, projects, and Auto Care.
   maintain(
     label: 'Maintain',
     icon: Icons.health_and_safety_outlined,
@@ -46,7 +46,7 @@ enum V2Destination {
     group: V2DestinationGroup.primary,
   ),
 
-  /// Chronological log of actions, Undo, and weekly summaries.
+  /// Active operations, history, undo, and Recovery.
   activity(
     label: 'Activity',
     icon: Icons.history_outlined,
@@ -54,20 +54,12 @@ enum V2Destination {
     group: V2DestinationGroup.footer,
   ),
 
-  /// Application preferences, notifications, and safety defaults.
+  /// Preferences, privacy, protection, authentication, and Labs.
   settings(
     label: 'Settings',
     icon: Icons.settings_outlined,
     selectedIcon: Icons.settings,
     group: V2DestinationGroup.footer,
-  ),
-
-  /// Hidden Labs area for legacy/experimental developer and automation tools.
-  labs(
-    label: 'Labs',
-    icon: Icons.science_outlined,
-    selectedIcon: Icons.science,
-    group: V2DestinationGroup.hidden,
   );
 
   const V2Destination({

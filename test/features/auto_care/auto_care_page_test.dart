@@ -46,6 +46,52 @@ class _FakeAutoCareService implements AutoCareService {
     _config = _config.copyWith(switches: next);
     return _config;
   }
+
+  @override
+  Future<AutoCareConfig> updatePreferences(
+    AutoCarePreferences preferences,
+  ) async {
+    _config = _config.copyWith(preferences: preferences);
+    return _config;
+  }
+
+  @override
+  Future<AutoCareConfig> pauseAutoCare(Duration duration) async {
+    _config = _config.copyWith(
+      preferences: _config.preferences.copyWith(
+        pausedUntil: DateTime.now().toUtc().add(duration),
+      ),
+    );
+    return _config;
+  }
+
+  @override
+  Future<AutoCareConfig> resumeAutoCare() async {
+    _config = _config.copyWith(
+      preferences: _config.preferences.copyWith(clearPausedUntil: true),
+    );
+    return _config;
+  }
+
+  @override
+  Future<AutoCareConfig> approvePendingChange(String id) async {
+    _config = _config.copyWith(
+      pendingApprovals: _config.pendingApprovals
+          .where((p) => p.id != id)
+          .toList(growable: false),
+    );
+    return _config;
+  }
+
+  @override
+  Future<AutoCareConfig> dismissPendingChange(String id) async {
+    _config = _config.copyWith(
+      pendingApprovals: _config.pendingApprovals
+          .where((p) => p.id != id)
+          .toList(growable: false),
+    );
+    return _config;
+  }
 }
 
 class _FakeActivityService implements ActivityService {
@@ -86,6 +132,10 @@ class _FakeActivityService implements ActivityService {
 
   @override
   Future<ActivityUndoResult> undoActivity(ActivityItem item) =>
+      throw UnimplementedError();
+
+  @override
+  Future<BatchUndoResult> batchUndo(List<ActivityItem> items) =>
       throw UnimplementedError();
 }
 

@@ -52,7 +52,7 @@ class LocalSettingsBundleService implements SettingsBundleService {
 
     final payload = <String, Object?>{
       'schemaVersion': currentSchemaVersion,
-      'app': 'storage_keeper',
+      'app': 'storium',
       'exportedAt': _clock().toUtc().toIso8601String(),
       'protectedLocations': protected
           .map(
@@ -306,7 +306,7 @@ class LocalSettingsBundleService implements SettingsBundleService {
 
   @override
   Future<String?> pickExportFile({String? suggestedFileName}) async {
-    final defaultName = suggestedFileName ?? 'storage-keeper-settings.json';
+    final defaultName = suggestedFileName ?? 'storium-settings.json';
     final home = Platform.environment['HOME'] ?? Directory.current.path;
     final initial = '$home/$defaultName';
     try {
@@ -314,7 +314,7 @@ class LocalSettingsBundleService implements SettingsBundleService {
         '--file-selection',
         '--save',
         '--confirm-overwrite',
-        '--title=Export Storage Keeper Settings',
+        '--title=Export Storium Settings',
         '--filename=$initial',
         '--file-filter=JSON files (*.json)|*.json',
       ]);
@@ -350,7 +350,7 @@ class LocalSettingsBundleService implements SettingsBundleService {
     try {
       final zenity = await Process.run('zenity', <String>[
         '--file-selection',
-        '--title=Import Storage Keeper Settings',
+        '--title=Import Storium Settings',
         '--filename=$home/',
         '--file-filter=JSON files (*.json)|*.json',
       ]);

@@ -102,7 +102,9 @@ class StorageCategoryOverviewBar extends StatelessWidget {
                                 child: GestureDetector(
                                 onTap: () => onCategorySelected(usage.category),
                                 child: AnimatedOpacity(
-                                  duration: AppSpacing.animDuration,
+                                  duration: MediaQuery.disableAnimationsOf(context)
+                                      ? Duration.zero
+                                      : AppSpacing.animDuration,
                                   opacity: selectedCategory == null ||
                                           selectedCategory == usage.category
                                       ? 1.0

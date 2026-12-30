@@ -2,18 +2,22 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/database/models/favourite_folder_entry.dart';
+import '../../../core/preview/domain/quick_look_models.dart';
+import '../../../core/preview/ui/quick_look_dialog.dart';
 import '../../../core/services/learned_filing_preferences_models.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/utils/byte_formatter.dart';
 import '../../../core/widgets/widgets.dart';
+import '../../media_review/domain/smart_session_models.dart';
 import '../../media_review/ui/swipe_media_player.dart';
 import '../domain/file_inbox_models.dart';
 import '../domain/inbox_swipe_review_models.dart';
+import 'inbox_filmstrip_view.dart';
 import 'inbox_folder_targets_panel.dart';
-import 'inbox_full_preview_dialog.dart';
 import 'inbox_review_tray_panel.dart';
 import 'inbox_swipe_card_view.dart';
 import 'inbox_swipe_review_controller.dart';
+import 'review_commit_summary_dialog.dart';
 
 /// Desktop-first Swipe Review 2.0 screen reading from the File Inbox.
 class InboxSwipeReviewPage extends StatefulWidget {
@@ -203,37 +207,127 @@ class _InboxSwipeReviewPageState extends State<InboxSwipeReviewPage>
       showAppToast(
         context: context,
         message:
-            'Filed ${items.length == 1 ? '"${items.first.name}"' : '${items.length} files'} into "${target.label}".',
+            'Staged ${items.length == 1 ? '"${items.first.name}"' : '${items.length} files'} for "${target.label}".',
         onUndo: () => widget.controller.undoLast(),
       );
     }
+  }
+
+  Future<void> _openCommitSummary(InboxSwipeReviewController ctrl) async {
+    if (!ctrl.hasStagedChanges) {
+      return;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (_) => ReviewCommitSummaryDialog(controller: ctrl),
+    );
+    if (confirmed != true || !mounted) {
+      return;
+    }
+    final result = await ctrl.commitStagedDecisions();
+    if (!mounted || result.totalCommitted == 0) {
+      return;
+    }
+    final parts = <String>[];
+    if (result.trashedCount > 0) {
+      parts.add('${result.trashedCount} moved to Recovery');
+    }
+    if (result.filedCount > 0) {
+      parts.add('${result.filedCount} filed');
+    }
+    if (result.keptCount > 0) {
+      parts.add('${result.keptCount} kept');
+    }
+    showAppToast(
+      context: context,
+      message: 'Committed: ${parts.join(', ')}.',
+    );
   }
 
   Future<void> _openFullPreview(
     FileInboxItem item, {
     bool showDecisionButtons = true,
   }) async {
-    final action = await showDialog<InboxPreviewAction>(
+    final ctrl = widget.controller;
+    final selectedItems = ctrl.selectedItems;
+    final sourceItems = selectedItems.isNotEmpty
+        ? selectedItems
+        : (ctrl.remainingItems.isNotEmpty
+            ? ctrl.remainingItems
+            : <FileInboxItem>[item]);
+    final initialIdx = sourceItems
+        .indexWhere((entry) => entry.path == item.path)
+        .clamp(0, sourceItems.length - 1);
+
+    final quickItems = sourceItems
+        .map(
+          (entry) => QuickLookItem(
+            path: entry.path,
+            displayName: entry.name,
+            sizeBytes: entry.sizeBytes,
+            modifiedAt: entry.modifiedAt,
+            categoryLabel: entry.kind.label,
+            parentPath: entry.folder,
+            thumbnailPath: entry.thumbnailPath,
+          ),
+        )
+        .toList(growable: false);
+
+    await showQuickLookDialog(
       context: context,
-      builder: (_) => InboxFullPreviewDialog(
-        item: item,
-        controller: widget.controller,
-        playerFactory: widget.playerFactory,
-        showDecisionButtons: showDecisionButtons,
-      ),
+      items: quickItems,
+      initialIndex: initialIdx,
+      playerFactory: widget.playerFactory,
+      actionsBuilder: showDecisionButtons
+          ? (_, idx) {
+              final target = sourceItems[idx];
+              return <QuickLookAction>[
+                QuickLookAction(
+                  label: 'Remove',
+                  icon: Icons.delete_outline_rounded,
+                  isDestructive: true,
+                  onPressed: (_, _) {
+                    Navigator.of(context).pop();
+                    if (ctrl.viewMode != InboxReviewMode.grid &&
+                        ctrl.currentItem?.path == target.path) {
+                      if (ctrl.viewMode == InboxReviewMode.single) {
+                        _animateDecision(InboxSwipeDecision.removeToTray);
+                      } else {
+                        ctrl.removeCurrentToTray();
+                      }
+                    } else {
+                      ctrl.stageDecisionForItem(
+                        target,
+                        InboxSwipeDecision.removeToTray,
+                      );
+                    }
+                  },
+                ),
+                QuickLookAction(
+                  label: 'Keep',
+                  icon: Icons.check_rounded,
+                  isPrimary: true,
+                  onPressed: (_, _) {
+                    Navigator.of(context).pop();
+                    if (ctrl.viewMode != InboxReviewMode.grid &&
+                        ctrl.currentItem?.path == target.path) {
+                      if (ctrl.viewMode == InboxReviewMode.single) {
+                        _animateDecision(InboxSwipeDecision.keep);
+                      } else {
+                        ctrl.keepCurrent();
+                      }
+                    } else {
+                      ctrl.stageDecisionForItem(
+                        target,
+                        InboxSwipeDecision.keep,
+                      );
+                    }
+                  },
+                ),
+              ];
+            }
+          : null,
     );
-    if (!mounted || action == null) {
-      return;
-    }
-    if (widget.controller.viewMode == InboxReviewMode.single &&
-        widget.controller.currentItem?.path == item.path) {
-      switch (action) {
-        case InboxPreviewAction.remove:
-          await _animateDecision(InboxSwipeDecision.removeToTray);
-        case InboxPreviewAction.keep:
-          await _animateDecision(InboxSwipeDecision.keep);
-      }
-    }
   }
 
   KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
@@ -247,22 +341,39 @@ class _InboxSwipeReviewPageState extends State<InboxSwipeReviewPage>
 
     final ctrl = widget.controller;
     final key = event.logicalKey;
+    final isControl = HardwareKeyboard.instance.isControlPressed;
+    final isShift = HardwareKeyboard.instance.isShiftPressed;
 
+    if ((key == LogicalKeyboardKey.keyZ && isControl && isShift) ||
+        key == LogicalKeyboardKey.keyY) {
+      ctrl.redoLast();
+      return KeyEventResult.handled;
+    }
     if (key == LogicalKeyboardKey.keyZ) {
       ctrl.undoLast();
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.keyG) {
       ctrl.setViewMode(
-        ctrl.viewMode == InboxReviewMode.single
-            ? InboxReviewMode.grid
-            : InboxReviewMode.single,
+        ctrl.viewMode == InboxReviewMode.grid
+            ? InboxReviewMode.single
+            : InboxReviewMode.grid,
       );
       return KeyEventResult.handled;
     }
+    if (key == LogicalKeyboardKey.keyF) {
+      ctrl.setViewMode(InboxReviewMode.filmstrip);
+      return KeyEventResult.handled;
+    }
     if (key == LogicalKeyboardKey.space) {
-      final item = ctrl.currentItem;
-      if (item != null && ctrl.viewMode == InboxReviewMode.single) {
+      final item = ctrl.viewMode == InboxReviewMode.grid &&
+              ctrl.selectedItems.isNotEmpty
+          ? ctrl.selectedItems.first
+          : (ctrl.currentItem ??
+              (ctrl.remainingItems.isNotEmpty
+                  ? ctrl.remainingItems.first
+                  : null));
+      if (item != null) {
         _openFullPreview(item);
         return KeyEventResult.handled;
       }
@@ -274,7 +385,8 @@ class _InboxSwipeReviewPageState extends State<InboxSwipeReviewPage>
         if (filed && mounted && digitIndex < ctrl.favouriteFolders.length) {
           showAppToast(
             context: context,
-            message: 'Filed into "${ctrl.favouriteFolders[digitIndex].label}".',
+            message:
+                'Staged for "${ctrl.favouriteFolders[digitIndex].label}".',
             onUndo: ctrl.undoLast,
           );
         }
@@ -282,17 +394,29 @@ class _InboxSwipeReviewPageState extends State<InboxSwipeReviewPage>
       return KeyEventResult.handled;
     }
 
-    if (ctrl.viewMode == InboxReviewMode.single && !ctrl.isComplete) {
+    if (ctrl.viewMode != InboxReviewMode.grid && !ctrl.isComplete) {
       if (key == LogicalKeyboardKey.arrowLeft) {
-        _animateDecision(InboxSwipeDecision.removeToTray);
+        if (ctrl.viewMode == InboxReviewMode.single) {
+          _animateDecision(InboxSwipeDecision.removeToTray);
+        } else {
+          ctrl.removeCurrentToTray();
+        }
         return KeyEventResult.handled;
       }
       if (key == LogicalKeyboardKey.arrowRight) {
-        _animateDecision(InboxSwipeDecision.keep);
+        if (ctrl.viewMode == InboxReviewMode.single) {
+          _animateDecision(InboxSwipeDecision.keep);
+        } else {
+          ctrl.keepCurrent();
+        }
         return KeyEventResult.handled;
       }
       if (key == LogicalKeyboardKey.arrowDown) {
-        _animateDecision(InboxSwipeDecision.later);
+        if (ctrl.viewMode == InboxReviewMode.single) {
+          _animateDecision(InboxSwipeDecision.later);
+        } else {
+          ctrl.deferCurrentLater();
+        }
         return KeyEventResult.handled;
       }
     }
@@ -385,19 +509,36 @@ class _InboxSwipeReviewPageState extends State<InboxSwipeReviewPage>
                       Expanded(
                         child: ctrl.isComplete
                             ? _buildCompletionView(context, ctrl, theme)
-                            : ctrl.viewMode == InboxReviewMode.single
-                            ? _buildSingleReviewArea(
-                                context,
-                                ctrl,
-                                theme,
-                                colorScheme,
-                              )
-                            : _buildGridReviewArea(
-                                context,
-                                ctrl,
-                                theme,
-                                colorScheme,
-                              ),
+                            : switch (ctrl.viewMode) {
+                                InboxReviewMode.single =>
+                                  _buildSingleReviewArea(
+                                    context,
+                                    ctrl,
+                                    theme,
+                                    colorScheme,
+                                  ),
+                                InboxReviewMode.grid => _buildGridReviewArea(
+                                  context,
+                                  ctrl,
+                                  theme,
+                                  colorScheme,
+                                ),
+                                InboxReviewMode.filmstrip =>
+                                  InboxFilmstripView(
+                                    controller: ctrl,
+                                    playerFactory: widget.playerFactory,
+                                    onRemoveCurrent: ctrl.removeCurrentToTray,
+                                    onKeepCurrent: ctrl.keepCurrent,
+                                    onLaterCurrent: ctrl.deferCurrentLater,
+                                    onOpenFullPreview: _openFullPreview,
+                                    groupBanner: _buildCurrentGroupBanner(
+                                      context,
+                                      ctrl,
+                                      theme,
+                                      colorScheme,
+                                    ),
+                                  ),
+                              },
                       ),
                       if (_showTray) InboxReviewTrayPanel(controller: ctrl),
                     ],
@@ -503,93 +644,159 @@ class _InboxSwipeReviewPageState extends State<InboxSwipeReviewPage>
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'Swipe Review',
+                ctrl.activeSmartSession?.title ?? 'Review Workspace',
                 style: theme.textTheme.titleMedium?.copyWith(
                   fontWeight: FontWeight.w600,
                 ),
               ),
               Text(
-                '${ctrl.reviewedCount} of ${ctrl.totalCount} reviewed',
+                '${ctrl.reviewedCount} of ${ctrl.totalCount} reviewed'
+                '${ctrl.hasStagedChanges ? ' · ${ctrl.stagedActionCount} staged' : ''}',
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: colorScheme.onSurfaceVariant,
                 ),
               ),
             ],
           ),
-          const Spacer(),
-          SegmentedButton<InboxReviewMode>(
-            segments: const [
-              ButtonSegment<InboxReviewMode>(
-                value: InboxReviewMode.single,
-                icon: Icon(Icons.view_carousel_outlined, size: 16),
-                label: Text('Single'),
-              ),
-              ButtonSegment<InboxReviewMode>(
-                value: InboxReviewMode.grid,
-                icon: Icon(Icons.grid_view_rounded, size: 16),
-                label: Text('Grid'),
-              ),
-            ],
-            selected: <InboxReviewMode>{ctrl.viewMode},
-            onSelectionChanged: (selection) {
-              if (selection.isNotEmpty) {
-                ctrl.setViewMode(selection.first);
-              }
-            },
-          ),
-          const SizedBox(width: AppSpacing.sm),
-          OutlinedButton.icon(
-            onPressed: ctrl.canUndo && !ctrl.isBusy ? ctrl.undoLast : null,
-            icon: const Icon(Icons.undo_rounded, size: 18),
-            label: Text(
-              ctrl.undoCount > 0 ? 'Undo (${ctrl.undoCount})' : 'Undo (Z)',
-            ),
-          ),
-          if (!ctrl.isComplete) ...[
-            const SizedBox(width: AppSpacing.xs),
-            OutlinedButton.icon(
-              onPressed: ctrl.isBusy
-                  ? null
-                  : () async {
-                      await ctrl.pauseAndSaveSession();
-                      if (context.mounted) {
-                        Navigator.of(context).pop();
+          const SizedBox(width: AppSpacing.md),
+          Expanded(
+            child: Wrap(
+              alignment: WrapAlignment.end,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: AppSpacing.xs,
+              runSpacing: AppSpacing.xs,
+              children: [
+                if (ctrl.smartSessionService != null)
+                  PopupMenuButton<SmartSessionKind?>(
+                    tooltip: 'Switch Smart Session',
+                    enabled: !ctrl.isBusy,
+                    onSelected: (kind) {
+                      if (kind == null) {
+                        ctrl.resetToAllItems();
+                      } else {
+                        ctrl.startSmartSession(kind);
                       }
                     },
-              icon: const Icon(Icons.pause_rounded, size: 18),
-              label: const Text('Pause'),
+                    itemBuilder: (_) => <PopupMenuEntry<SmartSessionKind?>>[
+                      PopupMenuItem<SmartSessionKind?>(
+                        child: Text(
+                          'All items (${ctrl.allAvailableItems.length})',
+                        ),
+                      ),
+                      const PopupMenuDivider(),
+                      for (final session in ctrl.smartSessions)
+                        PopupMenuItem<SmartSessionKind?>(
+                          value: session.kind,
+                          enabled: session.itemCount > 0,
+                          child: Text(
+                            '${session.title} (${session.itemCount} · ${session.estimatedTimeLabel})',
+                          ),
+                        ),
+                    ],
+                    child: Chip(
+                      avatar: const Icon(Icons.auto_awesome_outlined, size: 16),
+                      label: Text(
+                        ctrl.activeSmartSession?.title ?? 'Smart sessions',
+                      ),
+                    ),
+                  ),
+                FilterChip(
+                  label: const Text('Group related'),
+                  avatar: const Icon(Icons.workspaces_outlined, size: 16),
+                  selected: ctrl.isGroupedMode,
+                  onSelected: ctrl.isBusy ? null : ctrl.setGroupedMode,
+                ),
+                SegmentedButton<InboxReviewMode>(
+                  segments: const [
+                    ButtonSegment<InboxReviewMode>(
+                      value: InboxReviewMode.single,
+                      icon: Icon(Icons.view_carousel_outlined, size: 16),
+                      label: Text('Single'),
+                    ),
+                    ButtonSegment<InboxReviewMode>(
+                      value: InboxReviewMode.grid,
+                      icon: Icon(Icons.grid_view_rounded, size: 16),
+                      label: Text('Grid'),
+                    ),
+                    ButtonSegment<InboxReviewMode>(
+                      value: InboxReviewMode.filmstrip,
+                      icon: Icon(Icons.view_week_outlined, size: 16),
+                      label: Text('Filmstrip'),
+                    ),
+                  ],
+                  selected: <InboxReviewMode>{ctrl.viewMode},
+                  onSelectionChanged: (selection) {
+                    if (selection.isNotEmpty) {
+                      ctrl.setViewMode(selection.first);
+                    }
+                  },
+                ),
+                OutlinedButton.icon(
+                  onPressed: ctrl.canUndo && !ctrl.isBusy
+                      ? ctrl.undoLast
+                      : null,
+                  icon: const Icon(Icons.undo_rounded, size: 18),
+                  label: Text(
+                    ctrl.undoCount > 0 ? 'Undo (${ctrl.undoCount})' : 'Undo (Z)',
+                  ),
+                ),
+                OutlinedButton.icon(
+                  onPressed: ctrl.canRedo && !ctrl.isBusy
+                      ? ctrl.redoLast
+                      : null,
+                  icon: const Icon(Icons.redo_rounded, size: 18),
+                  label: Text(
+                    ctrl.redoCount > 0 ? 'Redo (${ctrl.redoCount})' : 'Redo (Y)',
+                  ),
+                ),
+                if (!ctrl.isComplete) ...[
+                  OutlinedButton.icon(
+                    onPressed: ctrl.isBusy
+                        ? null
+                        : () async {
+                            await ctrl.pauseAndSaveSession();
+                            if (context.mounted) {
+                              Navigator.of(context).pop();
+                            }
+                          },
+                    icon: const Icon(Icons.pause_rounded, size: 18),
+                    label: const Text('Pause'),
+                  ),
+                  TextButton(
+                    onPressed: ctrl.isBusy
+                        ? null
+                        : () async {
+                            await ctrl.cancelSession();
+                            if (context.mounted) {
+                              Navigator.of(context).pop();
+                            }
+                          },
+                    child: const Text('Cancel'),
+                  ),
+                ],
+                IconButton(
+                  tooltip: _showFolders
+                      ? 'Hide Folder Targets'
+                      : 'Show Folder Targets',
+                  icon: Icon(
+                    _showFolders
+                        ? Icons.drive_file_move_rounded
+                        : Icons.drive_file_move_outlined,
+                  ),
+                  onPressed: () =>
+                      setState(() => _showFolders = !_showFolders),
+                ),
+                IconButton(
+                  tooltip: _showTray ? 'Hide Review Tray' : 'Show Review Tray',
+                  icon: Icon(
+                    _showTray
+                        ? Icons.delete_sweep_rounded
+                        : Icons.delete_sweep_outlined,
+                  ),
+                  onPressed: () => setState(() => _showTray = !_showTray),
+                ),
+              ],
             ),
-            const SizedBox(width: AppSpacing.xs),
-            TextButton(
-              onPressed: ctrl.isBusy
-                  ? null
-                  : () async {
-                      await ctrl.cancelSession();
-                      if (context.mounted) {
-                        Navigator.of(context).pop();
-                      }
-                    },
-              child: const Text('Cancel'),
-            ),
-          ],
-          const SizedBox(width: AppSpacing.xs),
-          IconButton(
-            tooltip: _showFolders ? 'Hide Folder Targets' : 'Show Folder Targets',
-            icon: Icon(
-              _showFolders
-                  ? Icons.drive_file_move_rounded
-                  : Icons.drive_file_move_outlined,
-            ),
-            onPressed: () => setState(() => _showFolders = !_showFolders),
-          ),
-          IconButton(
-            tooltip: _showTray ? 'Hide Review Tray' : 'Show Review Tray',
-            icon: Icon(
-              _showTray
-                  ? Icons.delete_sweep_rounded
-                  : Icons.delete_sweep_outlined,
-            ),
-            onPressed: () => setState(() => _showTray = !_showTray),
           ),
         ],
       ),
@@ -604,11 +811,21 @@ class _InboxSwipeReviewPageState extends State<InboxSwipeReviewPage>
   ) {
     final current = ctrl.currentItem!;
     final upcoming = ctrl.upcomingItems;
+    final groupBanner = _buildCurrentGroupBanner(
+      context,
+      ctrl,
+      theme,
+      colorScheme,
+    );
 
     return Padding(
       padding: const EdgeInsets.all(AppSpacing.lg),
       child: Column(
         children: [
+          if (groupBanner != null) ...[
+            groupBanner,
+            const SizedBox(height: AppSpacing.sm),
+          ],
           Expanded(
             child: Center(
               child: ConstrainedBox(
@@ -716,9 +933,73 @@ class _InboxSwipeReviewPageState extends State<InboxSwipeReviewPage>
           ),
           const SizedBox(height: AppSpacing.xs),
           Text(
-            'Keys: ← Remove · → Keep · ↓ Later · Z Undo · 1–9 File · Space Preview · G Grid',
+            'Keys: ← Remove · → Keep · ↓ Later · Z Undo · Y Redo · 1–9 File · Space Preview · G Grid · F Filmstrip',
             style: theme.textTheme.bodySmall?.copyWith(
               color: colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget? _buildCurrentGroupBanner(
+    BuildContext context,
+    InboxSwipeReviewController ctrl,
+    ThemeData theme,
+    ColorScheme colorScheme,
+  ) {
+    final group = ctrl.currentGroup;
+    if (group == null || !group.isMultiItem) {
+      return null;
+    }
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.md,
+        vertical: AppSpacing.xs,
+      ),
+      decoration: BoxDecoration(
+        color: colorScheme.tertiaryContainer.withValues(alpha: 0.45),
+        borderRadius: BorderRadius.circular(AppSpacing.controlRadius),
+        border: Border.all(color: colorScheme.outlineVariant),
+      ),
+      child: Wrap(
+        spacing: AppSpacing.sm,
+        runSpacing: AppSpacing.xs,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Icon(
+            Icons.workspaces_outlined,
+            size: 16,
+            color: colorScheme.tertiary,
+          ),
+          Text(
+            '${group.title} (${group.items.length} items · ${ByteFormatter.format(group.totalBytes)})',
+            style: theme.textTheme.labelMedium?.copyWith(
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          Text(
+            '· ${group.reason}',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: colorScheme.onSurfaceVariant,
+            ),
+          ),
+          TextButton(
+            onPressed: ctrl.isBusy ? null : () => ctrl.keepGroup(group),
+            child: const Text('Keep group'),
+          ),
+          TextButton(
+            onPressed: ctrl.isBusy
+                ? null
+                : () => ctrl.keepFirstAndRemoveRestInGroup(group),
+            child: const Text('Keep 1st, stage rest'),
+          ),
+          TextButton(
+            onPressed: ctrl.isBusy ? null : () => ctrl.removeGroupToTray(group),
+            child: Text(
+              'Stage group',
+              style: TextStyle(color: colorScheme.error),
             ),
           ),
         ],
@@ -861,69 +1142,184 @@ class _InboxSwipeReviewPageState extends State<InboxSwipeReviewPage>
           ),
         ),
         Expanded(
-          child: GridView.builder(
-            padding: const EdgeInsets.all(AppSpacing.md),
-            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-              maxCrossAxisExtent: 210,
-              mainAxisSpacing: AppSpacing.sm,
-              crossAxisSpacing: AppSpacing.sm,
-              childAspectRatio: 0.85,
-            ),
-            itemCount: items.length,
-            itemBuilder: (context, index) {
-              final item = items[index];
-              final isSelected = selected.contains(item.path);
-              final preview = ctrl.cachedPreviewFor(item.path);
-              if (preview == null) {
-                ctrl.loadPreviewBytes(item);
-              }
-              final dragItems = isSelected && ctrl.selectedItems.isNotEmpty
-                  ? ctrl.selectedItems
-                  : <FileInboxItem>[item];
+          child: ctrl.isGroupedMode
+              ? _buildGroupedGridList(context, ctrl, theme, colorScheme)
+              : GridView.builder(
+                  padding: const EdgeInsets.all(AppSpacing.md),
+                  gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                    maxCrossAxisExtent: 210,
+                    mainAxisSpacing: AppSpacing.sm,
+                    crossAxisSpacing: AppSpacing.sm,
+                    childAspectRatio: 0.85,
+                  ),
+                  itemCount: items.length,
+                  itemBuilder: (context, index) => _buildDraggableGridTile(
+                    context,
+                    ctrl,
+                    items[index],
+                    selected,
+                    theme,
+                    colorScheme,
+                  ),
+                ),
+        ),
+      ],
+    );
+  }
 
-              return Draggable<List<FileInboxItem>>(
-                data: dragItems,
-                feedback: Material(
-                  elevation: 6,
+  Widget _buildGroupedGridList(
+    BuildContext context,
+    InboxSwipeReviewController ctrl,
+    ThemeData theme,
+    ColorScheme colorScheme,
+  ) {
+    final groups = ctrl.groups;
+    final selected = ctrl.selectedPaths;
+
+    return ListView.builder(
+      padding: const EdgeInsets.all(AppSpacing.md),
+      itemCount: groups.length,
+      itemBuilder: (context, index) {
+        final group = groups[index];
+        return Padding(
+          padding: const EdgeInsets.only(bottom: AppSpacing.lg),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.sm,
+                  vertical: AppSpacing.xs,
+                ),
+                decoration: BoxDecoration(
+                  color: colorScheme.surfaceContainerLow,
                   borderRadius: BorderRadius.circular(AppSpacing.controlRadius),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppSpacing.md,
-                      vertical: AppSpacing.sm,
-                    ),
-                    decoration: BoxDecoration(
-                      color: colorScheme.primaryContainer,
-                      borderRadius: BorderRadius.circular(
-                        AppSpacing.controlRadius,
-                      ),
-                    ),
-                    child: Text(
-                      dragItems.length == 1
-                          ? item.name
-                          : '${dragItems.length} files',
-                      style: theme.textTheme.labelMedium?.copyWith(
-                        color: colorScheme.onPrimaryContainer,
+                  border: Border.all(color: colorScheme.outlineVariant),
+                ),
+                child: Wrap(
+                  spacing: AppSpacing.sm,
+                  runSpacing: AppSpacing.xs,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      '${group.title} (${group.items.length})',
+                      style: theme.textTheme.titleSmall?.copyWith(
                         fontWeight: FontWeight.w600,
                       ),
                     ),
-                  ),
+                    Text(
+                      group.reason,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () => ctrl.selectGroup(group),
+                      child: const Text('Select group'),
+                    ),
+                    TextButton(
+                      onPressed: ctrl.isBusy
+                          ? null
+                          : () => ctrl.keepGroup(group),
+                      child: const Text('Keep group'),
+                    ),
+                    if (group.isMultiItem)
+                      TextButton(
+                        onPressed: ctrl.isBusy
+                            ? null
+                            : () => ctrl.keepFirstAndRemoveRestInGroup(group),
+                        child: const Text('Keep 1st, stage rest'),
+                      ),
+                    TextButton(
+                      onPressed: ctrl.isBusy
+                          ? null
+                          : () => ctrl.removeGroupToTray(group),
+                      child: Text(
+                        'Stage group',
+                        style: TextStyle(color: colorScheme.error),
+                      ),
+                    ),
+                  ],
                 ),
-                child: _GridReviewTile(
-                  key: ValueKey<String>('grid_${item.path}'),
-                  item: item,
-                  previewBytes: preview,
-                  isSelected: isSelected,
-                  onToggleSelect: () => ctrl.toggleSelection(item.path),
-                  onPreview: () => _openFullPreview(
-                    item,
-                    showDecisionButtons: false,
-                  ),
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              GridView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                  maxCrossAxisExtent: 210,
+                  mainAxisSpacing: AppSpacing.sm,
+                  crossAxisSpacing: AppSpacing.sm,
+                  childAspectRatio: 0.85,
                 ),
-              );
-            },
+                itemCount: group.items.length,
+                itemBuilder: (context, itemIndex) => _buildDraggableGridTile(
+                  context,
+                  ctrl,
+                  group.items[itemIndex],
+                  selected,
+                  theme,
+                  colorScheme,
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildDraggableGridTile(
+    BuildContext context,
+    InboxSwipeReviewController ctrl,
+    FileInboxItem item,
+    Set<String> selected,
+    ThemeData theme,
+    ColorScheme colorScheme,
+  ) {
+    final isSelected = selected.contains(item.path);
+    final preview = ctrl.cachedPreviewFor(item.path);
+    if (preview == null) {
+      ctrl.loadPreviewBytes(item);
+    }
+    final dragItems = isSelected && ctrl.selectedItems.isNotEmpty
+        ? ctrl.selectedItems
+        : <FileInboxItem>[item];
+
+    return Draggable<List<FileInboxItem>>(
+      data: dragItems,
+      feedback: Material(
+        elevation: 6,
+        borderRadius: BorderRadius.circular(AppSpacing.controlRadius),
+        child: Container(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.md,
+            vertical: AppSpacing.sm,
+          ),
+          decoration: BoxDecoration(
+            color: colorScheme.primaryContainer,
+            borderRadius: BorderRadius.circular(AppSpacing.controlRadius),
+          ),
+          child: Text(
+            dragItems.length == 1 ? item.name : '${dragItems.length} files',
+            style: theme.textTheme.labelMedium?.copyWith(
+              color: colorScheme.onPrimaryContainer,
+              fontWeight: FontWeight.w600,
+            ),
           ),
         ),
-      ],
+      ),
+      child: _GridReviewTile(
+        key: ValueKey<String>('grid_${item.path}'),
+        item: item,
+        previewBytes: preview,
+        isSelected: isSelected,
+        onToggleSelect: () => ctrl.toggleSelection(item.path),
+        onPreview: () => _openFullPreview(
+          item,
+          showDecisionButtons: false,
+        ),
+      ),
     );
   }
 
@@ -954,16 +1350,18 @@ class _InboxSwipeReviewPageState extends State<InboxSwipeReviewPage>
               Text(
                 'Kept: ${ctrl.keptCount} · Filed: ${ctrl.filedCount} · '
                 'Moved to Recovery: ${ctrl.trashedCount}'
-                '${ctrl.savedBytes > 0 ? ' (${ByteFormatter.format(ctrl.savedBytes)})' : ''}',
+                '${ctrl.savedBytes > 0 ? ' (${ByteFormatter.format(ctrl.savedBytes)} held in Recovery)' : ''}',
                 style: theme.textTheme.bodyMedium,
                 textAlign: TextAlign.center,
               ),
-              if (ctrl.reviewTray.isNotEmpty) ...[
+              if (ctrl.hasStagedChanges) ...[
                 const SizedBox(height: AppSpacing.sm),
                 Text(
-                  '${ctrl.reviewTray.length} ${ctrl.reviewTray.length == 1 ? 'file is' : 'files are'} still waiting in the Review Tray.',
+                  '${ctrl.stagedActionCount} staged ${ctrl.stagedActionCount == 1 ? 'decision is' : 'decisions are'} waiting to be committed '
+                  '(Recovery: ${ctrl.reviewTray.length}, File: ${ctrl.stagedFiles.length}, Keep: ${ctrl.stagedKeeps.length}).',
                   style: theme.textTheme.bodySmall?.copyWith(
-                    color: Theme.of(context).colorScheme.error,
+                    color: Theme.of(context).colorScheme.primary,
+                    fontWeight: FontWeight.w600,
                   ),
                   textAlign: TextAlign.center,
                 ),
@@ -974,6 +1372,16 @@ class _InboxSwipeReviewPageState extends State<InboxSwipeReviewPage>
                 runSpacing: AppSpacing.xs,
                 alignment: WrapAlignment.center,
                 children: [
+                  if (ctrl.hasStagedChanges)
+                    FilledButton.icon(
+                      onPressed: ctrl.isBusy
+                          ? null
+                          : () => _openCommitSummary(ctrl),
+                      icon: const Icon(Icons.fact_check_rounded, size: 18),
+                      label: Text(
+                        'Review & Commit (${ctrl.stagedActionCount})',
+                      ),
+                    ),
                   if (ctrl.laterItems.isNotEmpty)
                     OutlinedButton.icon(
                       onPressed: ctrl.reviewLaterItemsNow,
@@ -982,7 +1390,7 @@ class _InboxSwipeReviewPageState extends State<InboxSwipeReviewPage>
                         'Review later (${ctrl.laterItems.length})',
                       ),
                     ),
-                  FilledButton(
+                  OutlinedButton(
                     onPressed: () => Navigator.of(context).pop(),
                     child: const Text('Back to File Inbox'),
                   ),

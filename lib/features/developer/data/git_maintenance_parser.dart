@@ -302,7 +302,7 @@ abstract final class GitMaintenanceParser {
         GitCleanupSuggestion(
           title: 'Audit large historical blobs (manual only)',
           description:
-              'If old binaries were committed in the past, inspect them manually with git-filter-repo. Storage Keeper never rewrites history automatically.',
+              'If old binaries were committed in the past, inspect them manually with git-filter-repo. Storium never rewrites history automatically.',
           command: 'git filter-repo --analyze',
           rewritesHistory: true,
         ),

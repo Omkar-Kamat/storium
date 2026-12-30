@@ -30,27 +30,27 @@ Download the latest release assets from [GitHub Releases](https://github.com/Omk
 
 ```bash
 sudo apt update
-sudo apt install ./storium_2.0.0_amd64.deb
+sudo apt install ./storium_3.0.0_amd64.deb
 ```
 
 Launch from your application menu (**Storium**) or run:
 
 ```bash
-storage_keeper
+storium
 ```
 
 ### Option 2: Snap Package
 
 ```bash
-sudo snap install ./storium_2.0.0_amd64.snap --dangerous
+sudo snap install ./storium_3.0.0_amd64.snap --dangerous
 ```
 
 ### Option 3: Portable Tarball
 
 ```bash
 mkdir -p ~/.local/opt/storium
-tar -xzf storium-2.0.0-linux-amd64.tar.gz -C ~/.local/opt/storium
-~/.local/opt/storium/storage_keeper
+tar -xzf storium-3.0.0-linux-amd64.tar.gz -C ~/.local/opt/storium
+~/.local/opt/storium/storium
 ```
 
 ### Option 4: Build from Source
@@ -59,8 +59,8 @@ Prerequisites: Flutter `3.50.3+` (Linux desktop enabled), `clang`, `cmake`, `nin
 
 ```bash
 flutter pub get
-flutter build linux --release --build-name=2.0.0 --build-number=2
-./packaging/deb/build_deb.sh 2.0.0
+flutter build linux --release --build-name=3.0.0 --build-number=3
+./packaging/deb/build_deb.sh 3.0.0
 ```
 
 ## Documentation
